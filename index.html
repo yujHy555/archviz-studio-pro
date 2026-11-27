@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Archviz Studio Pro — Blueprint to AAA Baked Real-Time Walkthrough</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <!-- MOBILE PORTRAIT ROTATE OVERLAY -->
+    <div id="rotateOverlay" class="rotate-overlay">
+      <div class="rotate-card">
+        <div class="brand-logo-lg">A</div>
+        <h2>Rotate Device for Studio Widescreen</h2>
+        <p>
+          <strong>Archviz Studio Pro</strong> requires widescreen landscape orientation for the
+          split-view blueprint, PBR material dock, and AAA real-time engine.
+        </p>
+      </div>
+    </div>
+
+    <!-- TOP STUDIO HEADER BAR -->
+    <header class="studio-header">
+      <div class="header-left">
+        <div class="brand-badge">A</div>
+        <div class="brand-titles">
+          <div class="brand-name">Archviz Studio Pro</div>
+          <div id="projectSubtitle" class="brand-sub">
+            Project: Villa Verano — 3 Bed Residence • 252 m² • UV2 Bake-Ready
+          </div>
+        </div>
+      </div>
+
+      <nav class="workflow-tabs">
+        <button class="wf-tab" data-mode="blueprint">Blueprint</button>
+        <button class="wf-tab" data-mode="materials">Materials &amp; Models</button>
+        <button class="wf-tab" data-mode="baking">Lighting &amp; Bake</button>
+        <button class="wf-tab" data-mode="walkthrough">Walkthrough</button>
+        <button class="wf-tab active" data-mode="split">[Split View]</button>
+      </nav>
+
+      <div class="header-right">
+        <div class="engine-pill">
+          <span class="dot-live"></span>
+          <span id="fpsReadout">60 FPS</span>
+          <span class="sep">•</span>
+          <span id="giStatusLabel">HDRI + Sun Rig</span>
+        </div>
+        <button id="btnExportSteynCity" class="btn-primary-blue">
+          Export for Steyn City
+        </button>
+      </div>
+    </header>
+
+    <!-- SECONDARY BLUEPRINT / IMPORT BAR -->
+    <div class="sub-toolbar">
+      <div class="sub-group">
+        <span class="sub-label">BLUEPRINT:</span>
+        <button id="btnLoad3Bed" class="chip-btn active">3-Bed Villa (Residential)</button>
+        <button id="btnLoadCorporate" class="chip-btn">Corporate Atrium Lobby</button>
+        <label class="chip-btn file-chip" for="dxfUploadInput">
+          + Import CAD (.DXF)
+          <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
+        </label>
+        <label class="chip-btn file-chip" for="customModelUploadInput">
+          + Import SketchUp / Chocofur (.GLB/.OBJ)
+          <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj" class="hidden" />
+        </label>
+      </div>
+
+      <div class="sub-group">
+        <button id="btnToolSelect" class="chip-btn active" title="Select Mesh / Furniture">Select</button>
+        <button id="btnToolMeasure" class="chip-btn" title="Click 2 points to measure in meters">Measure (m)</button>
+        <button id="btnToolDollhouse" class="chip-btn" title="Hide ceilings for 3D floorplan cutaway">Dollhouse Cut</button>
+        <button id="btnRunFullAutoBake" class="chip-btn accent-gold">⚡ Auto-Bake AAA GI</button>
+      </div>
+    </div>
+
+    <!-- MAIN STUDIO WORKSPACE (3-COLUMN IDE LAYOUT) -->
+    <main class="studio-workspace">
+      <!-- LEFT STUDIO DOCK: GUIDED WORKFLOW + PBR MATERIALS + 3D MODELS -->
+      <aside class="left-dock">
+        <!-- GUIDED NEXT-STEP ASSISTANT -->
+        <div class="guided-card">
+          <div class="guided-head">
+            <span class="guided-kicker">GUIDED NEXT STEP</span>
+            <span id="guidedStepCount" class="guided-step-badge">Step 1 / 5</span>
+          </div>
+          <div id="guidedNextTitle" class="guided-title">1. Blueprint &amp; Metric Audit</div>
+          <div id="guidedNextDesc" class="guided-desc">
+            Verify 1:1 metric walls, openings, and clean bake topology.
+          </div>
+          <div id="bakeProgressWrap" class="bake-progress hidden">
+            <div id="bakeProgressText" class="bake-progress-text">Baking GI...</div>
+            <div class="progress-track"><div id="bakeProgressFill" class="progress-fill"></div></div>
+          </div>
+          <button id="btnGuidedNextAction" class="btn-guided-next">
+            ▶ Complete Step 1 Now
+          </button>
+        </div>
+
+        <!-- LEFT TABS -->
+        <div class="dock-tabs">
+          <button class="dock-tab active" data-ltab="materials">PBR Materials</button>
+          <button class="dock-tab" data-ltab="models">3D Models</button>
+          <button class="dock-tab" data-ltab="baking">Bake Steps</button>
+        </div>
+
+        <!-- TAB 1: DRAG-AND-DROP PBR MATERIAL LIBRARY -->
+        <div id="ltab-materials" class="dock-pane">
+          <div class="pane-hint">
+            Drag any PBR material directly onto a 3D wall, floor, ceiling, or kitchen island.
+          </div>
+          <div id="materialGrid" class="asset-grid"></div>
+        </div>
+
+        <!-- TAB 2: DRAG-AND-DROP 3D MODEL LIBRARY -->
+        <div id="ltab-models" class="dock-pane hidden">
+          <div class="pane-hint">
+            Drag any 3D furniture model directly onto the floor — or import SketchUp/Chocofur .GLB/.OBJ above.
+          </div>
+          <div id="modelGrid" class="asset-grid"></div>
+        </div>
+
+        <!-- TAB 3: COMPLETE 5-STEP GUIDED BAKING PIPELINE -->
+        <div id="ltab-baking" class="dock-pane hidden">
+          <div class="pane-hint">
+            Follow each automated step for photorealistic UV2 lightmaps, reflections &amp; Steyn City export.
+          </div>
+          <div id="bakeStepsList" class="bake-steps-list"></div>
+          <button id="btnAutoBakeAll" class="btn-primary-blue full-w" style="margin-top: 8px">
+            ⚡ Run Automated Steps 1–4
+          </button>
+        </div>
+      </aside>
+
+      <!-- CENTER VIEWPORT: SPLIT-VIEW BLUEPRINT OVERLAY + BABYLON.JS AAA ENGINE -->
+      <section class="viewport-stage" id="viewportStage">
+        <canvas id="renderCanvas"></canvas>
+
+        <!-- INTERACTIVE SPLIT-VIEW BLUEPRINT LAYER -->
+        <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 44%">
+          <canvas id="blueprintCanvas"></canvas>
+          <div class="vp-badge vp-badge-left">VIEWPORT 01 • TECHNICAL CAD/BIM BLUEPRINT (1:1 METRIC)</div>
+        </div>
+
+        <!-- DRAGGABLE SPLIT-VIEW DIVIDER HANDLE -->
+        <div id="splitDivider" class="split-divider" style="left: 44%">
+          <div class="split-knob" title="Drag left/right to compare Blueprint vs AAA Render">
+            ◀ ▶
+          </div>
+        </div>
+
+        <div class="vp-badge vp-badge-right">
+          VIEWPORT 02 • BABYLON.JS AAA HDRI + BAKED GI ENGINE
+        </div>
+
+        <!-- DRAG-AND-DROP TARGET INDICATOR -->
+        <div id="dropIndicator" class="drop-indicator hidden">
+          Release to apply onto 3D surface
+        </div>
+
+        <!-- FLOATING SELECTED FURNITURE TRANSFORM BAR -->
+        <div id="selectionBar" class="selection-bar hidden">
+          <span id="selectedItemName" class="sel-name">Designer L-Sofa</span>
+          <button id="btnSelRotL" class="sel-btn">↺ 45°</button>
+          <button id="btnSelRotR" class="sel-btn">↻ 45°</button>
+          <button id="btnSelScaleUp" class="sel-btn">+10%</button>
+          <button id="btnSelScaleDown" class="sel-btn">-10%</button>
+          <button id="btnSelDelete" class="sel-btn danger">Delete</button>
+        </div>
+
+        <!-- FLOATING TOAST / MEASURE READOUT -->
+        <div id="viewportToast" class="viewport-toast">
+          Drag PBR materials onto walls/floors • Drag 3D models onto floor • Drag center handle for Split View
+        </div>
+
+        <!-- BOTTOM WALKTHROUGH & ROOM CAMERA TIMELINE -->
+        <div class="bottom-cam-bar">
+          <div class="cam-controls">
+            <button id="btnTourPlayPause" class="cam-btn primary">▶ Auto Tour</button>
+            <button id="btnCamOrbit" class="cam-btn active">Orbit</button>
+            <button id="btnCamWalk" class="cam-btn">WASD Walk</button>
+          </div>
+          <div id="roomQuickButtons" class="room-pills"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT STUDIO DOCK: ADVANCED HDRI + SUN-LINKED LIGHTING & CAMERA -->
+      <aside class="right-dock">
+        <div class="section-heading">LIGHTING CONTROLS (HDRI + SUN LINKED)</div>
+
+        <div class="preset-grid">
+          <button class="preset-btn active" data-preset="daylight">Daylight (14:30)</button>
+          <button class="preset-btn" data-preset="golden">Golden Hour</button>
+          <button class="preset-btn" data-preset="overcast">Overcast</button>
+          <button class="preset-btn" data-preset="night">Night / Interior</button>
+        </div>
+
+        <!-- CIRCULAR SUN COMPASS DIAL (matches reference mockup) -->
+        <div class="sun-dial-wrap">
+          <div class="sun-dial" id="sunDialVisual">
+            <span class="dial-dir dir-n">N</span>
+            <span class="dial-dir dir-e">E</span>
+            <span class="dial-dir dir-s">S</span>
+            <span class="dial-dir dir-w">W</span>
+            <div id="sunDialArm" class="sun-dial-arm">
+              <div class="sun-dial-dot"></div>
+            </div>
+            <div id="sunDialTime" class="sun-dial-time">14:30</div>
+          </div>
+          <input
+            id="timeOfDaySlider"
+            type="range"
+            min="6.5"
+            max="20.5"
+            step="0.25"
+            value="14.5"
+            class="studio-range"
+          />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Sun Intensity</span>
+            <span id="valSunInt" class="slider-val">105%</span>
+          </div>
+          <input id="slSunInt" type="range" min="0.1" max="2.0" step="0.05" value="1.05" class="studio-range" />
+
+          <div class="slider-row">
+            <span>HDRI Sky Exposure</span>
+            <span id="valSkyExp" class="slider-val">1.15 EV</span>
+          </div>
+          <input id="slSkyExp" type="range" min="0.2" max="2.2" step="0.05" value="1.15" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Color Temperature</span>
+            <span id="valColorTemp" class="slider-val">5400K</span>
+          </div>
+          <input id="slColorTemp" type="range" min="3200" max="6500" step="100" value="5400" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Interior Lumens</span>
+            <span id="valLumens" class="slider-val">100%</span>
+          </div>
+          <input id="slLumens" type="range" min="0.2" max="2.6" step="0.1" value="1.0" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Indirect GI Bounce</span>
+            <span id="valBounce" class="slider-val">1.15×</span>
+          </div>
+          <input id="slBounce" type="range" min="0.4" max="2.2" step="0.05" value="1.15" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="toggle-list">
+          <label class="toggle-item">
+            <span>Baked GI Lightmaps</span>
+            <input id="togBakedGi" type="checkbox" checked />
+          </label>
+          <label class="toggle-item">
+            <span>Soft Sun Shadows (2K PCF)</span>
+            <input id="togShadows" type="checkbox" checked />
+          </label>
+          <label class="toggle-item">
+            <span>Cinematic Depth of Field</span>
+            <input id="togDof" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section-heading">CAMERA &amp; LENS</div>
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Focal Length (FOV)</span>
+            <span id="valLens" class="slider-val">26 mm</span>
+          </div>
+          <input id="slLens" type="range" min="18" max="50" step="1" value="26" class="studio-range" />
+
+          <div class="slider-row">
+            <span>ACES Filmic Exposure</span>
+            <span id="valExp" class="slider-val">1.08 EV</span>
+          </div>
+          <input id="slExp" type="range" min="0.6" max="1.8" step="0.04" value="1.08" class="studio-range" />
+        </div>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

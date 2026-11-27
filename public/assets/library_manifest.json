@@ -1,0 +1,104 @@
+{
+  "textures": [
+    {
+      "id": "oak_floor",
+      "name": "Natural Oak Parquet",
+      "diffuse": "/assets/textures/oak_floor/diffuse.jpg",
+      "normal": "/assets/textures/oak_floor/normal.jpg",
+      "roughness": "/assets/textures/oak_floor/roughness.jpg"
+    },
+    {
+      "id": "travertine_marble",
+      "name": "Calacatta Travertine",
+      "diffuse": "/assets/textures/travertine_marble/diffuse.jpg",
+      "normal": "/assets/textures/travertine_marble/normal.jpg",
+      "roughness": "/assets/textures/travertine_marble/roughness.jpg"
+    },
+    {
+      "id": "stucco_plaster",
+      "name": "Architectural Plaster",
+      "diffuse": "/assets/textures/stucco_plaster/diffuse.jpg",
+      "normal": "/assets/textures/stucco_plaster/normal.jpg",
+      "roughness": "/assets/textures/stucco_plaster/roughness.jpg"
+    },
+    {
+      "id": "arch_concrete",
+      "name": "Fair-Faced Concrete",
+      "diffuse": "/assets/textures/arch_concrete/diffuse.jpg",
+      "normal": "/assets/textures/arch_concrete/normal.jpg",
+      "roughness": "/assets/textures/arch_concrete/roughness.jpg"
+    },
+    {
+      "id": "sandstone_cladding",
+      "name": "Honed Sandstone",
+      "diffuse": "/assets/textures/sandstone_cladding/diffuse.jpg",
+      "normal": "/assets/textures/sandstone_cladding/normal.jpg",
+      "roughness": "/assets/textures/sandstone_cladding/roughness.jpg"
+    },
+    {
+      "id": "timber_slats",
+      "name": "Warm Timber Cladding",
+      "diffuse": "/assets/textures/timber_slats/diffuse.jpg",
+      "normal": "/assets/textures/timber_slats/normal.jpg",
+      "roughness": "/assets/textures/timber_slats/roughness.jpg"
+    }
+  ],
+  "models": [
+    {
+      "id": "sofa_03",
+      "name": "Designer L-Sofa",
+      "category": "Living",
+      "rootUrl": "/assets/models/sofa_03/",
+      "fileName": "sofa_03_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/sofa_03.png?width=256"
+    },
+    {
+      "id": "ArmChair_01",
+      "name": "Lounge Armchair",
+      "category": "Living",
+      "rootUrl": "/assets/models/ArmChair_01/",
+      "fileName": "ArmChair_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/ArmChair_01.png?width=256"
+    },
+    {
+      "id": "CoffeeTable_01",
+      "name": "Sculptural Coffee Table",
+      "category": "Living",
+      "rootUrl": "/assets/models/CoffeeTable_01/",
+      "fileName": "CoffeeTable_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/CoffeeTable_01.png?width=256"
+    },
+    {
+      "id": "wooden_table_02",
+      "name": "Oak Dining Table",
+      "category": "Dining",
+      "rootUrl": "/assets/models/wooden_table_02/",
+      "fileName": "wooden_table_02_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/wooden_table_02.png?width=256"
+    },
+    {
+      "id": "modern_arm_chair_01",
+      "name": "Modern Accent Chair",
+      "category": "Living",
+      "rootUrl": "/assets/models/modern_arm_chair_01/",
+      "fileName": "modern_arm_chair_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/modern_arm_chair_01.png?width=256"
+    },
+    {
+      "id": "side_table_tall_01",
+      "name": "Bedside Accent Table",
+      "category": "Bedroom",
+      "rootUrl": "/assets/models/side_table_tall_01/",
+      "fileName": "side_table_tall_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/side_table_tall_01.png?width=256"
+    },
+    {
+      "id": "GothicBed_01",
+      "name": "King Master Bed",
+      "category": "Bedroom",
+      "rootUrl": "/assets/models/GothicBed_01/",
+      "fileName": "GothicBed_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/GothicBed_01.png?width=256"
+    }
+  ]
+}
