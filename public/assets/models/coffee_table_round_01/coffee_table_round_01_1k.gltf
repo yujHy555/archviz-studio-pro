@@ -15,13 +15,13 @@
   "nodes": [
     {
       "mesh": 0,
-      "name": "GothicBed_01"
+      "name": "coffee_table_round_01"
     }
   ],
   "materials": [
     {
       "doubleSided": true,
-      "name": "GothicBed_01",
+      "name": "coffee_table_round_01",
       "normalTexture": {
         "index": 0
       },
@@ -37,7 +37,7 @@
   ],
   "meshes": [
     {
-      "name": "Plane.004",
+      "name": "Plane.001",
       "primitives": [
         {
           "attributes": {
@@ -68,76 +68,76 @@
   "images": [
     {
       "mimeType": "image/jpeg",
-      "name": "GothicBed_01_nor_gl",
-      "uri": "textures/GothicBed_01_nor_gl_1k.jpg"
+      "name": "coffee_table_round_01_nor_gl.png",
+      "uri": "textures/coffee_table_round_01_nor_gl_1k.jpg"
     },
     {
       "mimeType": "image/jpeg",
-      "name": "GothicBed_01_diff",
-      "uri": "textures/GothicBed_01_diff_1k.jpg"
+      "name": "coffee_table_round_01_diff.png",
+      "uri": "textures/coffee_table_round_01_diff_1k.jpg"
     },
     {
       "mimeType": "image/jpeg",
-      "name": "GothicBed_01_metallic-GothicBed_01_roughness",
-      "uri": "textures/GothicBed_01_arm_1k.jpg"
+      "name": "coffee_table_round_01_metal.png-coffee_table_round_01_rough.png",
+      "uri": "textures/coffee_table_round_01_arm_1k.jpg"
     }
   ],
   "accessors": [
     {
       "bufferView": 0,
       "componentType": 5126,
-      "count": 17068,
+      "count": 3339,
       "max": [
-        0.782444417476654,
-        1.5338401794433594,
-        0.9868945479393005
+        0.6506503820419312,
+        0.4896320104598999,
+        0.6506507992744446
       ],
       "min": [
-        -0.7113074660301208,
-        -1.181181374931839e-7,
-        -1.053105354309082
+        -0.6506505608558655,
+        -0.0013774335384368896,
+        -0.6506507992744446
       ],
       "type": "VEC3"
     },
     {
       "bufferView": 1,
       "componentType": 5126,
-      "count": 17068,
+      "count": 3339,
       "type": "VEC3"
     },
     {
       "bufferView": 2,
       "componentType": 5126,
-      "count": 17068,
+      "count": 3339,
       "type": "VEC2"
     },
     {
       "bufferView": 3,
       "componentType": 5123,
-      "count": 56235,
+      "count": 12132,
       "type": "SCALAR"
     }
   ],
   "bufferViews": [
     {
       "buffer": 0,
-      "byteLength": 204816,
+      "byteLength": 40068,
       "byteOffset": 0
     },
     {
       "buffer": 0,
-      "byteLength": 204816,
-      "byteOffset": 204816
+      "byteLength": 40068,
+      "byteOffset": 40068
     },
     {
       "buffer": 0,
-      "byteLength": 136544,
-      "byteOffset": 409632
+      "byteLength": 26712,
+      "byteOffset": 80136
     },
     {
       "buffer": 0,
-      "byteLength": 112470,
-      "byteOffset": 546176
+      "byteLength": 24264,
+      "byteOffset": 106848
     }
   ],
   "samplers": [
@@ -148,8 +148,8 @@
   ],
   "buffers": [
     {
-      "byteLength": 658648,
-      "uri": "GothicBed_01.bin"
+      "byteLength": 131112,
+      "uri": "coffee_table_round_01.bin"
     }
   ]
 }

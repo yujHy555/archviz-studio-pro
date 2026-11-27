@@ -503,7 +503,7 @@ body {
   left: 0;
   bottom: 0;
   overflow: hidden;
-  pointer-events: none;
+  pointer-events: auto;
   border-right: 2px solid var(--cyan);
   z-index: 6;
 }
@@ -513,6 +513,7 @@ body {
   max-width: none;
   height: 100%;
   display: block;
+  cursor: crosshair;
 }
 
 .split-divider {
@@ -848,4 +849,242 @@ body {
     width: 72px;
     height: 72px;
   }
+}
+
+/* NEW PRO CAD OUTLINER, BLENDER NAV GIZMO, SNAP SELECT & 2K HDRI LIBRARY */
+.mini-select {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  outline: none;
+}
+
+.mini-select option {
+  background: #171c24;
+  color: #f1f5f9;
+}
+
+.dock-tabs.four-tabs {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.outliner-search {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 11px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  outline: none;
+}
+
+.outliner-search:focus {
+  border-color: var(--cyan);
+}
+
+.outliner-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.outliner-group {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.outliner-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #bae6fd;
+  cursor: pointer;
+}
+
+.outliner-group-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.outliner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.outliner-row:hover {
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.outliner-row.selected {
+  background: rgba(59, 130, 246, 0.28);
+  color: #fff;
+  font-weight: 600;
+}
+
+.outliner-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outliner-actions {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.out-act-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 1px 3px;
+  border-radius: 4px;
+}
+
+.out-act-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.out-act-btn.dim {
+  opacity: 0.35;
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.filter-pill {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter-pill.active,
+.filter-pill:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--cyan);
+  color: #fff;
+}
+
+/* BLENDER-STYLE 3D NAVIGATION GIZMO DOCK */
+.nav-gizmo-dock {
+  position: absolute;
+  top: 40px;
+  right: 12px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+#blenderNavGizmo {
+  width: 104px;
+  height: 104px;
+  cursor: pointer;
+}
+
+.ortho-quick-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  width: 112px;
+}
+
+.ortho-btn,
+.ortho-proj-btn {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+  border-radius: 5px;
+  padding: 3px 2px;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ortho-proj-btn {
+  width: 112px;
+  padding: 4px;
+  color: #bae6fd;
+}
+
+.ortho-btn:hover,
+.ortho-proj-btn:hover,
+.ortho-proj-btn.active {
+  border-color: var(--cyan);
+  background: rgba(56, 189, 248, 0.24);
+  color: #fff;
+}
+
+/* 2K HDRI HAVEN SKY LIBRARY GRID */
+.hdri-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.hdri-card {
+  position: relative;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  background: var(--bg-panel-2);
+  transition: 0.15s ease;
+}
+
+.hdri-card:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.hdri-card.active {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px rgba(212, 176, 106, 0.4);
+}
+
+.hdri-thumb {
+  height: 44px;
+  background-size: cover;
+  background-position: center;
+}
+
+.hdri-label {
+  padding: 4px 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

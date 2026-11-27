@@ -16,10 +16,19 @@ import { BlueprintDesign } from '../blueprint/BlueprintSchema';
 
 export type LightingPresetId = 'daylight' | 'golden' | 'overcast' | 'night';
 
+export interface HdriLibraryItem {
+  id: string;
+  sourceId: string;
+  name: string;
+  mood: string;
+  url: string;
+  thumb: string;
+}
+
 /**
- * Advanced Babylon.js HDRI + Sun-Linked Physically-Based Lighting Rig.
- * Synchronizes real South African CC0 HDRI IBL sky rotation with the DirectionalLight sun,
- * PCF soft shadows, Kelvin color temperature, interior room lumens, and ACES Filmic post-processing.
+ * Advanced Babylon.js 2K HDRI Library + Sun-Linked Physically-Based Lighting Rig.
+ * Loads free 2K HDRI Haven skies, links sky rotation to the DirectionalLight sun,
+ * drives 2048px PCF soft shadows, Kelvin color temperature, interior lumens, and ACES Filmic post-processing.
  */
 export class HdriSunRig {
   private scene: Scene;
@@ -29,16 +38,17 @@ export class HdriSunRig {
   public interiorLights: PointLight[] = [];
   public pipeline: DefaultRenderingPipeline | null = null;
 
-  private dayHdri: HDRCubeTexture | null = null;
-  private goldenHdri: HDRCubeTexture | null = null;
+  public hdriLibrary: HdriLibraryItem[] = [];
+  public activeHdriId = 'jhb_partly_cloudy_2k';
+  private hdriCache = new Map<string, HDRCubeTexture>();
   private activeHdri: HDRCubeTexture | null = null;
   private skyboxMesh: Mesh | null = null;
 
   // Rig state
-  public timeHour = 14.5; // 14:30 SAST
-  public sunIntensityScale = 1.0;
+  public timeHour = 14.5;
+  public sunIntensityScale = 1.05;
   public skyExposure = 1.15;
-  public colorTempK = 5200;
+  public colorTempK = 5400;
   public interiorLumensScale = 1.0;
   public indirectBounce = 1.15;
 
@@ -50,7 +60,7 @@ export class HdriSunRig {
     this.sunLight.position = new Vector3(24, 34, 22);
     this.sunLight.intensity = 3.2;
     this.sunLight.shadowMinZ = 2;
-    this.sunLight.shadowMaxZ = 120;
+    this.sunLight.shadowMaxZ = 140;
 
     this.hemiLight = new HemisphericLight('archHemiFill', new Vector3(0, 1, 0), scene);
     this.hemiLight.intensity = 0.55;
@@ -63,22 +73,45 @@ export class HdriSunRig {
     this.shadowGen.bias = 0.0004;
     this.shadowGen.normalBias = 0.012;
 
-    this.loadHdriEnvironments();
     this.updateSunAndHdri();
   }
 
-  private loadHdriEnvironments(): void {
+  public async loadHdriLibrary(): Promise<HdriLibraryItem[]> {
     try {
-      this.dayHdri = new HDRCubeTexture('/assets/hdri/johannesburg_day.hdr', this.scene, 256, false, true, false, true);
-      this.goldenHdri = new HDRCubeTexture('/assets/hdri/golden_hour.hdr', this.scene, 256, false, true, false, true);
-      this.setHdri(this.dayHdri);
-    } catch (err) {
-      console.warn('[HdriSunRig] HDRI fallback active:', err);
+      const resp = await fetch('/assets/hdri/hdri_manifest.json');
+      if (resp.ok) {
+        this.hdriLibrary = (await resp.json()) as HdriLibraryItem[];
+      }
+    } catch {
+      this.hdriLibrary = [
+        {
+          id: 'johannesburg_day',
+          sourceId: 'kloofendal_48d_partly_cloudy_puresky',
+          name: 'Johannesburg Sky',
+          mood: 'Daylight',
+          url: '/assets/hdri/johannesburg_day.hdr',
+          thumb: '',
+        },
+      ];
     }
+
+    if (this.hdriLibrary.length > 0) {
+      this.selectHdriById(this.hdriLibrary[0].id);
+    }
+    return this.hdriLibrary;
   }
 
-  private setHdri(tex: HDRCubeTexture | null): void {
-    if (!tex) return;
+  public selectHdriById(id: string): HdriLibraryItem | undefined {
+    const item = this.hdriLibrary.find((h) => h.id === id);
+    if (!item) return undefined;
+    this.activeHdriId = id;
+
+    let tex = this.hdriCache.get(id);
+    if (!tex) {
+      tex = new HDRCubeTexture(item.url, this.scene, 512, false, true, false, true);
+      this.hdriCache.set(id, tex);
+    }
+
     this.activeHdri = tex;
     this.scene.environmentTexture = tex;
     this.scene.environmentIntensity = this.skyExposure;
@@ -87,10 +120,13 @@ export class HdriSunRig {
       this.skyboxMesh.dispose();
       this.skyboxMesh = null;
     }
-    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.06, false);
+    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.04, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
     }
+
+    this.updateSunAndHdri();
+    return item;
   }
 
   public initPostProcessing(cameras: Camera[]): void {
@@ -139,35 +175,33 @@ export class HdriSunRig {
       this.skyExposure = 1.15;
       this.colorTempK = 5400;
       this.interiorLumensScale = 0.85;
-      this.setHdri(this.dayHdri);
+      this.selectHdriById('jhb_partly_cloudy_2k');
     } else if (preset === 'golden') {
       this.timeHour = 17.25;
       this.sunIntensityScale = 0.95;
-      this.skyExposure = 1.0;
+      this.skyExposure = 1.05;
       this.colorTempK = 3800;
       this.interiorLumensScale = 1.45;
-      this.setHdri(this.goldenHdri);
+      this.selectHdriById('highveld_sunset_2k');
     } else if (preset === 'overcast') {
       this.timeHour = 12.0;
       this.sunIntensityScale = 0.35;
       this.skyExposure = 1.25;
       this.colorTempK = 6200;
       this.interiorLumensScale = 1.15;
-      this.setHdri(this.dayHdri);
+      this.selectHdriById('archviz_studio_2k');
     } else {
-      // Night / Architectural Interior Showcase
       this.timeHour = 20.0;
       this.sunIntensityScale = 0.08;
-      this.skyExposure = 0.28;
+      this.skyExposure = 0.35;
       this.colorTempK = 3200;
       this.interiorLumensScale = 2.15;
-      this.setHdri(this.goldenHdri);
+      this.selectHdriById('blue_hour_dusk_2k');
     }
     this.updateSunAndHdri();
   }
 
   public updateSunAndHdri(): void {
-    // Map hour (6..20) to Johannesburg Southern Hemisphere solar arc (North sky at noon!)
     const isNight = this.timeHour >= 18.75 || this.timeHour <= 5.5;
     const progress = Math.max(0, Math.min(1, (this.timeHour - 6.0) / 12.5));
     const elevRad = isNight ? 0.25 : Math.max(0.1, Math.sin(progress * Math.PI) * 1.12);
@@ -182,12 +216,10 @@ export class HdriSunRig {
     this.sunLight.position = sunFromOrigin.scale(42);
     this.sunLight.direction = sunFromOrigin.scale(-1);
 
-    // Sync HDRI sky dome rotation directly to sun azimuth!
     if (this.activeHdri) {
       this.activeHdri.rotationY = azimRad - Math.PI * 0.5;
     }
 
-    // Kelvin color temperature mapping (3200K warm -> 6500K cool daylight)
     const kNorm = Math.max(0, Math.min(1, (this.colorTempK - 3200) / 3300));
     this.sunLight.diffuse = Color3.Lerp(
       new Color3(1.0, 0.72, 0.45),

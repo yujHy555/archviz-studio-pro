@@ -112,16 +112,30 @@ export class BlueprintGenerator {
     const root = new TransformNode(`ArchvizProperty_${design.id}`, this.scene);
     this.currentRoot = root;
 
-    // 1. Exterior Site Plinth & Architectural Landscape Base
+    // 1. Exterior Site Plinth & Architectural Landscape Base (real CC0 PBR lawn + stone pavers!)
     const siteBase = MeshBuilder.CreateBox(
-      'Site_Landscape_Base',
-      { width: design.widthM + 14, height: 0.4, depth: design.depthM + 16 },
+      'Site_Landscape_Lawn',
+      { width: design.widthM + 20, height: 0.4, depth: design.depthM + 22 },
       this.scene
     );
     siteBase.position.set(0, -0.22, 1.5);
-    siteBase.material = this.lawnMat;
+    siteBase.material = this.matMgr.getMaterial('exterior_lawn');
     siteBase.parent = root;
     siteBase.receiveShadows = true;
+    siteBase.metadata = { archType: 'exterior', label: 'Exterior Landscape Lawn', bakeable: false };
+    BlueprintGenerator.prepareMeshForBaking(siteBase, (design.widthM + 20) / 3.2, (design.depthM + 22) / 3.2);
+
+    const stoneApron = MeshBuilder.CreateBox(
+      'Exterior_Stone_Perimeter_Apron',
+      { width: design.widthM + 3.2, height: 0.14, depth: design.depthM + 3.4 },
+      this.scene
+    );
+    stoneApron.position.set(0, -0.06, -0.5);
+    stoneApron.material = this.matMgr.getMaterial('exterior_stone_paver');
+    stoneApron.parent = root;
+    stoneApron.receiveShadows = true;
+    stoneApron.metadata = { archType: 'exterior', label: 'Exterior Stone Walkway Apron', bakeable: false };
+    BlueprintGenerator.prepareMeshForBaking(stoneApron, (design.widthM + 3.2) / 2.2, (design.depthM + 3.4) / 2.2);
 
     const foundationSlab = MeshBuilder.CreateBox(
       'Foundation_Concrete_Slab',
@@ -132,6 +146,8 @@ export class BlueprintGenerator {
     foundationSlab.material = this.matMgr.getMaterial('arch_concrete');
     foundationSlab.parent = root;
     foundationSlab.receiveShadows = true;
+    foundationSlab.metadata = { archType: 'exterior', label: 'Foundation Concrete Plinth', bakeable: false };
+    BlueprintGenerator.prepareMeshForBaking(foundationSlab, design.widthM / 2.5, design.depthM / 2.5);
     this.shadowGen.addShadowCaster(foundationSlab, false);
 
     // 2. Room Floors & Ceilings (each individually draggable for PBR materials & lightmap-baked!)
@@ -242,7 +258,7 @@ export class BlueprintGenerator {
       this.bakeableMeshes.push(desk);
     }
 
-    // 5. Covered Patio Timber Deck & Infinity Pool (for Residential)
+    // 5. Covered Patio Teak Timber Deck & Infinity Pool (real CC0 PBR decking + stone coping!)
     if (design.hasPool) {
       const patioDeck = MeshBuilder.CreateBox(
         'Covered_Patio_Deck',
@@ -250,11 +266,11 @@ export class BlueprintGenerator {
         this.scene
       );
       patioDeck.position.set(0, 0.0, 8.5);
-      patioDeck.material = this.deckWoodMat;
+      patioDeck.material = this.matMgr.getMaterial('exterior_deck_wood');
       patioDeck.parent = root;
       patioDeck.receiveShadows = true;
-      patioDeck.metadata = { archType: 'floor', label: 'Patio Timber Deck', bakeable: true, size: [18.4, 4.8] };
-      BlueprintGenerator.prepareMeshForBaking(patioDeck, 6, 2);
+      patioDeck.metadata = { archType: 'floor', label: 'Patio Teak Timber Deck', bakeable: true, size: [18.4, 4.8] };
+      BlueprintGenerator.prepareMeshForBaking(patioDeck, 7.0, 2.2);
       this.bakeableMeshes.push(patioDeck);
 
       const patioRoof = MeshBuilder.CreateBox(
@@ -266,19 +282,21 @@ export class BlueprintGenerator {
       patioRoof.material = this.matMgr.getMaterial('timber_slats');
       patioRoof.parent = root;
       patioRoof.receiveShadows = true;
+      BlueprintGenerator.prepareMeshForBaking(patioRoof, 6.5, 1.8);
       this.shadowGen.addShadowCaster(patioRoof, false);
       this.roofMeshes.push(patioRoof);
 
-      // Infinity Lap Pool
+      // Infinity Lap Pool with Exterior Stone Coping
       const poolCoping = MeshBuilder.CreateBox(
         'Infinity_Pool_Coping',
         { width: 11.4, height: 0.32, depth: 3.6 },
         this.scene
       );
       poolCoping.position.set(-2.2, -0.05, 11.8);
-      poolCoping.material = this.matMgr.getMaterial('travertine_marble');
+      poolCoping.material = this.matMgr.getMaterial('exterior_stone_paver');
       poolCoping.parent = root;
       poolCoping.receiveShadows = true;
+      BlueprintGenerator.prepareMeshForBaking(poolCoping, 5.0, 1.8);
 
       const poolWater = MeshBuilder.CreateBox(
         'Infinity_Pool_Water',

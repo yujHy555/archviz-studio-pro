@@ -1,0 +1,50 @@
+[
+  {
+    "id": "jhb_partly_cloudy_2k",
+    "sourceId": "kloofendal_48d_partly_cloudy_puresky",
+    "name": "Johannesburg Sky (2K)",
+    "mood": "Daylight",
+    "url": "/assets/hdri/jhb_partly_cloudy_2k.hdr",
+    "thumb": "/assets/hdri/jhb_partly_cloudy_2k.png"
+  },
+  {
+    "id": "highveld_sunset_2k",
+    "sourceId": "kloppenheim_06_puresky",
+    "name": "Highveld Golden Hour (2K)",
+    "mood": "Golden Hour",
+    "url": "/assets/hdri/highveld_sunset_2k.hdr",
+    "thumb": "/assets/hdri/highveld_sunset_2k.png"
+  },
+  {
+    "id": "blue_hour_dusk_2k",
+    "sourceId": "qwantani_dusk_2_puresky",
+    "name": "Blue Hour Twilight (2K)",
+    "mood": "Twilight",
+    "url": "/assets/hdri/blue_hour_dusk_2k.hdr",
+    "thumb": "/assets/hdri/blue_hour_dusk_2k.png"
+  },
+  {
+    "id": "crisp_midday_2k",
+    "sourceId": "citrus_orchard_road_puresky",
+    "name": "Crisp Midday Sun (2K)",
+    "mood": "Midday",
+    "url": "/assets/hdri/crisp_midday_2k.hdr",
+    "thumb": "/assets/hdri/crisp_midday_2k.png"
+  },
+  {
+    "id": "clear_highveld_2k",
+    "sourceId": "syferfontein_18d_clear_puresky",
+    "name": "Clear Highveld Blue (2K)",
+    "mood": "Clear Sky",
+    "url": "/assets/hdri/clear_highveld_2k.hdr",
+    "thumb": "/assets/hdri/clear_highveld_2k.png"
+  },
+  {
+    "id": "archviz_studio_2k",
+    "sourceId": "studio_small_09",
+    "name": "Archviz Softbox Studio (2K)",
+    "mood": "Studio",
+    "url": "/assets/hdri/archviz_studio_2k.hdr",
+    "thumb": "/assets/hdri/archviz_studio_2k.png"
+  }
+]

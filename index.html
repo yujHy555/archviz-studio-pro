@@ -22,7 +22,7 @@
         <h2>Rotate Device for Studio Widescreen</h2>
         <p>
           <strong>Archviz Studio Pro</strong> requires widescreen landscape orientation for the
-          split-view blueprint, PBR material dock, and AAA real-time engine.
+          interactive CAD blueprint, PBR material dock, and AAA real-time engine.
         </p>
       </div>
     </div>
@@ -40,10 +40,10 @@
       </div>
 
       <nav class="workflow-tabs">
-        <button class="wf-tab" data-mode="blueprint">Blueprint</button>
+        <button class="wf-tab" data-mode="blueprint">Technical CAD</button>
         <button class="wf-tab" data-mode="materials">Materials &amp; Models</button>
-        <button class="wf-tab" data-mode="baking">Lighting &amp; Bake</button>
-        <button class="wf-tab" data-mode="walkthrough">Walkthrough</button>
+        <button class="wf-tab" data-mode="baking">HDRI &amp; Bake</button>
+        <button class="wf-tab" data-mode="walkthrough">3D Walkthrough</button>
         <button class="wf-tab active" data-mode="split">[Split View]</button>
       </nav>
 
@@ -52,7 +52,7 @@
           <span class="dot-live"></span>
           <span id="fpsReadout">60 FPS</span>
           <span class="sep">•</span>
-          <span id="giStatusLabel">HDRI + Sun Rig</span>
+          <span id="giStatusLabel">2K HDRI + Sun Rig</span>
         </div>
         <button id="btnExportSteynCity" class="btn-primary-blue">
           Export for Steyn City
@@ -60,33 +60,51 @@
       </div>
     </header>
 
-    <!-- SECONDARY BLUEPRINT / IMPORT BAR -->
+    <!-- SECONDARY BLUEPRINT + TRANSFORM GIZMO + SNAPPING TOOLBAR -->
     <div class="sub-toolbar">
       <div class="sub-group">
         <span class="sub-label">BLUEPRINT:</span>
-        <button id="btnLoad3Bed" class="chip-btn active">3-Bed Villa (Residential)</button>
-        <button id="btnLoadCorporate" class="chip-btn">Corporate Atrium Lobby</button>
+        <button id="btnLoad3Bed" class="chip-btn active">3-Bed Villa</button>
+        <button id="btnLoadCorporate" class="chip-btn">Corporate Atrium</button>
         <label class="chip-btn file-chip" for="dxfUploadInput">
-          + Import CAD (.DXF)
+          + CAD (.DXF)
           <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
         </label>
         <label class="chip-btn file-chip" for="customModelUploadInput">
-          + Import SketchUp / Chocofur (.GLB/.OBJ)
+          + SketchUp / Chocofur (.GLB/.OBJ)
           <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj" class="hidden" />
         </label>
       </div>
 
+      <!-- INDUSTRY-STANDARD TRANSFORM GIZMOS & METRIC SNAP SYSTEM -->
       <div class="sub-group">
-        <button id="btnToolSelect" class="chip-btn active" title="Select Mesh / Furniture">Select</button>
-        <button id="btnToolMeasure" class="chip-btn" title="Click 2 points to measure in meters">Measure (m)</button>
-        <button id="btnToolDollhouse" class="chip-btn" title="Hide ceilings for 3D floorplan cutaway">Dollhouse Cut</button>
-        <button id="btnRunFullAutoBake" class="chip-btn accent-gold">⚡ Auto-Bake AAA GI</button>
+        <span class="sub-label">TRANSFORM:</span>
+        <button id="btnGizmoSelect" class="chip-btn active" title="Select Only (Q)">Select [Q]</button>
+        <button id="btnGizmoMove" class="chip-btn" title="Move Gizmo (W)">Move [W]</button>
+        <button id="btnGizmoRotate" class="chip-btn" title="Rotate Gizmo (E)">Rotate [E]</button>
+        <button id="btnGizmoScale" class="chip-btn" title="Scale Gizmo (R)">Scale [R]</button>
+        <button id="btnToolMeasure" class="chip-btn" title="Click 2 points to measure in meters">Measure</button>
+      </div>
+
+      <div class="sub-group">
+        <button id="btnSnapToggle" class="chip-btn active" title="Toggle Metric Grid & Angle Snapping">
+          🧲 Snap: ON
+        </button>
+        <select id="snapGridSelect" class="mini-select" title="Metric Grid Snap Increment">
+          <option value="0.1">0.10 m</option>
+          <option value="0.25" selected>0.25 m</option>
+          <option value="0.5">0.50 m</option>
+          <option value="1.0">1.00 m</option>
+        </select>
+        <button id="btnFrameSelection" class="chip-btn" title="Frame Selected / Scene (F)">🎯 Frame [F]</button>
+        <button id="btnToolDollhouse" class="chip-btn" title="Hide ceilings for 3D cutaway">Dollhouse</button>
+        <button id="btnRunFullAutoBake" class="chip-btn accent-gold">⚡ Auto-Bake</button>
       </div>
     </div>
 
     <!-- MAIN STUDIO WORKSPACE (3-COLUMN IDE LAYOUT) -->
     <main class="studio-workspace">
-      <!-- LEFT STUDIO DOCK: GUIDED WORKFLOW + PBR MATERIALS + 3D MODELS -->
+      <!-- LEFT STUDIO DOCK: GUIDED WORKFLOW + OUTLINER + MATERIALS + MODELS + BAKE -->
       <aside class="left-dock">
         <!-- GUIDED NEXT-STEP ASSISTANT -->
         <div class="guided-card">
@@ -107,30 +125,46 @@
           </button>
         </div>
 
-        <!-- LEFT TABS -->
-        <div class="dock-tabs">
-          <button class="dock-tab active" data-ltab="materials">PBR Materials</button>
+        <!-- 4 INDUSTRY-STANDARD STUDIO TABS -->
+        <div class="dock-tabs four-tabs">
+          <button class="dock-tab active" data-ltab="outliner">Outliner</button>
+          <button class="dock-tab" data-ltab="materials">Materials</button>
           <button class="dock-tab" data-ltab="models">3D Models</button>
-          <button class="dock-tab" data-ltab="baking">Bake Steps</button>
+          <button class="dock-tab" data-ltab="baking">Bake</button>
         </div>
 
-        <!-- TAB 1: DRAG-AND-DROP PBR MATERIAL LIBRARY -->
-        <div id="ltab-materials" class="dock-pane">
+        <!-- TAB 1: INDUSTRY-STANDARD CAD & 3D SCENE OUTLINER -->
+        <div id="ltab-outliner" class="dock-pane">
+          <input
+            id="outlinerSearch"
+            type="text"
+            class="outliner-search"
+            placeholder="Filter layers, rooms, walls, furniture..."
+          />
+          <div id="outlinerTree" class="outliner-tree"></div>
+        </div>
+
+        <!-- TAB 2: DRAG-AND-DROP PBR MATERIAL LIBRARY (INTERIOR + EXTERIOR) -->
+        <div id="ltab-materials" class="dock-pane hidden">
           <div class="pane-hint">
-            Drag any PBR material directly onto a 3D wall, floor, ceiling, or kitchen island.
+            Drag any PBR material directly onto interior walls, floors, ceilings, OR exterior lawn, stone &amp; deck.
           </div>
           <div id="materialGrid" class="asset-grid"></div>
         </div>
 
-        <!-- TAB 2: DRAG-AND-DROP 3D MODEL LIBRARY -->
+        <!-- TAB 3: DRAG-AND-DROP 3D MODEL LIBRARY (RESIDENTIAL, PLANTS, CORPORATE) -->
         <div id="ltab-models" class="dock-pane hidden">
-          <div class="pane-hint">
-            Drag any 3D furniture model directly onto the floor — or import SketchUp/Chocofur .GLB/.OBJ above.
+          <div class="filter-pills" id="modelCategoryFilters">
+            <button class="filter-pill active" data-cat="All">All</button>
+            <button class="filter-pill" data-cat="Living">Living</button>
+            <button class="filter-pill" data-cat="Bedroom">Bedroom</button>
+            <button class="filter-pill" data-cat="Plants">Plants</button>
+            <button class="filter-pill" data-cat="Corporate">Corporate</button>
           </div>
           <div id="modelGrid" class="asset-grid"></div>
         </div>
 
-        <!-- TAB 3: COMPLETE 5-STEP GUIDED BAKING PIPELINE -->
+        <!-- TAB 4: COMPLETE 5-STEP GUIDED BAKING PIPELINE -->
         <div id="ltab-baking" class="dock-pane hidden">
           <div class="pane-hint">
             Follow each automated step for photorealistic UV2 lightmaps, reflections &amp; Steyn City export.
@@ -142,25 +176,41 @@
         </div>
       </aside>
 
-      <!-- CENTER VIEWPORT: SPLIT-VIEW BLUEPRINT OVERLAY + BABYLON.JS AAA ENGINE -->
+      <!-- CENTER VIEWPORT: INTERACTIVE CAD VIEW + BABYLON.JS 3D ENGINE + BLENDER NAV GIZMO -->
       <section class="viewport-stage" id="viewportStage">
         <canvas id="renderCanvas"></canvas>
 
-        <!-- INTERACTIVE SPLIT-VIEW BLUEPRINT LAYER -->
+        <!-- INTERACTIVE SPLIT-VIEW / FULL TECHNICAL CAD LAYER -->
         <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 44%">
           <canvas id="blueprintCanvas"></canvas>
-          <div class="vp-badge vp-badge-left">VIEWPORT 01 • TECHNICAL CAD/BIM BLUEPRINT (1:1 METRIC)</div>
+          <div class="vp-badge vp-badge-left">
+            VIEWPORT 01 • INTERACTIVE CAD BLUEPRINT (CLICK/DRAG OBJECTS • SCROLL ZOOM • F FRAME)
+          </div>
         </div>
 
         <!-- DRAGGABLE SPLIT-VIEW DIVIDER HANDLE -->
         <div id="splitDivider" class="split-divider" style="left: 44%">
-          <div class="split-knob" title="Drag left/right to compare Blueprint vs AAA Render">
+          <div class="split-knob" title="Drag left/right to compare Technical CAD vs AAA 3D">
             ◀ ▶
           </div>
         </div>
 
         <div class="vp-badge vp-badge-right">
-          VIEWPORT 02 • BABYLON.JS AAA HDRI + BAKED GI ENGINE
+          VIEWPORT 02 • BABYLON.JS AAA 2K HDRI + BAKED GI ENGINE
+        </div>
+
+        <!-- BLENDER-STYLE 3D NAVIGATION GIZMO + ORTHOGRAPHIC SNAP CONTROLS -->
+        <div id="navGizmoDock" class="nav-gizmo-dock">
+          <canvas id="blenderNavGizmo" width="104" height="104" title="Click any axis to snap Orthographic view"></canvas>
+          <div class="ortho-quick-row">
+            <button class="ortho-btn" data-snap="top" title="Top Orthographic">Top</button>
+            <button class="ortho-btn" data-snap="front" title="Front Orthographic">Frt</button>
+            <button class="ortho-btn" data-snap="right" title="Right Orthographic">Rgt</button>
+            <button class="ortho-btn" data-snap="iso" title="3D Isometric">Iso</button>
+          </div>
+          <button id="btnToggleOrtho" class="ortho-proj-btn" title="Toggle Perspective / Orthographic (Numpad 5)">
+            Persp
+          </button>
         </div>
 
         <!-- DRAG-AND-DROP TARGET INDICATOR -->
@@ -168,11 +218,12 @@
           Release to apply onto 3D surface
         </div>
 
-        <!-- FLOATING SELECTED FURNITURE TRANSFORM BAR -->
+        <!-- FLOATING SELECTED OBJECT TRANSFORM BAR -->
         <div id="selectionBar" class="selection-bar hidden">
-          <span id="selectedItemName" class="sel-name">Designer L-Sofa</span>
-          <button id="btnSelRotL" class="sel-btn">↺ 45°</button>
-          <button id="btnSelRotR" class="sel-btn">↻ 45°</button>
+          <span id="selectedItemName" class="sel-name">Selected Object</span>
+          <button id="btnSelFocus" class="sel-btn" title="Frame Object (F)">🎯 F</button>
+          <button id="btnSelRotL" class="sel-btn">↺ 15°</button>
+          <button id="btnSelRotR" class="sel-btn">↻ 15°</button>
           <button id="btnSelScaleUp" class="sel-btn">+10%</button>
           <button id="btnSelScaleDown" class="sel-btn">-10%</button>
           <button id="btnSelDelete" class="sel-btn danger">Delete</button>
@@ -180,7 +231,7 @@
 
         <!-- FLOATING TOAST / MEASURE READOUT -->
         <div id="viewportToast" class="viewport-toast">
-          Drag PBR materials onto walls/floors • Drag 3D models onto floor • Drag center handle for Split View
+          Q/W/E/R: Select/Move/Rotate/Scale Gizmos • F: Frame in all views • Drag objects in CAD or 3D with metric snap!
         </div>
 
         <!-- BOTTOM WALKTHROUGH & ROOM CAMERA TIMELINE -->
@@ -194,18 +245,22 @@
         </div>
       </section>
 
-      <!-- RIGHT STUDIO DOCK: ADVANCED HDRI + SUN-LINKED LIGHTING & CAMERA -->
+      <!-- RIGHT STUDIO DOCK: 2K HDRI LIBRARY + SUN-LINKED LIGHTING & CAMERA -->
       <aside class="right-dock">
-        <div class="section-heading">LIGHTING CONTROLS (HDRI + SUN LINKED)</div>
+        <div class="section-heading">2K HDRI HAVEN SKY LIBRARY</div>
+        <div id="hdriGrid" class="hdri-grid"></div>
 
+        <div class="divider"></div>
+
+        <div class="section-heading">SUN-LINKED LIGHTING RIG</div>
         <div class="preset-grid">
           <button class="preset-btn active" data-preset="daylight">Daylight (14:30)</button>
           <button class="preset-btn" data-preset="golden">Golden Hour</button>
-          <button class="preset-btn" data-preset="overcast">Overcast</button>
-          <button class="preset-btn" data-preset="night">Night / Interior</button>
+          <button class="preset-btn" data-preset="overcast">Studio Soft</button>
+          <button class="preset-btn" data-preset="night">Twilight / Night</button>
         </div>
 
-        <!-- CIRCULAR SUN COMPASS DIAL (matches reference mockup) -->
+        <!-- CIRCULAR SUN COMPASS DIAL -->
         <div class="sun-dial-wrap">
           <div class="sun-dial" id="sunDialVisual">
             <span class="dial-dir dir-n">N</span>

@@ -93,12 +93,92 @@
       "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/side_table_tall_01.png?width=256"
     },
     {
-      "id": "GothicBed_01",
-      "name": "King Master Bed",
+      "id": "aaa_luxury_king_bed",
+      "name": "AAA Luxury King Platform Bed",
       "category": "Bedroom",
-      "rootUrl": "/assets/models/GothicBed_01/",
-      "fileName": "GothicBed_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/GothicBed_01.png?width=256"
+      "rootUrl": "procedural://",
+      "fileName": "aaa_luxury_king_bed",
+      "thumb": "/assets/textures/oak_floor/diffuse.jpg"
+    },
+    {
+      "id": "aaa_exec_boardroom_table",
+      "name": "Executive Boardroom Table (8-Seat)",
+      "category": "Corporate",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_exec_boardroom_table",
+      "thumb": "/assets/textures/travertine_marble/diffuse.jpg"
+    },
+    {
+      "id": "aaa_exec_workstation",
+      "name": "Corporate Glass Desk & Monitor",
+      "category": "Corporate",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_exec_workstation",
+      "thumb": "/assets/textures/timber_slats/diffuse.jpg"
+    },
+    {
+      "id": "aaa_olive_tree_planter",
+      "name": "Designer Indoor Olive Tree",
+      "category": "Plants",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_olive_tree_planter",
+      "thumb": "/assets/textures/exterior_lawn/diffuse.jpg"
+    },
+    {
+      "id": "potted_plant_01",
+      "name": "Architectural Potted Plant",
+      "category": "Plants",
+      "rootUrl": "/assets/models/potted_plant_01/",
+      "fileName": "potted_plant_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_01.png?width=256"
+    },
+    {
+      "id": "potted_plant_02",
+      "name": "Indoor Palm Planter",
+      "category": "Plants",
+      "rootUrl": "/assets/models/potted_plant_02/",
+      "fileName": "potted_plant_02_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_02.png?width=256"
+    },
+    {
+      "id": "potted_plant_04",
+      "name": "Minimalist Ceramic Plant",
+      "category": "Plants",
+      "rootUrl": "/assets/models/potted_plant_04/",
+      "fileName": "potted_plant_04_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_04.png?width=256"
+    },
+    {
+      "id": "dining_chair_02",
+      "name": "Executive Lounge Chair",
+      "category": "Corporate",
+      "rootUrl": "/assets/models/dining_chair_02/",
+      "fileName": "dining_chair_02_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/dining_chair_02.png?width=256"
+    },
+    {
+      "id": "coffee_table_round_01",
+      "name": "Corporate Executive Table",
+      "category": "Corporate",
+      "rootUrl": "/assets/models/coffee_table_round_01/",
+      "fileName": "coffee_table_round_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/coffee_table_round_01.png?width=256"
+    },
+    {
+      "id": "Chandelier_03",
+      "name": "Architectural Floor Lamp",
+      "category": "Lighting",
+      "rootUrl": "/assets/models/Chandelier_03/",
+      "fileName": "Chandelier_03_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/Chandelier_03.png?width=256"
+    },
+    {
+      "id": "GothicCabinet_01",
+      "name": "Executive Credenza / Shelf",
+      "category": "Corporate",
+      "rootUrl": "/assets/models/GothicCabinet_01/",
+      "fileName": "GothicCabinet_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/GothicCabinet_01.png?width=256"
     }
   ]
 }
