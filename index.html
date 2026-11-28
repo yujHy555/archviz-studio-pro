@@ -63,7 +63,7 @@
           <span class="dot-live"></span>
           <span id="fpsReadout">60 FPS</span>
           <span class="sep">•</span>
-          <span id="giStatusLabel">Hybrid RTGI</span>
+          <span id="giStatusLabel">Direct Sun + 2K HDRI</span>
         </div>
         <button id="btnExportSteynCity" class="btn-primary-blue">
           Export for Steyn City
@@ -170,6 +170,7 @@
             <button class="filter-pill" data-cat="Living">Living</button>
             <button class="filter-pill" data-cat="Bedroom">Bedroom</button>
             <button class="filter-pill" data-cat="Plants">Plants</button>
+            <button class="filter-pill" data-cat="Trees">Trees</button>
             <button class="filter-pill" data-cat="Tech">Screens</button>
             <button class="filter-pill" data-cat="Corporate">Corporate</button>
           </div>
@@ -337,23 +338,23 @@
           </div>
         </div>
 
-        <!-- RAYTRACING & GLOBAL ILLUMINATION ENGINE -->
+        <!-- RAYTRACING & GLOBAL ILLUMINATION ENGINE (OFF BY DEFAULT) -->
         <div class="section-heading">RAYTRACING &amp; GI METHODS</div>
         <select id="selGiMethod" class="mini-select full-w" style="margin-bottom: 8px">
-          <option value="hybrid_rtgi" selected>Hybrid RTGI + Baked UV2 + SSAO2</option>
-          <option value="baked_ssao">Baked UV2 Lightmaps + SSAO2</option>
+          <option value="direct_only" selected>Off — Direct Sun + 2K HDRI Only</option>
           <option value="realtime_ibl">Real-Time 2K HDRI IBL + SSAO2</option>
-          <option value="direct_only">Direct Sun Only (No GI)</option>
+          <option value="baked_ssao">Baked UV2 Lightmaps + SSAO2</option>
+          <option value="hybrid_rtgi">Hybrid RTGI + Baked UV2 + SSR</option>
         </select>
 
         <div class="toggle-list" style="margin-bottom: 8px">
           <label class="toggle-item">
             <span>Baked UV2 GI Lightmaps</span>
-            <input id="togBakedGi" type="checkbox" checked />
+            <input id="togBakedGi" type="checkbox" />
           </label>
           <label class="toggle-item">
             <span>SSAO2 Contact Occlusion</span>
-            <input id="togSsao" type="checkbox" checked />
+            <input id="togSsao" type="checkbox" />
           </label>
           <label class="toggle-item">
             <span>SSR Raytraced Reflections</span>

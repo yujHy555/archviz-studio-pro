@@ -45,84 +45,85 @@
   ],
   "models": [
     {
-      "id": "sofa_03",
-      "name": "Designer L-Sofa",
-      "category": "Living",
-      "rootUrl": "/assets/models/sofa_03/",
-      "fileName": "sofa_03_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/sofa_03.png?width=256"
+      "id": "jacaranda_tree",
+      "name": "Johannesburg Jacaranda Tree",
+      "category": "Trees",
+      "rootUrl": "/assets/models/jacaranda_tree/",
+      "fileName": "jacaranda_tree_opt.glb",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/jacaranda_tree.png?width=256",
+      "exteriorOnly": true
     },
     {
-      "id": "ArmChair_01",
-      "name": "Lounge Armchair",
-      "category": "Living",
-      "rootUrl": "/assets/models/ArmChair_01/",
-      "fileName": "ArmChair_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/ArmChair_01.png?width=256"
+      "id": "island_tree_01",
+      "name": "Architectural Canopy Tree",
+      "category": "Trees",
+      "rootUrl": "/assets/models/island_tree_01/",
+      "fileName": "island_tree_01_opt.glb",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/island_tree_01.png?width=256",
+      "exteriorOnly": true
     },
     {
-      "id": "CoffeeTable_01",
-      "name": "Sculptural Coffee Table",
-      "category": "Living",
-      "rootUrl": "/assets/models/CoffeeTable_01/",
-      "fileName": "CoffeeTable_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/CoffeeTable_01.png?width=256"
+      "id": "tree_small_02",
+      "name": "Estate Ornamental Tree",
+      "category": "Trees",
+      "rootUrl": "/assets/models/tree_small_02/",
+      "fileName": "tree_small_02_opt.glb",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/tree_small_02.png?width=256",
+      "exteriorOnly": true
     },
     {
-      "id": "wooden_table_02",
-      "name": "Oak Dining Table",
-      "category": "Dining",
-      "rootUrl": "/assets/models/wooden_table_02/",
-      "fileName": "wooden_table_02_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/wooden_table_02.png?width=256"
+      "id": "searsia_lucida",
+      "name": "South African Estate Bush",
+      "category": "Trees",
+      "rootUrl": "/assets/models/searsia_lucida/",
+      "fileName": "searsia_lucida_opt.glb",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/searsia_lucida.png?width=256",
+      "exteriorOnly": true
     },
     {
-      "id": "modern_arm_chair_01",
-      "name": "Modern Accent Chair",
-      "category": "Living",
-      "rootUrl": "/assets/models/modern_arm_chair_01/",
-      "fileName": "modern_arm_chair_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/modern_arm_chair_01.png?width=256"
+      "id": "fern_02",
+      "name": "Lush Garden Fern Bush",
+      "category": "Trees",
+      "rootUrl": "/assets/models/fern_02/",
+      "fileName": "fern_02_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/fern_02.png?width=256",
+      "exteriorOnly": true
     },
     {
-      "id": "side_table_tall_01",
-      "name": "Bedside Accent Table",
-      "category": "Bedroom",
-      "rootUrl": "/assets/models/side_table_tall_01/",
-      "fileName": "side_table_tall_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/side_table_tall_01.png?width=256"
+      "id": "flower_gazania",
+      "name": "South African Gazania Flowers",
+      "category": "Trees",
+      "rootUrl": "/assets/models/flower_gazania/",
+      "fileName": "flower_gazania_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/flower_gazania.png?width=256",
+      "exteriorOnly": true
     },
     {
-      "id": "aaa_luxury_king_bed",
-      "name": "AAA Luxury King Platform Bed",
-      "category": "Bedroom",
-      "rootUrl": "procedural://",
-      "fileName": "aaa_luxury_king_bed",
-      "thumb": "/assets/textures/oak_floor/diffuse.jpg"
-    },
-    {
-      "id": "aaa_exec_boardroom_table",
-      "name": "Executive Boardroom Table (8-Seat)",
-      "category": "Corporate",
-      "rootUrl": "procedural://",
-      "fileName": "aaa_exec_boardroom_table",
-      "thumb": "/assets/textures/travertine_marble/diffuse.jpg"
-    },
-    {
-      "id": "aaa_exec_workstation",
-      "name": "Corporate Glass Desk & Monitor",
-      "category": "Corporate",
-      "rootUrl": "procedural://",
-      "fileName": "aaa_exec_workstation",
-      "thumb": "/assets/textures/timber_slats/diffuse.jpg"
-    },
-    {
-      "id": "aaa_olive_tree_planter",
-      "name": "Designer Indoor Olive Tree",
+      "id": "calathea_orbifolia_01",
+      "name": "Calathea Orbifolia Potplant",
       "category": "Plants",
-      "rootUrl": "procedural://",
-      "fileName": "aaa_olive_tree_planter",
-      "thumb": "/assets/textures/exterior_lawn/diffuse.jpg"
+      "rootUrl": "/assets/models/calathea_orbifolia_01/",
+      "fileName": "calathea_orbifolia_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/calathea_orbifolia_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "pachira_aquatica_01",
+      "name": "Pachira Aquatica Designer Plant",
+      "category": "Plants",
+      "rootUrl": "/assets/models/pachira_aquatica_01/",
+      "fileName": "pachira_aquatica_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/pachira_aquatica_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "anthurium_botany_01",
+      "name": "Anthurium Botanical Planter",
+      "category": "Plants",
+      "rootUrl": "/assets/models/anthurium_botany_01/",
+      "fileName": "anthurium_botany_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/anthurium_botany_01.png?width=256",
+      "exteriorOnly": false
     },
     {
       "id": "potted_plant_01",
@@ -130,7 +131,8 @@
       "category": "Plants",
       "rootUrl": "/assets/models/potted_plant_01/",
       "fileName": "potted_plant_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_01.png?width=256"
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_01.png?width=256",
+      "exteriorOnly": false
     },
     {
       "id": "potted_plant_02",
@@ -138,47 +140,243 @@
       "category": "Plants",
       "rootUrl": "/assets/models/potted_plant_02/",
       "fileName": "potted_plant_02_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_02.png?width=256"
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_02.png?width=256",
+      "exteriorOnly": false
     },
     {
       "id": "potted_plant_04",
-      "name": "Minimalist Ceramic Plant",
+      "name": "Ceramic Foliage Planter",
       "category": "Plants",
       "rootUrl": "/assets/models/potted_plant_04/",
       "fileName": "potted_plant_04_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_04.png?width=256"
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_04.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "sofa_03",
+      "name": "Contemporary Fabric Sofa",
+      "category": "Living",
+      "rootUrl": "/assets/models/sofa_03/",
+      "fileName": "sofa_03_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/sofa_03.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "sofa_02",
+      "name": "Designer Luxury Lounge Sofa",
+      "category": "Living",
+      "rootUrl": "/assets/models/sofa_02/",
+      "fileName": "sofa_02_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/sofa_02.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "mid_century_lounge_chair",
+      "name": "Mid-Century Lounge Chair",
+      "category": "Living",
+      "rootUrl": "/assets/models/mid_century_lounge_chair/",
+      "fileName": "mid_century_lounge_chair_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/mid_century_lounge_chair.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "ArmChair_01",
+      "name": "Accent Leather Armchair",
+      "category": "Living",
+      "rootUrl": "/assets/models/ArmChair_01/",
+      "fileName": "ArmChair_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/ArmChair_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "modern_arm_chair_01",
+      "name": "Modern Bouclé Armchair",
+      "category": "Living",
+      "rootUrl": "/assets/models/modern_arm_chair_01/",
+      "fileName": "modern_arm_chair_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/modern_arm_chair_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "Ottoman_01",
+      "name": "Upholstered Lounge Ottoman",
+      "category": "Living",
+      "rootUrl": "/assets/models/Ottoman_01/",
+      "fileName": "Ottoman_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/Ottoman_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "modern_coffee_table_01",
+      "name": "Modern Designer Coffee Table",
+      "category": "Living",
+      "rootUrl": "/assets/models/modern_coffee_table_01/",
+      "fileName": "modern_coffee_table_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/modern_coffee_table_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "modern_wooden_cabinet",
+      "name": "Modern Oak Media Console",
+      "category": "Living",
+      "rootUrl": "/assets/models/modern_wooden_cabinet/",
+      "fileName": "modern_wooden_cabinet_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/modern_wooden_cabinet.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "dining_table",
+      "name": "Architectural Dining Table",
+      "category": "Living",
+      "rootUrl": "/assets/models/dining_table/",
+      "fileName": "dining_table_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/dining_table.png?width=256",
+      "exteriorOnly": false
     },
     {
       "id": "dining_chair_02",
-      "name": "Executive Lounge Chair",
-      "category": "Corporate",
+      "name": "Designer Dining / Exec Chair",
+      "category": "Living",
       "rootUrl": "/assets/models/dining_chair_02/",
       "fileName": "dining_chair_02_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/dining_chair_02.png?width=256"
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/dining_chair_02.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "outdoor_table_chair_set_01",
+      "name": "Patio Outdoor Dining Set",
+      "category": "Living",
+      "rootUrl": "/assets/models/outdoor_table_chair_set_01/",
+      "fileName": "outdoor_table_chair_set_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/outdoor_table_chair_set_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "side_table_tall_01",
+      "name": "Minimalist Bedside Table",
+      "category": "Bedroom",
+      "rootUrl": "/assets/models/side_table_tall_01/",
+      "fileName": "side_table_tall_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/side_table_tall_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "metal_office_desk",
+      "name": "Corporate Executive Desk",
+      "category": "Corporate",
+      "rootUrl": "/assets/models/metal_office_desk/",
+      "fileName": "metal_office_desk_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/metal_office_desk.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "steel_frame_shelves_01",
+      "name": "Architectural Office Shelving",
+      "category": "Corporate",
+      "rootUrl": "/assets/models/steel_frame_shelves_01/",
+      "fileName": "steel_frame_shelves_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/steel_frame_shelves_01.png?width=256",
+      "exteriorOnly": false
     },
     {
       "id": "coffee_table_round_01",
-      "name": "Corporate Executive Table",
+      "name": "Executive Lobby Round Table",
       "category": "Corporate",
       "rootUrl": "/assets/models/coffee_table_round_01/",
       "fileName": "coffee_table_round_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/coffee_table_round_01.png?width=256"
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/coffee_table_round_01.png?width=256",
+      "exteriorOnly": false
     },
     {
-      "id": "Chandelier_03",
-      "name": "Architectural Floor Lamp",
-      "category": "Lighting",
-      "rootUrl": "/assets/models/Chandelier_03/",
-      "fileName": "Chandelier_03_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/Chandelier_03.png?width=256"
+      "id": "classic_laptop",
+      "name": "Executive Laptop Workstation",
+      "category": "Tech",
+      "rootUrl": "/assets/models/classic_laptop/",
+      "fileName": "classic_laptop_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/classic_laptop.png?width=256",
+      "exteriorOnly": false
     },
     {
-      "id": "GothicCabinet_01",
-      "name": "Executive Credenza / Shelf",
+      "id": "desk_lamp_arm_01",
+      "name": "Architect Task Desk Lamp",
       "category": "Corporate",
-      "rootUrl": "/assets/models/GothicCabinet_01/",
-      "fileName": "GothicCabinet_01_1k.gltf",
-      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/GothicCabinet_01.png?width=256"
+      "rootUrl": "/assets/models/desk_lamp_arm_01/",
+      "fileName": "desk_lamp_arm_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/desk_lamp_arm_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "modern_ceiling_lamp_01",
+      "name": "Modern Architectural Pendant",
+      "category": "Corporate",
+      "rootUrl": "/assets/models/modern_ceiling_lamp_01/",
+      "fileName": "modern_ceiling_lamp_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/modern_ceiling_lamp_01.png?width=256",
+      "exteriorOnly": false
+    },
+    {
+      "id": "aaa_luxury_king_bed",
+      "name": "AAA Luxury Bouclé King Bed",
+      "category": "Bedroom",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_luxury_king_bed",
+      "thumb": "/assets/textures/oak_floor/diffuse.jpg"
+    },
+    {
+      "id": "aaa_oled_wall_tv",
+      "name": "85\" Frameless Wall OLED TV",
+      "category": "Tech",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_oled_wall_tv",
+      "thumb": "/assets/textures/arch_concrete/diffuse.jpg"
+    },
+    {
+      "id": "aaa_corporate_videowall",
+      "name": "140\" Corporate LED Video Wall",
+      "category": "Corporate",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_corporate_videowall",
+      "thumb": "/assets/textures/arch_concrete/diffuse.jpg"
+    },
+    {
+      "id": "grass_medium_02",
+      "name": "Photogrammetry Grass Ground Cover",
+      "category": "Trees",
+      "rootUrl": "/assets/models/grass_medium_02/",
+      "fileName": "grass_medium_02_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/grass_medium_02.png?width=256"
+    },
+    {
+      "id": "moss_01",
+      "name": "Organic Moss Ground Cover",
+      "category": "Trees",
+      "rootUrl": "/assets/models/moss_01/",
+      "fileName": "moss_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/moss_01.png?width=256"
+    },
+    {
+      "id": "boulder_01",
+      "name": "Natural Landscape Garden Boulder",
+      "category": "Trees",
+      "rootUrl": "/assets/models/boulder_01/",
+      "fileName": "boulder_01_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/boulder_01.png?width=256"
+    },
+    {
+      "id": "flower_ursinia",
+      "name": "South African Ursinia Wildflowers",
+      "category": "Trees",
+      "rootUrl": "/assets/models/flower_ursinia/",
+      "fileName": "flower_ursinia_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/flower_ursinia.png?width=256"
+    },
+    {
+      "id": "flower_heliophila",
+      "name": "Blue Heliophila Ground Cover",
+      "category": "Trees",
+      "rootUrl": "/assets/models/flower_heliophila/",
+      "fileName": "flower_heliophila_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/flower_heliophila.png?width=256"
     }
   ]
 }

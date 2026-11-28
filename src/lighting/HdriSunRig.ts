@@ -60,13 +60,13 @@ export class HdriSunRig {
   public interiorLumensScale = 1.0;
   public indirectBounce = 1.1;
 
-  // Shadow & Raytracing / GI State
-  public giMethod: GiMethodId = 'hybrid_rtgi';
+  // Shadow & Raytracing / GI State (GI & Raytracing OFF by default for instant crisp performance!)
+  public giMethod: GiMethodId = 'direct_only';
   public shadowResolution = 2048;
   public shadowPcssEnabled = true;
   public shadowDarkness = 0.22; // Lower = darker crisp architectural shadows (0.0..0.8)
   public shadowBias = 0.00045;
-  public ssaoEnabled = true;
+  public ssaoEnabled = false;
   public ssaoStrength = 1.15;
   public ssaoRadius = 1.6;
   public ssrEnabled = false;

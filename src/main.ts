@@ -96,15 +96,21 @@ class ArchvizStudioProApp {
     );
     this.orbitCam.attachControl(this.canvas, true);
     this.orbitCam.lowerRadiusLimit = 2.5;
-    this.orbitCam.upperRadiusLimit = 85;
-    this.orbitCam.wheelDeltaPercentage = 0.06;
-    this.orbitCam.minZ = 0.1;
+    this.orbitCam.upperRadiusLimit = 95;
+    this.orbitCam.wheelDeltaPercentage = 0.065;
+    this.orbitCam.panningInertia = 0.55;
+    this.orbitCam.panningSensibility = 65; // Ultra-responsive RMB drag!
+    this.orbitCam.angularSensibilityX = 650;
+    this.orbitCam.angularSensibilityY = 650;
+    this.orbitCam.minZ = 0.28; // Tight near plane eliminates depth-buffer Z-fighting!
+    this.orbitCam.maxZ = 1800;
 
     this.walkCam = new FreeCamera('studioWalkCam', new Vector3(-6.4, 1.68, 1.0), this.scene);
     this.walkCam.speed = 0.25;
     this.walkCam.inertia = 0.72;
     this.walkCam.angularSensibility = 2600;
-    this.walkCam.minZ = 0.1;
+    this.walkCam.minZ = 0.22;
+    this.walkCam.maxZ = 1800;
     this.walkCam.keysUp = [87, 38];
     this.walkCam.keysDown = [83, 40];
     this.walkCam.keysLeft = [65, 37];
@@ -216,7 +222,7 @@ class ArchvizStudioProApp {
     this.activeResult = this.bpGen.generate(design);
     this.sunRig.syncInteriorLightsForBlueprint(design);
     this.bpGen.setDollhouseMode(this.dollhouseActive);
-    this.foliageSystem.populateAroundFootprint(design.widthM, design.depthM, design.hasPool);
+    void this.foliageSystem.populateAroundFootprint(design.widthM, design.depthM, design.hasPool);
 
     const sub = document.getElementById('projectSubtitle');
     if (sub) sub.textContent = `Project: ${design.name} • ${design.subtitle}`;
@@ -1279,6 +1285,11 @@ class ArchvizStudioProApp {
   private tickLoop(): void {
     const fpsEl = document.getElementById('fpsReadout');
     if (fpsEl) fpsEl.textContent = `${Math.round(this.engine.getFps())} FPS`;
+
+    // Dynamically scale Right-Mouse-Button pan speed to camera distance so RMB drag is ultra-responsive!
+    if (this.scene.activeCamera === this.orbitCam) {
+      this.orbitCam.panningSensibility = Math.max(14, 190 / Math.max(4, this.orbitCam.radius));
+    }
 
     if (this.autoTourPlaying && this.activeDesign.tourStops.length >= 2) {
       const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);

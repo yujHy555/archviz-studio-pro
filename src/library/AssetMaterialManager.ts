@@ -204,49 +204,12 @@ export class AssetMaterialManager {
       if (resp.ok) {
         const data = await resp.json();
         if (Array.isArray(data.models)) {
-          this.models = data.models.filter((m: ModelLibraryItem) => m.id !== 'aaa_olive_tree_planter');
+          this.models = data.models;
         }
       }
     } catch (err) {
       console.warn('[AssetMaterialManager] Could not load library_manifest.json:', err);
     }
-
-    // Ensure Next-Gen AAA Hero Assets (Potplant, OLED TV, Laptop Pro, Corporate LED Wall) are in the catalog!
-    const ensure = (item: ModelLibraryItem) => {
-      if (!this.models.some((m) => m.id === item.id)) this.models.unshift(item);
-    };
-    ensure({
-      id: 'aaa_corporate_videowall',
-      name: '140" Corporate LED Wall',
-      category: 'Corporate',
-      rootUrl: 'procedural://',
-      fileName: 'aaa_corporate_videowall',
-      thumb: '/assets/textures/arch_concrete/diffuse.jpg',
-    });
-    ensure({
-      id: 'aaa_laptop_pro',
-      name: 'Aluminum Pro Laptop',
-      category: 'Tech',
-      rootUrl: 'procedural://',
-      fileName: 'aaa_laptop_pro',
-      thumb: '/assets/textures/stucco_plaster/diffuse.jpg',
-    });
-    ensure({
-      id: 'aaa_oled_wall_tv',
-      name: '85" OLED TV & Console',
-      category: 'Tech',
-      rootUrl: 'procedural://',
-      fileName: 'aaa_oled_wall_tv',
-      thumb: '/assets/textures/timber_slats/diffuse.jpg',
-    });
-    ensure({
-      id: 'aaa_nextgen_potplant',
-      name: 'AAA Fiddle-Leaf Potplant',
-      category: 'Plants',
-      rootUrl: 'procedural://',
-      fileName: 'aaa_nextgen_potplant',
-      thumb: '/assets/textures/exterior_lawn/diffuse.jpg',
-    });
   }
 
   public getMaterial(matId: string): PBRMaterial {
@@ -333,6 +296,16 @@ export class AssetMaterialManager {
         if (!m.parent) m.parent = container;
         m.receiveShadows = true;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: spec.name };
+        // Ensure crisp alpha-test botanical foliage on real baked plants & trees
+        if (m.material instanceof PBRMaterial) {
+          if (spec.category === 'Plants' || spec.category === 'Trees') {
+            m.material.backFaceCulling = false;
+            if (m.material.albedoTexture && m.material.albedoTexture.hasAlpha) {
+              m.material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+              m.material.alphaCutOff = 0.4;
+            }
+          }
+        }
         if (m instanceof Mesh) {
           this.shadowGen.addShadowCaster(m, false);
         }
@@ -825,66 +798,100 @@ export class AssetMaterialManager {
 
     if (blueprintId === 'villa-verano-3bed') {
       list.push(
-        { id: 'sofa_03', pos: [-2.6, 0.08, 1.8], rot: Math.PI, scale: 1.05, s: 0 },
-        { id: 'CoffeeTable_01', pos: [-2.6, 0.08, 3.4], rot: 0, scale: 1.1, s: 0 },
-        { id: 'aaa_laptop_pro', pos: [-2.6, 0.56, 3.4], rot: 0.35, scale: 1.0, s: 0 },
-        { id: 'aaa_oled_wall_tv', pos: [-7.4, 0.08, 2.2], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'ArmChair_01', pos: [-5.4, 0.08, 3.3], rot: Math.PI * 0.35, scale: 1.05, s: 0 },
-        { id: 'modern_arm_chair_01', pos: [0.4, 0.08, 3.3], rot: -Math.PI * 0.4, scale: 1.05, s: 0 },
-        { id: 'wooden_table_02', pos: [5.8, 0.08, 4.1], rot: Math.PI * 0.5, scale: 1.15, s: 0 },
-        { id: 'aaa_nextgen_potplant', pos: [-7.8, 0.08, 4.8], rot: 0.4, scale: 1.1, s: 0 },
-        { id: 'aaa_nextgen_potplant', pos: [2.4, 0.08, 4.9], rot: 1.2, scale: 0.95, s: 0 },
-        { id: 'potted_plant_02', pos: [8.0, 0.08, 4.9], rot: 0.8, scale: 1.3, s: 0 },
-        { id: 'aaa_luxury_king_bed', pos: [-5.5, 0.08, -5.1], rot: 0, scale: 1.0, s: 0 },
-        { id: 'aaa_luxury_king_bed', pos: [1.0, 0.08, -5.1], rot: 0, scale: 0.86, s: 0 },
-        { id: 'aaa_exec_workstation', pos: [6.5, 0.08, -4.6], rot: 0, scale: 1.0, s: 0 }
+        // Great Room — 100% Real Artist-Baked CC0 PBR Models!
+        { id: 'sofa_02', pos: [-2.6, 0.09, 1.5], rot: Math.PI, scale: 1.05, s: 0 },
+        { id: 'modern_coffee_table_01', pos: [-2.6, 0.09, 3.3], rot: 0, scale: 1.15, s: 0 },
+        { id: 'classic_laptop', pos: [-2.6, 0.56, 3.3], rot: 0.4, scale: 1.0, s: 0 },
+        { id: 'mid_century_lounge_chair', pos: [-5.6, 0.09, 3.2], rot: Math.PI * 0.35, scale: 1.08, s: 0 },
+        { id: 'modern_arm_chair_01', pos: [0.5, 0.09, 3.2], rot: -Math.PI * 0.4, scale: 1.05, s: 0 },
+        { id: 'modern_wooden_cabinet', pos: [-7.9, 0.09, 2.2], rot: Math.PI * 0.5, scale: 1.15, s: 0 },
+        { id: 'aaa_oled_wall_tv', pos: [-8.3, 0.09, 2.2], rot: Math.PI * 0.5, scale: 0.95, s: 0 },
+        // Dining & Patio — Real Baked Models!
+        { id: 'dining_table', pos: [5.8, 0.09, 4.0], rot: Math.PI * 0.5, scale: 1.05, s: 0 },
+        { id: 'dining_chair_02', pos: [4.8, 0.09, 3.5], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [4.8, 0.09, 4.5], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.8, 0.09, 3.5], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.8, 0.09, 4.5], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'outdoor_table_chair_set_01', pos: [4.5, 0.05, 8.2], rot: 0, scale: 1.05, s: 0 },
+        // Real Photogrammetry Baked Botanical Interior Potplants!
+        { id: 'calathea_orbifolia_01', pos: [-7.6, 0.09, 4.8], rot: 0.4, scale: 1.8, s: 0 },
+        { id: 'pachira_aquatica_01', pos: [2.2, 0.09, 4.8], rot: 1.1, scale: 1.45, s: 0 },
+        { id: 'anthurium_botany_01', pos: [7.8, 0.09, 4.8], rot: 0.8, scale: 1.75, s: 0 },
+        // Bedrooms & Study
+        { id: 'aaa_luxury_king_bed', pos: [-5.5, 0.09, -5.1], rot: 0, scale: 1.0, s: 0 },
+        { id: 'aaa_luxury_king_bed', pos: [1.0, 0.09, -5.1], rot: 0, scale: 0.86, s: 0 },
+        { id: 'metal_office_desk', pos: [6.5, 0.09, -4.6], rot: 0, scale: 1.05, s: 0 },
+        { id: 'dining_chair_02', pos: [6.5, 0.09, -3.7], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'classic_laptop', pos: [6.5, 0.85, -4.6], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'desk_lamp_arm_01', pos: [7.1, 0.85, -4.8], rot: -0.6, scale: 1.0, s: 0 }
       );
     } else if (blueprintId === 'steyn-4bed-double-storey') {
-      const y1 = storeyHeightM + 0.1;
+      const y1 = storeyHeightM + 0.09;
       list.push(
-        // Ground Floor
-        { id: 'sofa_03', pos: [-3.2, 0.08, 1.6], rot: Math.PI, scale: 1.08, s: 0 },
-        { id: 'CoffeeTable_01', pos: [-3.2, 0.08, 3.3], rot: 0, scale: 1.1, s: 0 },
-        { id: 'aaa_oled_wall_tv', pos: [-8.2, 0.08, 2.2], rot: Math.PI * 0.5, scale: 1.05, s: 0 },
-        { id: 'aaa_laptop_pro', pos: [-3.2, 0.56, 3.3], rot: 0.4, scale: 1.0, s: 0 },
-        { id: 'wooden_table_02', pos: [5.8, 0.08, 3.9], rot: Math.PI * 0.5, scale: 1.15, s: 0 },
-        { id: 'aaa_nextgen_potplant', pos: [-7.8, 0.08, 4.8], rot: 0.3, scale: 1.12, s: 0 },
-        { id: 'aaa_luxury_king_bed', pos: [-5.2, 0.08, -5.0], rot: 0, scale: 0.9, s: 0 },
-        { id: 'aaa_exec_workstation', pos: [5.5, 0.08, -4.6], rot: 0, scale: 1.05, s: 0 },
-        // Level 1 Upper Floor (Master Suite, Pyjama Lounge, Bed 2, Bed 3)
+        // Ground Floor — Real Baked Models
+        { id: 'sofa_02', pos: [-3.2, 0.09, 1.5], rot: Math.PI, scale: 1.08, s: 0 },
+        { id: 'modern_coffee_table_01', pos: [-3.2, 0.09, 3.3], rot: 0, scale: 1.15, s: 0 },
+        { id: 'mid_century_lounge_chair', pos: [-6.0, 0.09, 3.2], rot: Math.PI * 0.35, scale: 1.08, s: 0 },
+        { id: 'classic_laptop', pos: [-3.2, 0.56, 3.3], rot: 0.3, scale: 1.0, s: 0 },
+        { id: 'aaa_oled_wall_tv', pos: [-8.3, 0.09, 2.2], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_table', pos: [5.8, 0.09, 3.9], rot: Math.PI * 0.5, scale: 1.05, s: 0 },
+        { id: 'dining_chair_02', pos: [4.8, 0.09, 3.4], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.8, 0.09, 3.4], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'outdoor_table_chair_set_01', pos: [4.5, 0.05, 8.2], rot: 0, scale: 1.05, s: 0 },
+        { id: 'pachira_aquatica_01', pos: [-7.7, 0.09, 4.7], rot: 0.3, scale: 1.5, s: 0 },
+        { id: 'calathea_orbifolia_01', pos: [2.2, 0.09, 4.7], rot: 1.0, scale: 1.85, s: 0 },
+        { id: 'aaa_luxury_king_bed', pos: [-5.2, 0.09, -5.0], rot: 0, scale: 0.9, s: 0 },
+        { id: 'metal_office_desk', pos: [5.5, 0.09, -4.6], rot: 0, scale: 1.05, s: 0 },
+        { id: 'classic_laptop', pos: [5.5, 0.85, -4.6], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'desk_lamp_arm_01', pos: [6.1, 0.85, -4.8], rot: -0.5, scale: 1.0, s: 0 },
+        // Level 1 Upper Floor
         { id: 'aaa_luxury_king_bed', pos: [-4.8, y1, 1.6], rot: Math.PI, scale: 1.02, s: 1 },
-        { id: 'aaa_nextgen_potplant', pos: [-8.0, y1, 4.5], rot: 0.6, scale: 1.0, s: 1 },
+        { id: 'anthurium_botany_01', pos: [-7.8, y1, 4.5], rot: 0.6, scale: 1.75, s: 1 },
         { id: 'sofa_03', pos: [4.2, y1, 1.6], rot: Math.PI, scale: 0.95, s: 1 },
-        { id: 'aaa_oled_wall_tv', pos: [8.2, y1, 2.0], rot: -Math.PI * 0.5, scale: 0.9, s: 1 },
+        { id: 'modern_coffee_table_01', pos: [4.2, y1, 3.2], rot: 0, scale: 1.0, s: 1 },
+        { id: 'aaa_oled_wall_tv', pos: [8.3, y1, 2.0], rot: -Math.PI * 0.5, scale: 0.9, s: 1 },
         { id: 'aaa_luxury_king_bed', pos: [-4.5, y1, -5.0], rot: 0, scale: 0.9, s: 1 },
         { id: 'aaa_luxury_king_bed', pos: [4.5, y1, -5.0], rot: 0, scale: 0.9, s: 1 }
       );
     } else if (blueprintId === 'metropolis-corporate-4storey') {
-      const y1 = storeyHeightM + 0.1;
-      const y2 = storeyHeightM * 2 + 0.1;
-      const y3 = storeyHeightM * 3 + 0.1;
+      const y1 = storeyHeightM + 0.09;
+      const y2 = storeyHeightM * 2 + 0.09;
+      const y3 = storeyHeightM * 3 + 0.09;
       list.push(
-        // L0 Atrium Lobby
-        { id: 'sofa_03', pos: [-6.5, 0.08, 3.0], rot: Math.PI * 0.5, scale: 1.1, s: 0 },
-        { id: 'coffee_table_round_01', pos: [-4.4, 0.08, 3.0], rot: 0, scale: 1.15, s: 0 },
-        { id: 'aaa_corporate_videowall', pos: [-5.0, 0.08, -5.8], rot: 0, scale: 1.05, s: 0 },
-        { id: 'aaa_nextgen_potplant', pos: [-9.2, 0.08, 6.0], rot: 0.2, scale: 1.25, s: 0 },
-        { id: 'aaa_nextgen_potplant', pos: [9.2, 0.08, 6.0], rot: 1.5, scale: 1.25, s: 0 },
+        // L0 Atrium Lobby — Real Baked Corporate Models + Photogrammetry Plants
+        { id: 'sofa_02', pos: [-6.5, 0.09, 3.0], rot: Math.PI * 0.5, scale: 1.1, s: 0 },
+        { id: 'coffee_table_round_01', pos: [-4.4, 0.09, 3.0], rot: 0, scale: 1.15, s: 0 },
+        { id: 'mid_century_lounge_chair', pos: [-2.6, 0.09, 3.0], rot: -Math.PI * 0.5, scale: 1.08, s: 0 },
+        { id: 'aaa_corporate_videowall', pos: [-5.0, 0.09, -5.8], rot: 0, scale: 1.05, s: 0 },
+        { id: 'pachira_aquatica_01', pos: [-9.2, 0.09, 6.0], rot: 0.2, scale: 1.65, s: 0 },
+        { id: 'calathea_orbifolia_01', pos: [9.2, 0.09, 6.0], rot: 1.5, scale: 2.0, s: 0 },
         // L1 Collaborative Tech Studio
-        { id: 'aaa_exec_workstation', pos: [-6.5, y1, 2.0], rot: 0, scale: 1.05, s: 1 },
-        { id: 'aaa_exec_workstation', pos: [-2.0, y1, 2.0], rot: 0, scale: 1.05, s: 1 },
-        { id: 'aaa_exec_workstation', pos: [6.8, y1, 2.0], rot: Math.PI, scale: 1.05, s: 1 },
-        { id: 'aaa_laptop_pro', pos: [-6.5, y1 + 0.78, 2.0], rot: 0.2, scale: 1.0, s: 1 },
-        { id: 'aaa_nextgen_potplant', pos: [-9.2, y1, 5.8], rot: 0.8, scale: 1.1, s: 1 },
+        { id: 'metal_office_desk', pos: [-6.8, y1, 2.0], rot: 0, scale: 1.08, s: 1 },
+        { id: 'classic_laptop', pos: [-6.8, y1 + 0.78, 2.0], rot: Math.PI, scale: 1.0, s: 1 },
+        { id: 'desk_lamp_arm_01', pos: [-6.2, y1 + 0.78, 1.8], rot: -0.5, scale: 1.0, s: 1 },
+        { id: 'dining_chair_02', pos: [-6.8, y1, 2.9], rot: Math.PI, scale: 1.0, s: 1 },
+        { id: 'metal_office_desk', pos: [-2.4, y1, 2.0], rot: 0, scale: 1.08, s: 1 },
+        { id: 'classic_laptop', pos: [-2.4, y1 + 0.78, 2.0], rot: Math.PI, scale: 1.0, s: 1 },
+        { id: 'dining_chair_02', pos: [-2.4, y1, 2.9], rot: Math.PI, scale: 1.0, s: 1 },
+        { id: 'steel_frame_shelves_01', pos: [7.2, y1, -5.2], rot: 0, scale: 1.15, s: 1 },
+        { id: 'anthurium_botany_01', pos: [-9.2, y1, 5.8], rot: 0.8, scale: 1.85, s: 1 },
         // L2 Executive Boardrooms & Video Wall
-        { id: 'aaa_exec_boardroom_table', pos: [-4.5, y2, 1.0], rot: 0, scale: 1.15, s: 2 },
+        { id: 'dining_table', pos: [-4.5, y2, 1.0], rot: 0, scale: 1.45, s: 2 },
+        { id: 'dining_chair_02', pos: [-5.6, y2, 2.1], rot: Math.PI, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-4.5, y2, 2.1], rot: Math.PI, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-3.4, y2, 2.1], rot: Math.PI, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-5.6, y2, -0.1], rot: 0, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-4.5, y2, -0.1], rot: 0, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-3.4, y2, -0.1], rot: 0, scale: 1.0, s: 2 },
         { id: 'aaa_corporate_videowall', pos: [-4.5, y2, -5.8], rot: 0, scale: 1.1, s: 2 },
-        { id: 'aaa_exec_boardroom_table', pos: [7.0, y2, 1.0], rot: Math.PI * 0.5, scale: 0.95, s: 2 },
+        { id: 'pachira_aquatica_01', pos: [9.0, y2, 5.6], rot: 0.4, scale: 1.5, s: 2 },
         // L3 Penthouse C-Suite & Sky Lounge
-        { id: 'aaa_exec_workstation', pos: [-5.5, y3, -1.5], rot: 0, scale: 1.2, s: 3 },
-        { id: 'sofa_03', pos: [6.8, y3, 1.5], rot: Math.PI, scale: 1.05, s: 3 },
-        { id: 'aaa_oled_wall_tv', pos: [10.2, y3, 1.5], rot: -Math.PI * 0.5, scale: 1.0, s: 3 },
-        { id: 'aaa_nextgen_potplant', pos: [-9.0, y3, 5.6], rot: 0.4, scale: 1.2, s: 3 }
+        { id: 'metal_office_desk', pos: [-5.5, y3, -1.5], rot: 0, scale: 1.15, s: 3 },
+        { id: 'classic_laptop', pos: [-5.5, y3 + 0.82, -1.5], rot: Math.PI, scale: 1.0, s: 3 },
+        { id: 'sofa_02', pos: [6.8, y3, 1.5], rot: Math.PI, scale: 1.05, s: 3 },
+        { id: 'modern_coffee_table_01', pos: [6.8, y3, 3.2], rot: 0, scale: 1.1, s: 3 },
+        { id: 'aaa_oled_wall_tv', pos: [10.3, y3, 1.5], rot: -Math.PI * 0.5, scale: 1.0, s: 3 },
+        { id: 'calathea_orbifolia_01', pos: [-9.0, y3, 5.6], rot: 0.4, scale: 1.85, s: 3 }
       );
     }
 
