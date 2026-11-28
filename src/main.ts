@@ -32,11 +32,13 @@ import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMateri
 import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode } from './lighting/HdriSunRig';
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
+import { DynamicSkyCloudsSystem, CloudPresetId } from './environment/DynamicSkyCloudsSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
 import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
 import { TourMinimap } from './viewport/TourMinimap';
+import { WarehouseBrowserPanel } from './viewport/WarehouseBrowserPanel';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
@@ -51,6 +53,7 @@ class ArchvizStudioProApp {
   private sunRig: HdriSunRig;
   private iesSystem: IesLightSystem;
   private foliageSystem: ExteriorFoliageSystem;
+  private skyClouds: DynamicSkyCloudsSystem;
   private matMgr: AssetMaterialManager;
   private bpGen: BlueprintGenerator;
   private bakingEngine: GuidedBakingEngine;
@@ -58,9 +61,11 @@ class ArchvizStudioProApp {
   private navGizmo: BlenderNavGizmo;
   private surfacePlacer: InteractiveSurfacePlacer;
   private tourMinimap: TourMinimap;
+  private warehousePanel: WarehouseBrowserPanel;
   private gizmoMgr: GizmoManager;
   private minimapVisible = false;
   private dragActiveName = '';
+  private collapsedOutlinerGroups = new Set<string>();
   private highlightLayer: HighlightLayer;
   private historyMgr: ProjectHistoryManager;
 
@@ -170,6 +175,7 @@ class ArchvizStudioProApp {
 
     this.iesSystem = new IesLightSystem(this.scene);
     this.foliageSystem = new ExteriorFoliageSystem(this.scene, this.sunRig.shadowGen);
+    this.skyClouds = new DynamicSkyCloudsSystem(this.scene);
     this.matMgr = new AssetMaterialManager(this.scene, this.sunRig.shadowGen);
     this.bpGen = new BlueprintGenerator(this.scene, this.sunRig.shadowGen, this.matMgr);
     this.sunRig.onShadowGeneratorRebuilt = (sg) => {
@@ -197,6 +203,28 @@ class ArchvizStudioProApp {
         this.autoTourPlaying = false;
         this.glideWalkCameraToPoint(hit.worldX, hit.worldZ, hit.storey, hit.label);
       }
+    };
+
+    this.warehousePanel = new WarehouseBrowserPanel(document.getElementById('warehouseBrowserPane') as HTMLElement);
+    this.warehousePanel.onDragStartModel = (entry) => {
+      this.dragActiveName = entry.name;
+    };
+    this.warehousePanel.onDragEndModel = () => {
+      this.dragActiveName = '';
+      this.surfacePlacer.hideDragReticle();
+      this.updatePlacementHud(null);
+    };
+    this.warehousePanel.onSelectModel = (entry, rootUrl, fileName) => {
+      const lib = this.matMgr.registerRemoteWarehouseModel(
+        `wh_${entry.id}`,
+        entry.name,
+        entry.categories[0] || 'Warehouse',
+        rootUrl,
+        fileName,
+        entry.thumb
+      );
+      void this.beginInteractivePlacement('model', lib.id, lib.name);
+      this.toast(`🏛 3D Warehouse "${entry.name}" ready — click any 3D surface to place! ([R] Rotate • [Esc] Cancel)`);
     };
 
     this.gizmoMgr = new GizmoManager(this.scene);
@@ -1270,11 +1298,24 @@ class ArchvizStudioProApp {
       const matching = entries.filter((e) => !filter || e.label.toLowerCase().includes(filter));
       if (matching.length === 0 && filter) return;
 
+      const isCollapsed = !filter && this.collapsedOutlinerGroups.has(title);
       const grp = document.createElement('div');
       grp.className = 'outliner-group';
-      grp.innerHTML = `<div class="outliner-group-head"><span>▾ ${title}</span><span>${matching.length}</span></div>`;
+      const head = document.createElement('div');
+      head.className = 'outliner-group-head';
+      head.innerHTML = `<span>${isCollapsed ? '▸' : '▾'} ${title}</span><span>${matching.length}</span>`;
+      head.addEventListener('click', () => {
+        if (this.collapsedOutlinerGroups.has(title)) {
+          this.collapsedOutlinerGroups.delete(title);
+        } else {
+          this.collapsedOutlinerGroups.add(title);
+        }
+        this.renderOutlinerTree();
+      });
+      grp.appendChild(head);
+
       const body = document.createElement('div');
-      body.className = 'outliner-group-items';
+      body.className = `outliner-group-items ${isCollapsed ? 'hidden' : ''}`;
 
       for (const e of matching) {
         const row = document.createElement('div');
@@ -1647,12 +1688,49 @@ class ArchvizStudioProApp {
       const raw = e.dataTransfer?.getData('application/x-archviz');
       if (!raw) return;
 
-      const payload = JSON.parse(raw) as { type: 'material' | 'model' | 'ies'; id: string; name: string };
+      const payload = JSON.parse(raw) as {
+        type: 'material' | 'model' | 'ies' | 'warehouse';
+        id: string;
+        name: string;
+        thumb?: string;
+        category?: string;
+      };
       const rect = this.canvas.getBoundingClientRect();
       const pick = this.surfacePlacer.pickSurface(e.clientX - rect.left, e.clientY - rect.top);
 
       if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {
         this.toast('Drop directly onto a 3D wall, floor, desk, table, patio, or lawn surface!');
+        return;
+      }
+
+      if (payload.type === 'warehouse') {
+        this.toast(`Downloading "${payload.name}" from 3D Warehouse...`);
+        const resolved = await this.warehousePanel.resolveGltfUrl(payload.id);
+        if (!resolved) {
+          this.toast(`Could not fetch "${payload.name}" from 3D Warehouse`);
+          return;
+        }
+        const lib = this.matMgr.registerRemoteWarehouseModel(
+          `wh_${payload.id}`,
+          payload.name,
+          payload.category || 'Warehouse',
+          resolved.rootUrl,
+          resolved.fileName,
+          payload.thumb || ''
+        );
+        const pt = pick.pickedPoint.clone();
+        if (this.snapEnabled) {
+          pt.x = Math.round(pt.x / this.snapGridM) * this.snapGridM;
+          pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
+        }
+        const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+        const placed = await this.matMgr.spawnLibraryModel(lib.id, pt, 0, 1.0, s, this.activeDesign.storeyHeightM);
+        if (placed) {
+          this.selectFurnitureItem(placed);
+          this.syncBlueprintOverlayCanvas();
+          this.recordUndoState();
+          this.toast(`🏛 Placed 3D Warehouse "${payload.name}" onto ${pick.pickedMesh.metadata?.label || 'surface'}`);
+        }
         return;
       }
 
@@ -1961,8 +2039,10 @@ class ArchvizStudioProApp {
       if (u >= 1) this.orbitGlide = null;
     }
 
-    // Smoothly animate all interactive hinged & sliding glass doors + update proximity prompt in Tour/Walk mode!
+    // Smoothly animate all interactive hinged/sliding/garage doors + pool water ripples + dynamic volumetric clouds!
     this.bpGen.updateInteractiveDoors(dt);
+    this.bpGen.updateAnimatedWater(dt);
+    this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
     const doorPill = document.getElementById('doorPromptPill');
     if (doorPill) {
       if (this.scene.activeCamera === this.walkCam) {
@@ -2487,6 +2567,65 @@ class ArchvizStudioProApp {
       }
       const btn = document.getElementById('btnTourPlayPause');
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';
+    });
+
+    // CAD Pane Tabs: Switch between Technical CAD Blueprint & Live 3D Warehouse Browser!
+    document.querySelectorAll<HTMLButtonElement>('.cad-pane-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cad-pane-tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tab = btn.dataset.cadtab;
+        const whPane = document.getElementById('warehouseBrowserPane');
+        if (tab === 'warehouse') {
+          whPane?.classList.remove('hidden');
+          void this.warehousePanel.ensureLoaded();
+        } else {
+          whPane?.classList.add('hidden');
+          this.syncBlueprintOverlayCanvas();
+        }
+      });
+    });
+
+    // Dynamic Volumetric Sky & Clouds Controls (Synced with HDRI & Sun!)
+    const syncCloudSliders = () => {
+      (document.getElementById('slCloudCov') as HTMLInputElement).value = String(this.skyClouds.coverage);
+      (document.getElementById('valCloudCov') as HTMLElement).textContent = `${Math.round(this.skyClouds.coverage * 100)}%`;
+      (document.getElementById('slCloudDen') as HTMLInputElement).value = String(this.skyClouds.density);
+      (document.getElementById('valCloudDen') as HTMLElement).textContent = this.skyClouds.density.toFixed(2);
+      (document.getElementById('slCloudAlt') as HTMLInputElement).value = String(this.skyClouds.altitude);
+      (document.getElementById('valCloudAlt') as HTMLElement).textContent = `${this.skyClouds.altitude.toFixed(2)}×`;
+      (document.getElementById('slCloudSpd') as HTMLInputElement).value = String(this.skyClouds.speed);
+      (document.getElementById('valCloudSpd') as HTMLElement).textContent = `${this.skyClouds.speed.toFixed(2)}×`;
+      (document.getElementById('slCloudScat') as HTMLInputElement).value = String(this.skyClouds.sunScatter);
+      (document.getElementById('valCloudScat') as HTMLElement).textContent = this.skyClouds.sunScatter.toFixed(2);
+    };
+
+    (document.getElementById('togDynamicClouds') as HTMLInputElement)?.addEventListener('change', (e) => {
+      this.skyClouds.setEnabled((e.target as HTMLInputElement).checked);
+    });
+    document.querySelectorAll<HTMLButtonElement>('.cloud-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cloud-preset-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.skyClouds.applyPreset(btn.dataset.cpreset as CloudPresetId);
+        syncCloudSliders();
+        this.toast(`Dynamic Clouds Preset: ${btn.textContent}`);
+      });
+    });
+    bindRange('slCloudCov', 'valCloudCov', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.skyClouds.coverage = v;
+    });
+    bindRange('slCloudDen', 'valCloudDen', (v) => v.toFixed(2), (v) => {
+      this.skyClouds.density = v;
+    });
+    bindRange('slCloudAlt', 'valCloudAlt', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.skyClouds.altitude = v;
+    });
+    bindRange('slCloudSpd', 'valCloudSpd', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.skyClouds.speed = v;
+    });
+    bindRange('slCloudScat', 'valCloudScat', (v) => v.toFixed(2), (v) => {
+      this.skyClouds.sunScatter = v;
     });
 
     // Sun Compass & Exposure

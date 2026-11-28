@@ -315,20 +315,84 @@
       "exteriorOnly": false
     },
     {
-      "id": "aaa_luxury_king_bed",
+      "id": "dimanche_bed",
       "name": "Dimanche Low-Poly Designer Bed",
       "category": "Bedroom",
-      "rootUrl": "procedural://",
-      "fileName": "aaa_luxury_king_bed",
+      "rootUrl": "/assets/models/dimanche_bed/",
+      "fileName": "dimanche_bed.glb",
       "thumb": "/assets/textures/oak_floor/diffuse.jpg"
     },
     {
+      "id": "aaa_french_door_fridge",
+      "name": "French-Door Stainless Fridge",
+      "category": "Appliances",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_french_door_fridge",
+      "thumb": "/assets/textures/arch_concrete/diffuse.jpg"
+    },
+    {
+      "id": "electric_stove",
+      "name": "Built-In Electric Range Stove",
+      "category": "Appliances",
+      "rootUrl": "/assets/models/electric_stove/",
+      "fileName": "electric_stove_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/electric_stove.png?width=256"
+    },
+    {
+      "id": "vintage_microwave",
+      "name": "Designer Kitchen Microwave",
+      "category": "Appliances",
+      "rootUrl": "/assets/models/vintage_microwave/",
+      "fileName": "vintage_microwave_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/vintage_microwave.png?width=256"
+    },
+    {
+      "id": "vintage_electric_kettle",
+      "name": "Stainless Electric Kettle",
+      "category": "Appliances",
+      "rootUrl": "/assets/models/vintage_electric_kettle/",
+      "fileName": "vintage_electric_kettle_1k.gltf",
+      "thumb": "https://cdn.polyhaven.com/asset_img/thumbs/vintage_electric_kettle.png?width=256"
+    },
+    {
+      "id": "aaa_espresso_bar",
+      "name": "Italian Espresso Coffee Machine",
+      "category": "Appliances",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_espresso_bar",
+      "thumb": "/assets/textures/arch_concrete/diffuse.jpg"
+    },
+    {
+      "id": "aaa_ripple_curtains",
+      "name": "Ripple-Fold Linen Curtains",
+      "category": "Living",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_ripple_curtains",
+      "thumb": "/assets/textures/stucco_plaster/diffuse.jpg"
+    },
+    {
+      "id": "aaa_cantilever_umbrella",
+      "name": "Cantilever Patio Umbrella",
+      "category": "Living",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_cantilever_umbrella",
+      "thumb": "/assets/textures/exterior_deck_wood/diffuse.jpg"
+    },
+    {
+      "id": "aaa_archviz_person_male",
+      "name": "Archviz 3D Person (Resort Pose)",
+      "category": "People",
+      "rootUrl": "procedural://",
+      "fileName": "aaa_archviz_person_male",
+      "thumb": "/assets/textures/stucco_plaster/diffuse.jpg"
+    },
+    {
       "id": "aaa_oled_wall_tv",
-      "name": "85\" Frameless Wall OLED TV",
+      "name": "85\" Next-Gen 4K OLED Smart TV",
       "category": "Tech",
       "rootUrl": "procedural://",
       "fileName": "aaa_oled_wall_tv",
-      "thumb": "/assets/textures/arch_concrete/diffuse.jpg"
+      "thumb": "/assets/textures/tv_screens/archviz_tv_1.jpg"
     },
     {
       "id": "aaa_corporate_videowall",
@@ -336,7 +400,7 @@
       "category": "Corporate",
       "rootUrl": "procedural://",
       "fileName": "aaa_corporate_videowall",
-      "thumb": "/assets/textures/arch_concrete/diffuse.jpg"
+      "thumb": "/assets/textures/tv_screens/archviz_tv_2.jpg"
     },
     {
       "id": "grass_medium_02",

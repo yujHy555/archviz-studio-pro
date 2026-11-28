@@ -132,7 +132,7 @@ export default defineConfig({
     port: 5182,
     open: false,
     watch: {
-      ignored: ['**/reference/**', '**/public/assets/blender_imports/**'],
+      ignored: ['**/reference/**', '**/public/assets/**', '**/models_add_rm/**'],
     },
   },
   build: {

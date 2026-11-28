@@ -186,7 +186,7 @@ export class HdriSunRig {
         if (!m || m.isDisposed()) continue;
         if (m === this.skyboxMesh) continue;
         const lname = m.name.toLowerCase();
-        if (lname.includes('skybox') || lname.includes('gizmo') || lname.includes('measureline')) continue;
+        if (lname.includes('skybox') || lname.includes('cloud') || lname.includes('gizmo') || lname.includes('measureline') || lname.includes('placementreticle')) continue;
         // Skip transparent architectural glass so windows remain clear in Clay mode!
         if (m.material instanceof PBRMaterial && m.material.alpha < 0.85) continue;
         this.savedMaterials.set(m, m.material);

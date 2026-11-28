@@ -182,6 +182,8 @@
             <button class="filter-pill active" data-cat="All">All</button>
             <button class="filter-pill" data-cat="Living">Living</button>
             <button class="filter-pill" data-cat="Bedroom">Bedroom</button>
+            <button class="filter-pill" data-cat="Appliances">Appliances</button>
+            <button class="filter-pill" data-cat="People">People</button>
             <button class="filter-pill" data-cat="Plants">Plants</button>
             <button class="filter-pill" data-cat="Trees">Trees</button>
             <button class="filter-pill" data-cat="Tech">Screens</button>
@@ -214,11 +216,47 @@
       <section class="viewport-stage" id="viewportStage">
         <canvas id="renderCanvas"></canvas>
 
-        <!-- INTERACTIVE TECHNICAL CAD LAYER -->
+        <!-- INTERACTIVE TECHNICAL CAD + LIVE 3D WAREHOUSE BROWSER LAYER -->
         <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 42%">
+          <div class="cad-pane-tabs">
+            <button class="cad-pane-tab active" data-cadtab="cad">📐 Technical CAD</button>
+            <button class="cad-pane-tab" data-cadtab="warehouse">🏛 3D Warehouse</button>
+          </div>
+
           <canvas id="blueprintCanvas"></canvas>
-          <div class="vp-badge vp-badge-left">
-            VIEWPORT 01 • INTERACTIVE CAD (SYNCED TO ACTIVE STOREY)
+
+          <!-- LIVE 3D WAREHOUSE MODEL BROWSER (DRAG OR CLICK TO PLACE IN 3D VIEW!) -->
+          <div id="warehouseBrowserPane" class="warehouse-pane hidden">
+            <div class="wh-top-row">
+              <input
+                id="warehouseSearch"
+                type="text"
+                class="outliner-search"
+                style="margin-bottom: 0; flex: 1"
+                placeholder="Search 300+ CC0 3D models (sofa, lamp, stove, plant, chair...)"
+              />
+              <a
+                href="https://3dwarehouse.sketchup.com/"
+                target="_blank"
+                rel="noopener"
+                class="chip-btn accent-cyan"
+                title="Open SketchUp 3D Warehouse in browser — export .GLB and drop via + Import Mesh"
+              >
+                SketchUp ↗
+              </a>
+            </div>
+            <div class="wh-cat-row">
+              <button class="wh-cat-btn active" data-whcat="All">All</button>
+              <button class="wh-cat-btn" data-whcat="furniture">Furniture</button>
+              <button class="wh-cat-btn" data-whcat="seating">Seating</button>
+              <button class="wh-cat-btn" data-whcat="table">Tables</button>
+              <button class="wh-cat-btn" data-whcat="appliances">Appliances</button>
+              <button class="wh-cat-btn" data-whcat="lighting">Lighting</button>
+              <button class="wh-cat-btn" data-whcat="plants">Plants</button>
+              <button class="wh-cat-btn" data-whcat="decorative">Decor</button>
+            </div>
+            <div id="warehouseStatus" class="wh-status">Click 3D Warehouse to browse live CC0 Archviz models...</div>
+            <div id="warehouseGrid" class="wh-grid"></div>
           </div>
         </div>
 
@@ -275,16 +313,16 @@
           📍 Placing on Surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel
         </div>
 
-        <!-- INTERACTIVE TOUR MODE FLOORPLAN MINIMAP (CLICK ANY POI OR FLOOR SPOT TO GO THERE!) -->
+        <!-- LARGE INTERACTIVE TOUR MODE FLOORPLAN MINIMAP (CLICK ANY POI OR FLOOR SPOT TO GO THERE!) -->
         <div id="tourMinimapDock" class="tour-minimap-dock hidden">
           <div class="minimap-header">
-            <span class="minimap-title">🗺 TOUR MINIMAP</span>
+            <span class="minimap-title">🗺 INTERACTIVE TOUR MINIMAP</span>
             <div id="minimapStoreyTabs" class="minimap-storey-tabs"></div>
             <button id="btnCloseMinimap" class="minimap-close" title="Hide Minimap">✕</button>
           </div>
-          <canvas id="tourMinimapCanvas" width="236" height="196"></canvas>
+          <canvas id="tourMinimapCanvas" width="360" height="288"></canvas>
           <div class="minimap-footer">
-            Click any <strong>gold POI pin</strong> or <strong>any floor area</strong> to teleport
+            Click any <strong>gold POI pin</strong> or <strong>anywhere on the floorplan</strong> to walk there
           </div>
         </div>
 
@@ -495,6 +533,54 @@
             <span id="valWindSpd" class="slider-val">0.65×</span>
           </div>
           <input id="slWindSpd" type="range" min="0.0" max="2.5" step="0.05" value="0.65" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- DYNAMIC VOLUMETRIC SKY & CLOUDS (HDRI + SUN LINKED) -->
+        <div class="section-heading">DYNAMIC SKY &amp; CLOUDS (HDRI LINKED)</div>
+        <div class="toggle-list" style="margin-bottom: 6px">
+          <label class="toggle-item">
+            <span>Dynamic Volumetric Clouds</span>
+            <input id="togDynamicClouds" type="checkbox" checked />
+          </label>
+        </div>
+        <div class="preset-grid" style="margin-bottom: 8px">
+          <button class="cloud-preset-btn" data-cpreset="clear_highveld">Clear Sky</button>
+          <button class="cloud-preset-btn active" data-cpreset="archviz_cumulus">Cumulus</button>
+          <button class="cloud-preset-btn" data-cpreset="golden_cirrus">Golden Cirrus</button>
+          <button class="cloud-preset-btn" data-cpreset="dramatic_overcast">Dramatic</button>
+        </div>
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Cloud Coverage</span>
+            <span id="valCloudCov" class="slider-val">48%</span>
+          </div>
+          <input id="slCloudCov" type="range" min="0.0" max="1.0" step="0.02" value="0.48" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Cloud Density</span>
+            <span id="valCloudDen" class="slider-val">1.15</span>
+          </div>
+          <input id="slCloudDen" type="range" min="0.2" max="2.2" step="0.05" value="1.15" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Cloud Altitude</span>
+            <span id="valCloudAlt" class="slider-val">1.00×</span>
+          </div>
+          <input id="slCloudAlt" type="range" min="0.45" max="2.2" step="0.05" value="1.0" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Cloud Drift Speed</span>
+            <span id="valCloudSpd" class="slider-val">0.65×</span>
+          </div>
+          <input id="slCloudSpd" type="range" min="0.0" max="3.0" step="0.05" value="0.65" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Sun Silver-Lining</span>
+            <span id="valCloudScat" class="slider-val">1.25</span>
+          </div>
+          <input id="slCloudScat" type="range" min="0.0" max="2.2" step="0.05" value="1.25" class="studio-range" />
         </div>
 
         <div class="divider"></div>

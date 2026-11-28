@@ -6,3 +6,6 @@ dist
 .tmp_trees/
 
 public/assets/blender_imports/
+
+models_add_rm/
+blender_addon/__pycache__/

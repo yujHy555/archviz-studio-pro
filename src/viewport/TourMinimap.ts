@@ -118,8 +118,8 @@ export class TourMinimap {
     const hw = this.design.widthM * 0.5 + 3.2;
     const hd = this.design.depthM * 0.5 + 3.2;
     this.minX = -hw;
-    this.maxX = hw;
-    this.minZ = -hd;
+    this.maxX = hw + (this.design.hasGarage ? 6.8 : 0);
+    this.minZ = -hd - (this.design.hasGarage ? 3.5 : 0);
     this.maxZ = hd + (this.design.hasPool ? 6.5 : 1.0);
   }
 
@@ -208,11 +208,27 @@ export class TourMinimap {
     if (this.design.hasPool && this.activeStorey === 0) {
       const p1 = this.worldToCanvas(-7.4, 13.4);
       const p2 = this.worldToCanvas(3.0, 10.4);
-      ctx.fillStyle = 'rgba(14, 165, 233, 0.28)';
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
-      ctx.lineWidth = 1.2;
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+      ctx.lineWidth = 1.4;
       ctx.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
       ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
+    }
+
+    // Double Car Garage footprint on Ground Floor
+    if (this.design.hasGarage && this.activeStorey === 0) {
+      const g1 = this.worldToCanvas(9.14, -0.4);
+      const g2 = this.worldToCanvas(15.54, -7.0);
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.42)';
+      ctx.strokeStyle = '#93c5fd';
+      ctx.lineWidth = 2.0;
+      ctx.fillRect(g1.x, g1.y, g2.x - g1.x, g2.y - g1.y);
+      ctx.strokeRect(g1.x, g1.y, g2.x - g1.x, g2.y - g1.y);
+      const gc = this.worldToCanvas(12.34, -3.7);
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.font = '700 10px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('DOUBLE GARAGE', gc.x, gc.y + 3);
     }
 
     // Rooms on active storey
@@ -220,15 +236,15 @@ export class TourMinimap {
       if ((r.storey ?? 0) !== this.activeStorey) continue;
       const tl = this.worldToCanvas(r.x - r.w * 0.5, r.z + r.d * 0.5);
       const br = this.worldToCanvas(r.x + r.w * 0.5, r.z - r.d * 0.5);
-      ctx.fillStyle = 'rgba(30, 58, 95, 0.45)';
+      ctx.fillStyle = 'rgba(30, 58, 95, 0.5)';
       ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 
       const center = this.worldToCanvas(r.x, r.z);
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.65)';
-      ctx.font = '600 8.5px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.85)';
+      ctx.font = '600 10.5px Inter, sans-serif';
       ctx.textAlign = 'center';
-      const shortName = r.name.replace(/^L\d+\s+/, '').slice(0, 16);
-      ctx.fillText(shortName, center.x, center.y + 3);
+      const shortName = r.name.replace(/^L\d+\s+/, '').slice(0, 18);
+      ctx.fillText(shortName, center.x, center.y + 4);
     }
 
     // Furniture footprints on active storey
@@ -265,7 +281,7 @@ export class TourMinimap {
       }
     }
 
-    // Clickable POI pins for tour stops on this storey
+    // Clickable POI pins for tour stops on this storey (enlarged for effortless clicking!)
     this.design.tourStops.forEach((st, idx) => {
       if ((st.storey ?? 0) !== this.activeStorey) return;
       const p = this.worldToCanvas(st.pos[0], st.pos[2]);
@@ -273,17 +289,17 @@ export class TourMinimap {
       const isActive = idx === this.activeStopIdx;
 
       ctx.beginPath();
-      ctx.arc(p.x, p.y, isHovered ? 9 : isActive ? 7.5 : 6, 0, Math.PI * 2);
-      ctx.fillStyle = isActive ? '#38bdf8' : isHovered ? '#fbbf24' : 'rgba(212, 176, 106, 0.88)';
+      ctx.arc(p.x, p.y, isHovered ? 12 : isActive ? 10.5 : 9, 0, Math.PI * 2);
+      ctx.fillStyle = isActive ? '#38bdf8' : isHovered ? '#fbbf24' : 'rgba(212, 176, 106, 0.94)';
       ctx.fill();
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 2.0;
       ctx.strokeStyle = '#0f172a';
       ctx.stroke();
 
       ctx.fillStyle = '#0f172a';
-      ctx.font = '800 8px Inter, sans-serif';
+      ctx.font = '800 10px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(String(idx + 1), p.x, p.y + 3);
+      ctx.fillText(String(idx + 1), p.x, p.y + 3.5);
     });
 
     // Live Camera Position & Viewing Direction FOV Cone!

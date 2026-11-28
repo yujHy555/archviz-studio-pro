@@ -31,7 +31,7 @@ export interface WallSegmentSpec {
     tEnd: number;
     sillM: number;
     topM: number;
-    kind: 'window' | 'door' | 'glass_slider';
+    kind: 'window' | 'door' | 'glass_slider' | 'garage_door';
   }>;
 }
 
@@ -46,6 +46,7 @@ export interface BlueprintDesign {
   storeyCount: number;
   storeyHeightM: number;
   hasPool: boolean;
+  hasGarage?: boolean;
   rooms: RoomSpec[];
   walls: WallSegmentSpec[];
   tourStops: Array<{
@@ -60,13 +61,14 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
   id: 'villa-verano-3bed',
   name: 'Villa Verano — 3 Bed Residence',
   category: 'residential',
-  subtitle: '3 Bed • Single Storey • 252 m²',
-  totalAreaSqm: 252,
+  subtitle: '3 Bed • Double Garage • Single Storey • 293 m²',
+  totalAreaSqm: 293,
   widthM: 18.0,
   depthM: 14.0,
   storeyCount: 1,
   storeyHeightM: 3.6,
   hasPool: true,
+  hasGarage: true,
   rooms: [
     {
       id: 'great-room',
@@ -254,9 +256,10 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
   ],
   tourStops: [
     { name: 'Great Room & OLED Lounge', storey: 0, pos: [-6.8, 1.65, 4.4], look: [-1.5, 1.3, 0.5] },
-    { name: 'Kitchen & Calacatta Island', storey: 0, pos: [1.8, 1.65, 4.6], look: [6.4, 1.25, 1.2] },
+    { name: 'Kitchen & Appliances', storey: 0, pos: [1.8, 1.65, 4.6], look: [6.4, 1.25, 1.2] },
     { name: 'Master Bedroom Suite', storey: 0, pos: [-7.8, 1.6, -2.2], look: [-5.2, 0.85, -5.0] },
     { name: 'Infinity Pool Terrace', storey: 0, pos: [7.8, 1.78, 10.6], look: [-2.0, 1.9, 2.5] },
+    { name: 'Double Car Garage', storey: 0, pos: [12.3, 1.68, -10.8], look: [12.3, 1.5, -4.5] },
   ],
 };
 
@@ -269,13 +272,14 @@ export const RESIDENTIAL_4BED_DOUBLE_BLUEPRINT: BlueprintDesign = {
   id: 'steyn-4bed-double-storey',
   name: 'The Horizon — 4 Bed Double-Storey',
   category: 'residential',
-  subtitle: '4 Bed • 4.5 Bath • 2 Storeys • 390 m²',
-  totalAreaSqm: 390,
+  subtitle: '4 Bed • 4.5 Bath • Double Garage • 2 Storeys • 431 m²',
+  totalAreaSqm: 431,
   widthM: 18.0,
   depthM: 14.0,
   storeyCount: 2,
   storeyHeightM: 3.55,
   hasPool: true,
+  hasGarage: true,
   rooms: [
     // GROUND FLOOR (Storey 0)
     {
@@ -578,8 +582,9 @@ export const RESIDENTIAL_4BED_DOUBLE_BLUEPRINT: BlueprintDesign = {
     { name: 'L0 Great Room & Cinema', storey: 0, pos: [-7.2, 1.65, 4.4], look: [-2.2, 1.3, 0.2] },
     { name: 'L0 Kitchen & Pool Deck', storey: 0, pos: [2.0, 1.65, 4.6], look: [6.2, 1.25, 1.2] },
     { name: 'L1 Master Suite Panorama', storey: 1, pos: [-7.6, 5.15, 4.2], look: [-4.4, 4.3, 0.3] },
-    { name: 'L1 Pyjama Lounge', storey: 1, pos: [1.0, 5.15, 4.2], look: [6.4, 4.55, 2.0] },
-    { name: 'Exterior Double-Storey Vista', storey: 0, pos: [13.5, 3.2, 17.5], look: [0.0, 3.4, 1.0] },
+    { name: 'L1 Pyjama Lounge & Stairs', storey: 1, pos: [0.4, 5.15, 4.2], look: [5.4, 4.55, 1.6] },
+    { name: 'Double Car Garage', storey: 0, pos: [12.3, 1.68, -10.8], look: [12.3, 1.5, -4.5] },
+    { name: 'Exterior Double-Storey Vista', storey: 0, pos: [14.5, 3.2, 17.5], look: [0.0, 3.4, 1.0] },
   ],
 };
 
