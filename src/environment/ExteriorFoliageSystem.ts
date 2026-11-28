@@ -1,7 +1,6 @@
 import {
   Scene,
   TransformNode,
-  Mesh,
   PBRMaterial,
   DynamicTexture,
   Texture,
@@ -11,6 +10,7 @@ import {
   AssetContainer,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
+import { sanitizeLeafMaterial } from './FoliageMaterialHelper';
 
 interface SwayNode {
   node: TransformNode;
@@ -152,36 +152,10 @@ export class ExteriorFoliageSystem {
         fileName,
         this.scene
       );
-      // Convert glTF ALPHABLEND leaf cards -> crisp ALPHATEST (eliminates WebGL depth-sorting glitches!)
-      // while leaving opaque 3D trunk & branch geometry strictly opaque.
+      // Sanitize all leaf materials: key out black UV gutters, dilate leaf edges, enable crisp ALPHATEST + translucency!
       for (const mat of container.materials) {
         if (mat instanceof PBRMaterial) {
-          const lname = mat.name.toLowerCase();
-          const hasAlphaMode =
-            mat.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST ||
-            mat.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND ||
-            mat.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND;
-          const isLeafCard =
-            hasAlphaMode ||
-            lname.includes('leaf') ||
-            lname.includes('leaves') ||
-            lname.includes('foliage') ||
-            lname.includes('blossom') ||
-            lname.includes('twig');
-
-          if (isLeafCard) {
-            mat.backFaceCulling = false;
-            mat.twoSidedLighting = true;
-            if (hasAlphaMode && mat.albedoTexture) {
-              mat.albedoTexture.hasAlpha = true;
-              mat.useAlphaFromAlbedoTexture = true;
-              mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-              mat.alphaCutOff = 0.45;
-              mat.needDepthPrePass = false;
-            }
-            mat.roughness = Math.max(0.52, mat.roughness ?? 0.65);
-            mat.metallic = 0.0;
-          }
+          sanitizeLeafMaterial(this.scene, mat, false);
         }
       }
       this.containers.set(modelId, container);
@@ -190,6 +164,10 @@ export class ExteriorFoliageSystem {
       console.warn(`[ExteriorFoliageSystem] Could not load ${modelId}:`, err);
       return null;
     }
+  }
+
+  public setShadowGenerator(sg: ShadowGenerator): void {
+    this.shadowGen = sg;
   }
 
   public clear(): void {
@@ -253,8 +231,8 @@ export class ExteriorFoliageSystem {
       for (const m of holder.getChildMeshes()) {
         m.receiveShadows = true;
         m.isPickable = false;
-        if (castShadow && m instanceof Mesh) {
-          this.shadowGen.addShadowCaster(m, false);
+        if (castShadow) {
+          this.shadowGen.addShadowCaster(m, true);
         }
       }
 

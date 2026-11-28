@@ -31,6 +31,7 @@ export interface ProjectSnapshot {
   furniture: SavedFurnitureEntry[];
   iesLights: SavedIesLightEntry[];
   meshMaterialOverrides: Record<string, string>;
+  hiddenArchMeshNames?: string[];
 }
 
 /**

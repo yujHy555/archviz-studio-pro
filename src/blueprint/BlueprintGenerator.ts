@@ -23,10 +23,11 @@ export interface GeneratedArchResult {
 
 /**
  * Generates clean, ZERO-Z-FIGHTING, non-overlapping bake-ready 1:1 metric 3D architecture:
- * - Strict vertical elevation stratification (Lawn -0.20m < Stone -0.10m < Plinth 0.00m < Floor +0.085m)
- * - Automatic corner & T-junction wall trimming so zero wall boxes intersect or Z-fight during GI baking
- * - Non-overlapping room floors & ceilings cleanly separated from upper-storey slabs
- * - Multi-storey slice + Exploded Axonometric support
+ * - Strict elevation clearances: Lawn (-0.20m) < Stone (-0.10m) < Plinth (0.00m) < Room Floors (+0.085m)
+ * - Patio deck starts cleanly NORTH of foundation plinth (zero overlap along north facade!)
+ * - Room floors & ceilings inset cleanly inside wall inner faces (zero floor-wall intersection!)
+ * - Window/door mullions inset cleanly inside cutouts (zero coplanar mullion-wall flicker!)
+ * - Perpendicular & interior walls trimmed cleanly at every corner & T-junction!
  */
 export class BlueprintGenerator {
   private scene: Scene;
@@ -80,6 +81,10 @@ export class BlueprintGenerator {
     this.aaaLawnMat = ExteriorFoliageSystem.createSeamlessAaaLawnMaterial(scene);
   }
 
+  public setShadowGenerator(sg: ShadowGenerator): void {
+    this.shadowGen = sg;
+  }
+
   public clear(): void {
     if (this.currentRoot) {
       for (const m of this.currentRoot.getChildMeshes()) m.dispose();
@@ -124,122 +129,115 @@ export class BlueprintGenerator {
       this.storeyRoofMeshes.set(s, []);
     }
 
-    // =========================================================================
-    // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO COPLANAR Z-FIGHTING!)
-    //    Lawn top = -0.20m | Stone Apron top = -0.10m | Concrete Plinth top = 0.00m
-    // =========================================================================
+    // Compute exact north/south/east/west wall footprint bounds so plinth & patio NEVER overlap!
+    let minWX = -design.widthM * 0.5,
+      maxWX = design.widthM * 0.5,
+      minWZ = -design.depthM * 0.5,
+      maxWZ = design.depthM * 0.5;
+    if (design.walls.length > 0) {
+      minWX = Infinity;
+      maxWX = -Infinity;
+      minWZ = Infinity;
+      maxWZ = -Infinity;
+      for (const w of design.walls) {
+        if ((w.storey ?? 0) !== 0) continue;
+        minWX = Math.min(minWX, w.x1, w.x2);
+        maxWX = Math.max(maxWX, w.x1, w.x2);
+        minWZ = Math.min(minWZ, w.z1, w.z2);
+        maxWZ = Math.max(maxWZ, w.z1, w.z2);
+      }
+    }
+    const fpW = maxWX - minWX + 0.36;
+    const fpD = maxWZ - minWZ + 0.36;
+    const fpCx = (minWX + maxWX) * 0.5;
+    const fpCz = (minWZ + maxWZ) * 0.5;
+    const plinthNorthZ = fpCz + fpD * 0.5;
+
+    // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO Z-FIGHTING!)
     const siteW = design.widthM + 42;
     const siteD = design.depthM + 44;
-    const siteBase = MeshBuilder.CreateBox(
-      'Site_AAA_Estate_Lawn',
-      { width: siteW, height: 0.3, depth: siteD },
-      this.scene
-    );
+    const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
     siteBase.position.set(0, -0.35, 1.5); // Top strictly at Y = -0.20m
     siteBase.material = this.aaaLawnMat;
     siteBase.parent = root;
     siteBase.receiveShadows = true;
-    siteBase.metadata = { archType: 'exterior', label: 'Triple-AAA Seamless Estate Lawn', bakeable: false };
-    // Map seamless 1024px organic macro-lawn 1x across site with zero block repeats!
+    siteBase.metadata = { archType: 'exterior', label: 'Mown Estate Lawn', bakeable: false };
     BlueprintGenerator.prepareMeshForBaking(siteBase, 1.0, 1.0);
 
     const stoneApron = MeshBuilder.CreateBox(
       'Exterior_Stone_Perimeter_Apron',
-      { width: design.widthM + 4.0, height: 0.1, depth: design.depthM + 4.4 },
+      { width: fpW + 3.6, height: 0.095, depth: fpD + (design.hasPool ? 11.2 : 3.6) },
       this.scene
     );
-    stoneApron.position.set(0, -0.15, -0.5); // Bottom -0.20m, Top strictly at Y = -0.10m
+    stoneApron.position.set(fpCx, -0.15, fpCz + (design.hasPool ? 3.8 : 0)); // Bottom -0.1975m, Top -0.1025m
     stoneApron.material = this.matMgr.getMaterial('exterior_stone_paver');
     stoneApron.parent = root;
     stoneApron.receiveShadows = true;
     stoneApron.metadata = { archType: 'exterior', label: 'Exterior Stone Walkway', bakeable: false };
-    BlueprintGenerator.prepareMeshForBaking(stoneApron, (design.widthM + 4.0) / 2.2, (design.depthM + 4.4) / 2.2);
+    BlueprintGenerator.prepareMeshForBaking(stoneApron, (fpW + 3.6) / 2.2, (fpD + 8) / 2.2);
 
     const foundationSlab = MeshBuilder.CreateBox(
       'Foundation_Concrete_Slab',
-      { width: design.widthM + 0.5, height: 0.1, depth: design.depthM + 0.5 },
+      { width: fpW, height: 0.098, depth: fpD },
       this.scene
     );
-    foundationSlab.position.set(0, -0.05, -0.5); // Bottom -0.10m, Top strictly at Y = 0.00m
+    foundationSlab.position.set(fpCx, -0.05, fpCz); // Bottom -0.099m, Top -0.001m
     foundationSlab.material = this.matMgr.getMaterial('arch_concrete');
     foundationSlab.parent = root;
     foundationSlab.receiveShadows = true;
     foundationSlab.metadata = { archType: 'exterior', label: 'Foundation Concrete Plinth', bakeable: false };
-    BlueprintGenerator.prepareMeshForBaking(foundationSlab, design.widthM / 2.6, design.depthM / 2.6);
+    BlueprintGenerator.prepareMeshForBaking(foundationSlab, fpW / 2.6, fpD / 2.6);
     this.shadowGen.addShadowCaster(foundationSlab, false);
 
-    // =========================================================================
-    // 2. NON-OVERLAPPING ROOM FLOORS & CEILINGS PER STOREY
-    // =========================================================================
+    // 2. INSET NON-OVERLAPPING ROOM FLOORS & CEILINGS (ZERO WALL INTERSECTION!)
     for (const room of design.rooms) {
       const s = room.storey ?? 0;
       const parent = this.storeyNodes.get(s) || root;
 
-      // Inset floor by 4cm so adjacent room slabs NEVER touch/Z-fight or poke through exterior walls
-      const floor = MeshBuilder.CreateBox(
-        `Floor_${room.id}`,
-        { width: Math.max(0.5, room.w - 0.04), height: 0.08, depth: Math.max(0.5, room.d - 0.04) },
-        this.scene
-      );
-      floor.position.set(room.x, 0.045, room.z); // Bottom +0.005m, Top +0.085m
+      // Inset 32cm total (16cm per side) so floor slab stays strictly inside wall inner faces!
+      const floorW = Math.max(0.5, room.w - 0.32);
+      const floorD = Math.max(0.5, room.d - 0.32);
+      const floor = MeshBuilder.CreateBox(`Floor_${room.id}`, { width: floorW, height: 0.075, depth: floorD }, this.scene);
+      floor.position.set(room.x, 0.042, room.z); // Bottom +0.0045m, Top +0.0795m
       floor.material = this.matMgr.getMaterial(room.floorMaterial);
       floor.parent = parent;
       floor.receiveShadows = true;
-      floor.metadata = {
-        archType: 'floor',
-        storey: s,
-        roomId: room.id,
-        label: `${room.name} Floor`,
-        bakeable: true,
-      };
-      BlueprintGenerator.prepareMeshForBaking(floor, room.w / 2.6, room.d / 2.6);
+      floor.metadata = { archType: 'floor', storey: s, roomId: room.id, label: `${room.name} Floor`, bakeable: true };
+      BlueprintGenerator.prepareMeshForBaking(floor, floorW / 2.6, floorD / 2.6);
       this.bakeableMeshes.push(floor);
 
-      // Clean ceiling slab: sits strictly BELOW next storey's floor (zero upper/lower overlap!)
       const ceilH = 0.14;
       const maxCeilBottom = Math.min(room.ceilingHeightM, design.storeyHeightM - ceilH - 0.04);
       const ceilY = s < design.storeyCount - 1 ? maxCeilBottom : room.ceilingHeightM;
       const ceilMatId = room.hasTimberSoffit ? 'timber_slats' : 'stucco_plaster';
 
-      const ceiling = MeshBuilder.CreateBox(
-        `Ceiling_${room.id}`,
-        { width: Math.max(0.5, room.w - 0.06), height: ceilH, depth: Math.max(0.5, room.d - 0.06) },
-        this.scene
-      );
+      const ceilW = Math.max(0.5, room.w - 0.32);
+      const ceilD = Math.max(0.5, room.d - 0.32);
+      const ceiling = MeshBuilder.CreateBox(`Ceiling_${room.id}`, { width: ceilW, height: ceilH, depth: ceilD }, this.scene);
       ceiling.position.set(room.x, ceilY + ceilH * 0.5, room.z);
       ceiling.material = this.matMgr.getMaterial(ceilMatId);
       ceiling.parent = parent;
       ceiling.receiveShadows = true;
-      ceiling.metadata = {
-        archType: 'ceiling',
-        storey: s,
-        roomId: room.id,
-        label: `${room.name} Ceiling`,
-        bakeable: true,
-      };
-      BlueprintGenerator.prepareMeshForBaking(ceiling, room.w / 2.6, room.d / 2.6);
+      ceiling.metadata = { archType: 'ceiling', storey: s, roomId: room.id, label: `${room.name} Ceiling`, bakeable: true };
+      BlueprintGenerator.prepareMeshForBaking(ceiling, ceilW / 2.6, ceilD / 2.6);
       this.shadowGen.addShadowCaster(ceiling, false);
       this.bakeableMeshes.push(ceiling);
       this.roofMeshes.push(ceiling);
       this.storeyRoofMeshes.get(s)?.push(ceiling);
     }
 
-    // =========================================================================
-    // 3. TRIMMED, ZERO-INTERSECTION ARCHITECTURAL WALLS (BAKE-CLEAN CORNERS!)
-    // =========================================================================
+    // 3. TRIMMED ZERO-INTERSECTION WALLS & CLEAN INSET MULLIONS
     for (const wall of design.walls) {
       const s = wall.storey ?? 0;
       const parent = this.storeyNodes.get(s) || root;
       this.buildTrimmedWallWithOpenings(wall, parent, s, design);
     }
 
-    // =========================================================================
-    // 4. BUILT-IN JOINERY, FLOATING STAIRS & BALCONIES (CLEAN CLEARANCES)
-    // =========================================================================
+    // 4. BUILT-IN JOINERY (CLEAN CLEARANCE FROM WALLS & FLOORS!)
     const s0 = this.storeyNodes.get(0) || root;
     if (design.category === 'residential') {
-      const island = MeshBuilder.CreateBox('Kitchen_Calacatta_Island', { width: 3.6, height: 0.92, depth: 1.15 }, this.scene);
-      island.position.set(6.0, 0.09 + 0.46, 1.4);
+      const island = MeshBuilder.CreateBox('Kitchen_Calacatta_Island', { width: 3.4, height: 0.92, depth: 1.1 }, this.scene);
+      island.position.set(6.0, 0.085 + 0.46, 1.8);
       island.material = this.matMgr.getMaterial('travertine_marble');
       island.parent = s0;
       island.receiveShadows = true;
@@ -248,8 +246,10 @@ export class BlueprintGenerator {
       this.shadowGen.addShadowCaster(island, false);
       this.bakeableMeshes.push(island);
 
-      const cabinets = MeshBuilder.CreateBox('Kitchen_Oak_Cabinetry', { width: 4.6, height: 2.55, depth: 0.62 }, this.scene);
-      cabinets.position.set(6.1, 0.09 + 1.275, -0.92);
+      // Placed cleanly 45cm north of the interior spine wall so ZERO wall clipping!
+      const spineZ = design.id === 'steyn-4bed-double-storey' ? -1.5 : -1.0;
+      const cabinets = MeshBuilder.CreateBox('Kitchen_Oak_Cabinetry', { width: 4.2, height: 2.55, depth: 0.58 }, this.scene);
+      cabinets.position.set(6.2, 0.085 + 1.275, spineZ + 0.48);
       cabinets.material = this.matMgr.getMaterial('timber_slats');
       cabinets.parent = s0;
       cabinets.receiveShadows = true;
@@ -261,8 +261,8 @@ export class BlueprintGenerator {
       if (design.storeyCount >= 2) {
         const oakMat = this.matMgr.getMaterial('oak_floor');
         for (let step = 0; step < 12; step++) {
-          const tread = MeshBuilder.CreateBox(`Floating_Stair_${step}`, { width: 1.35, height: 0.07, depth: 0.3 }, this.scene);
-          tread.position.set(1.8, 0.28 + step * 0.28, -0.8 + step * 0.33);
+          const tread = MeshBuilder.CreateBox(`Floating_Stair_${step}`, { width: 1.3, height: 0.07, depth: 0.28 }, this.scene);
+          tread.position.set(1.8, 0.28 + step * 0.28, -0.7 + step * 0.33);
           tread.material = oakMat;
           tread.parent = s0;
           tread.receiveShadows = true;
@@ -270,23 +270,22 @@ export class BlueprintGenerator {
         }
         const s1 = this.storeyNodes.get(1);
         if (s1) {
-          // Starts strictly north of L1 north wall (Z > 5.88m) -> ZERO overlap with L1 floors/walls!
-          const balc = MeshBuilder.CreateBox('L1_Cantilever_Balcony', { width: 18.0, height: 0.16, depth: 2.0 }, this.scene);
-          balc.position.set(0, -0.02, 6.9);
+          const balc = MeshBuilder.CreateBox('L1_Cantilever_Balcony', { width: 17.8, height: 0.14, depth: 2.0 }, this.scene);
+          balc.position.set(0, -0.02, 6.95);
           balc.material = this.matMgr.getMaterial('exterior_deck_wood');
           balc.parent = s1;
           balc.receiveShadows = true;
           this.shadowGen.addShadowCaster(balc, false);
 
-          const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: 17.9, height: 1.05, depth: 0.04 }, this.scene);
-          rail.position.set(0, 0.6, 7.86);
+          const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: 17.6, height: 1.02, depth: 0.04 }, this.scene);
+          rail.position.set(0, 0.58, 7.9);
           rail.material = this.glassMat;
           rail.parent = s1;
         }
       }
     } else {
-      const desk = MeshBuilder.CreateBox('Reception_Marble_Desk', { width: 4.8, height: 1.08, depth: 1.15 }, this.scene);
-      desk.position.set(0.2, 0.09 + 0.54, -2.6);
+      const desk = MeshBuilder.CreateBox('Reception_Marble_Desk', { width: 4.4, height: 1.06, depth: 1.1 }, this.scene);
+      desk.position.set(0.2, 0.085 + 0.53, -2.6);
       desk.material = this.matMgr.getMaterial('travertine_marble');
       desk.parent = s0;
       desk.receiveShadows = true;
@@ -296,13 +295,12 @@ export class BlueprintGenerator {
       this.bakeableMeshes.push(desk);
     }
 
-    // =========================================================================
-    // 5. NON-OVERLAPPING PATIO DECK & RECESSED INFINITY POOL
-    // =========================================================================
+    // 5. NON-OVERLAPPING PATIO DECK (starts strictly north of plinthNorthZ + 0.02m!) & RECESSED POOL
     if (design.hasPool) {
-      // Deck strictly between Z = +6.20m and Z = +10.20m, Y = -0.10..+0.04m (zero overlap with walls or pool!)
-      const patioDeck = MeshBuilder.CreateBox('Covered_Patio_Deck', { width: 18.0, height: 0.14, depth: 4.0 }, this.scene);
-      patioDeck.position.set(0, -0.03, 8.2);
+      const deckDepth = 3.8;
+      const deckCz = plinthNorthZ + 0.02 + deckDepth * 0.5;
+      const patioDeck = MeshBuilder.CreateBox('Covered_Patio_Deck', { width: fpW, height: 0.13, depth: deckDepth }, this.scene);
+      patioDeck.position.set(fpCx, -0.032, deckCz); // Bottom -0.097m, Top +0.033m (zero plinth overlap!)
       patioDeck.material = this.matMgr.getMaterial('exterior_deck_wood');
       patioDeck.parent = root;
       patioDeck.receiveShadows = true;
@@ -310,17 +308,16 @@ export class BlueprintGenerator {
       BlueprintGenerator.prepareMeshForBaking(patioDeck, 6.5, 2.0);
       this.bakeableMeshes.push(patioDeck);
 
-      // Pool built from 4 non-overlapping coping borders + recessed bed + crisp water surface!
       const poolCx = -2.2;
-      const poolCz = 12.2;
+      const poolCz = deckCz + deckDepth * 0.5 + 2.1;
       const innerW = 10.4;
       const innerD = 3.0;
-      const rimT = 0.45;
+      const rimT = 0.44;
       const copingMat = this.matMgr.getMaterial('exterior_stone_paver');
 
       const makeRim = (name: string, w: number, d: number, x: number, z: number) => {
-        const m = MeshBuilder.CreateBox(name, { width: w, height: 0.24, depth: d }, this.scene);
-        m.position.set(x, -0.06, z); // Top at Y = +0.06m
+        const m = MeshBuilder.CreateBox(name, { width: w, height: 0.16, depth: d }, this.scene);
+        m.position.set(x, -0.02, z); // Bottom -0.10m, Top +0.06m
         m.material = copingMat;
         m.parent = root;
         m.receiveShadows = true;
@@ -331,13 +328,13 @@ export class BlueprintGenerator {
       makeRim('Pool_Rim_West', rimT, innerD, poolCx - innerW * 0.5 - rimT * 0.5, poolCz);
       makeRim('Pool_Rim_East', rimT, innerD, poolCx + innerW * 0.5 + rimT * 0.5, poolCz);
 
-      const poolBed = MeshBuilder.CreateBox('Infinity_Pool_Bed', { width: innerW, height: 0.05, depth: innerD }, this.scene);
-      poolBed.position.set(poolCx, -0.17, poolCz);
+      const poolBed = MeshBuilder.CreateBox('Infinity_Pool_Bed', { width: innerW - 0.02, height: 0.04, depth: innerD - 0.02 }, this.scene);
+      poolBed.position.set(poolCx, -0.08, poolCz);
       poolBed.material = this.poolBedMat;
       poolBed.parent = root;
 
-      const poolWater = MeshBuilder.CreateBox('Infinity_Pool_Water', { width: innerW - 0.02, height: 0.04, depth: innerD - 0.02 }, this.scene);
-      poolWater.position.set(poolCx, 0.01, poolCz); // Cleanly above pool bed (-0.17) and below coping top (+0.06)!
+      const poolWater = MeshBuilder.CreateBox('Infinity_Pool_Water', { width: innerW - 0.04, height: 0.03, depth: innerD - 0.04 }, this.scene);
+      poolWater.position.set(poolCx, 0.02, poolCz);
       poolWater.material = this.poolWaterMat;
       poolWater.parent = root;
     }
@@ -352,9 +349,6 @@ export class BlueprintGenerator {
     };
   }
 
-  /**
-   * Trims wall endpoints cleanly at corners & T-junctions so ZERO wall volumes ever overlap or Z-fight!
-   */
   private buildTrimmedWallWithOpenings(
     wall: WallSegmentSpec,
     parent: TransformNode,
@@ -372,9 +366,7 @@ export class BlueprintGenerator {
     if (rawLen < 0.2) return;
 
     const isMostlyVertical = Math.abs(rawDz) > Math.abs(rawDx);
-    // Trim vertical (North-South) exterior walls & ALL interior walls by 0.155m at each end
-    // so they butt cleanly against perpendicular walls with ZERO overlap!
-    const trimEnd = !wall.isExterior || isMostlyVertical ? 0.155 : 0.0;
+    const trimEnd = !wall.isExterior || isMostlyVertical ? 0.165 : 0.0;
     if (trimEnd > 0 && rawLen > trimEnd * 2 + 0.2) {
       const ux = rawDx / rawLen;
       const uz = rawDz / rawLen;
@@ -389,15 +381,14 @@ export class BlueprintGenerator {
     const totalLen = Math.hypot(dx, dz);
     if (totalLen < 0.1) return;
 
-    // Cap wall height cleanly below ceiling bottom so zero wall/ceiling overlap!
     const safeWallH =
       storey < design.storeyCount - 1
-        ? Math.min(wall.heightM, design.storeyHeightM - 0.2)
+        ? Math.min(wall.heightM, design.storeyHeightM - 0.22)
         : wall.heightM;
 
     const angle = -Math.atan2(dz, dx);
     const holder = new TransformNode(`WallGroup_${wall.id}`, this.scene);
-    holder.position.set(x1, 0.088, z1); // Starts 3mm cleanly above floor top (+0.085m)!
+    holder.position.set(x1, 0.005, z1); // Sits cleanly on concrete plinth (floors are inset inside walls!)
     holder.rotation.y = angle;
     holder.parent = parent;
 
@@ -433,18 +424,22 @@ export class BlueprintGenerator {
     openings.forEach((op, idx) => {
       const opStart = Math.max(cursor, op.tStart * totalLen);
       const opEnd = Math.min(totalLen, op.tEnd * totalLen);
-      const opTop = Math.min(op.topM, safeWallH - 0.12);
+      const opTop = Math.min(op.topM, safeWallH - 0.14);
 
       spawnSolidSegment(cursor, opStart, 0, safeWallH, `pre_${idx}`);
       if (op.sillM > 0.04) spawnSolidSegment(opStart, opEnd, 0, op.sillM, `sill_${idx}`);
       if (opTop < safeWallH - 0.04) spawnSolidSegment(opStart, opEnd, opTop, safeWallH, `head_${idx}`);
 
+      // Inset glazing & mullions cleanly by 1cm from wall edges -> ZERO coplanar mullion Z-fighting!
       const opW = opEnd - opStart;
       const opH = opTop - op.sillM;
-      if (opW > 0.2 && opH > 0.2 && (op.kind === 'window' || op.kind === 'glass_slider')) {
+      if (opW > 0.3 && opH > 0.3 && (op.kind === 'window' || op.kind === 'glass_slider')) {
+        const inset = 0.012;
+        const mDepth = wall.thicknessM * 0.5;
+
         const glass = MeshBuilder.CreateBox(
           `Glazing_${wall.id}_${idx}`,
-          { width: Math.max(0.1, opW - 0.1), height: Math.max(0.1, opH - 0.1), depth: 0.03 },
+          { width: Math.max(0.1, opW - 0.14), height: Math.max(0.1, opH - 0.14), depth: 0.025 },
           this.scene
         );
         glass.position.set(opStart + opW * 0.5, op.sillM + opH * 0.5, 0);
@@ -452,20 +447,21 @@ export class BlueprintGenerator {
         glass.parent = holder;
         glass.isPickable = false;
 
-        const frameTop = MeshBuilder.CreateBox(`MullionTop_${wall.id}_${idx}`, { width: opW - 0.01, height: 0.06, depth: wall.thicknessM * 0.6 }, this.scene);
-        frameTop.position.set(opStart + opW * 0.5, opTop - 0.03, 0);
+        const frameTop = MeshBuilder.CreateBox(`MullionTop_${wall.id}_${idx}`, { width: opW - inset * 2, height: 0.055, depth: mDepth }, this.scene);
+        frameTop.position.set(opStart + opW * 0.5, opTop - 0.036, 0);
         frameTop.material = this.mullionMat;
         frameTop.parent = holder;
 
-        const frameBot = MeshBuilder.CreateBox(`MullionBot_${wall.id}_${idx}`, { width: opW - 0.01, height: 0.05, depth: wall.thicknessM * 0.6 }, this.scene);
-        frameBot.position.set(opStart + opW * 0.5, op.sillM + 0.025, 0);
+        const frameBot = MeshBuilder.CreateBox(`MullionBot_${wall.id}_${idx}`, { width: opW - inset * 2, height: 0.05, depth: mDepth }, this.scene);
+        frameBot.position.set(opStart + opW * 0.5, op.sillM + 0.034, 0);
         frameBot.material = this.mullionMat;
         frameBot.parent = holder;
 
         const panelCount = Math.max(1, Math.round(opW / 2.2));
         for (let p = 0; p <= panelCount; p++) {
-          const mx = opStart + (p / panelCount) * opW;
-          const post = MeshBuilder.CreateBox(`MullionPost_${wall.id}_${idx}_${p}`, { width: 0.05, height: opH - 0.11, depth: wall.thicknessM * 0.6 }, this.scene);
+          const frac = p / panelCount;
+          const mx = opStart + inset + 0.025 + frac * Math.max(0.05, opW - inset * 2 - 0.05);
+          const post = MeshBuilder.CreateBox(`MullionPost_${wall.id}_${idx}_${p}`, { width: 0.045, height: opH - 0.13, depth: mDepth }, this.scene);
           post.position.set(mx, op.sillM + opH * 0.5, 0);
           post.material = this.mullionMat;
           post.parent = holder;

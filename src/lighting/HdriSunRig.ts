@@ -13,11 +13,15 @@ import {
   SSRRenderingPipeline,
   Camera,
   Mesh,
+  AbstractMesh,
+  Material,
+  PBRMaterial,
 } from '@babylonjs/core';
 import { BlueprintDesign } from '../blueprint/BlueprintSchema';
 
 export type LightingPresetId = 'daylight' | 'golden' | 'overcast' | 'night';
 export type GiMethodId = 'hybrid_rtgi' | 'baked_ssao' | 'realtime_ibl' | 'direct_only';
+export type ViewportShadingMode = 'rendered' | 'material' | 'clay' | 'wireframe';
 
 export interface HdriLibraryItem {
   id: string;
@@ -63,7 +67,7 @@ export class HdriSunRig {
   // Shadow & Raytracing / GI State (GI & Raytracing OFF by default for instant crisp performance!)
   public giMethod: GiMethodId = 'direct_only';
   public shadowResolution = 2048;
-  public shadowPcssEnabled = true;
+  public shadowPcssEnabled = false; // PCF + transparencyShadow gives guaranteed crisp alpha-leaf tree shadows on all GPUs!
   public shadowDarkness = 0.22; // Lower = darker crisp architectural shadows (0.0..0.8)
   public shadowBias = 0.00045;
   public ssaoEnabled = false;
@@ -71,6 +75,12 @@ export class HdriSunRig {
   public ssaoRadius = 1.6;
   public ssrEnabled = false;
   public ssrStrength = 0.75;
+
+  // 3D Viewport Shading Mode (Rendered / Material / Clay / Wireframe)
+  public shadingMode: ViewportShadingMode = 'rendered';
+  private savedMaterials = new Map<AbstractMesh, Material | null>();
+  private clayMat: PBRMaterial | null = null;
+  public onShadowGeneratorRebuilt?: (sg: ShadowGenerator) => void;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -115,6 +125,85 @@ export class HdriSunRig {
     this.shadowGen = this.createShadowGenerator(resolution);
     for (const m of casters) {
       this.shadowGen.addShadowCaster(m, false);
+    }
+    this.onShadowGeneratorRebuilt?.(this.shadowGen);
+  }
+
+  private getClayMaterial(): PBRMaterial {
+    if (this.clayMat) return this.clayMat;
+    const mat = new PBRMaterial('archvizViewportClayMat', this.scene);
+    mat.albedoColor = Color3.FromHexString('#dedad2');
+    mat.roughness = 0.9;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.55;
+    this.clayMat = mat;
+    return mat;
+  }
+
+  private restoreSavedMaterials(): void {
+    for (const [mesh, mat] of this.savedMaterials.entries()) {
+      if (!mesh.isDisposed()) {
+        mesh.material = mat;
+      }
+    }
+    this.savedMaterials.clear();
+  }
+
+  /**
+   * Switches 3D Viewport Rendering / Shading Mode:
+   * - 'rendered': Full AAA PBR + 2K HDRI + Crisp Sun/Foliage Shadows + Post-Processing
+   * - 'material': Clean unshadowed flat PBR material inspection view (true albedo & textures)
+   * - 'clay': Architectural matte warm-white clay massing render with real-time sun shadows
+   * - 'wireframe': Clean technical 3D mesh topology wireframe view
+   */
+  public setViewportShadingMode(mode: ViewportShadingMode): void {
+    this.shadingMode = mode;
+    this.restoreSavedMaterials();
+    this.scene.forceWireframe = mode === 'wireframe';
+
+    if (mode === 'rendered') {
+      this.sunLight.shadowEnabled = true;
+      this.updateSunAndHdri();
+      if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
+      if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
+      return;
+    }
+
+    if (mode === 'material') {
+      // Uniform studio inspection lighting with shadows off so PBR textures read clearly everywhere
+      this.sunLight.shadowEnabled = false;
+      this.sunLight.intensity = 1.4;
+      this.hemiLight.intensity = 1.15;
+      this.scene.environmentIntensity = 1.05;
+      if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
+      if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
+      return;
+    }
+
+    if (mode === 'clay') {
+      const clay = this.getClayMaterial();
+      for (const m of this.scene.meshes) {
+        if (!m || m.isDisposed()) continue;
+        if (m === this.skyboxMesh) continue;
+        const lname = m.name.toLowerCase();
+        if (lname.includes('skybox') || lname.includes('gizmo') || lname.includes('measureline')) continue;
+        // Skip transparent architectural glass so windows remain clear in Clay mode!
+        if (m.material instanceof PBRMaterial && m.material.alpha < 0.85) continue;
+        this.savedMaterials.set(m, m.material);
+        m.material = clay;
+      }
+      this.sunLight.shadowEnabled = true;
+      this.updateSunAndHdri();
+      if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
+      this.scene.clearColor = new Color4(0.11, 0.13, 0.17, 1);
+      return;
+    }
+
+    if (mode === 'wireframe') {
+      this.sunLight.shadowEnabled = false;
+      this.hemiLight.intensity = 1.2;
+      if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
+      this.scene.clearColor = new Color4(0.06, 0.08, 0.12, 1);
     }
   }
 

@@ -8,12 +8,14 @@ import {
   MeshBuilder,
   TransformNode,
   SceneLoader,
+  AssetContainer,
   Vector3,
   ShadowGenerator,
   AbstractMesh,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import '@babylonjs/loaders/OBJ';
+import { sanitizeLeafMaterial } from '../environment/FoliageMaterialHelper';
 
 export interface MaterialLibraryItem {
   id: string;
@@ -43,6 +45,7 @@ export interface PlacedFurnitureItem {
   name: string;
   category: string;
   storey: number;
+  baseLocalY: number;
   root: TransformNode;
   meshes: AbstractMesh[];
   locked: boolean;
@@ -50,16 +53,60 @@ export interface PlacedFurnitureItem {
 }
 
 /**
+ * Real-world metric max-dimension (meters) per library model ID so NO model
+ * is ever miscaled across Residential or Corporate scenes.
+ */
+const TARGET_MAX_SPAN_M: Record<string, number> = {
+  jacaranda_tree: 7.4,
+  island_tree_01: 6.4,
+  tree_small_02: 4.8,
+  searsia_lucida: 2.15,
+  fern_02: 0.95,
+  flower_gazania: 0.55,
+  flower_ursinia: 0.55,
+  flower_heliophila: 0.6,
+  grass_medium_02: 0.72,
+  moss_01: 0.85,
+  boulder_01: 1.35,
+  calathea_orbifolia_01: 0.92,
+  pachira_aquatica_01: 1.45,
+  anthurium_botany_01: 0.85,
+  potted_plant_01: 1.05,
+  potted_plant_02: 1.25,
+  potted_plant_04: 0.95,
+  sofa_02: 2.35,
+  sofa_03: 2.2,
+  mid_century_lounge_chair: 0.88,
+  ArmChair_01: 0.9,
+  modern_arm_chair_01: 0.88,
+  Ottoman_01: 0.76,
+  modern_coffee_table_01: 1.22,
+  coffee_table_round_01: 0.92,
+  modern_wooden_cabinet: 1.85,
+  dining_table: 2.08,
+  dining_chair_02: 0.86,
+  outdoor_table_chair_set_01: 2.15,
+  side_table_tall_01: 0.68,
+  metal_office_desk: 1.65,
+  steel_frame_shelves_01: 1.95,
+  classic_laptop: 0.36,
+  desk_lamp_arm_01: 0.5,
+  modern_ceiling_lamp_01: 0.65,
+};
+
+/**
  * Manages the photorealistic CC0 PBR Material Library + 3D Archviz Model Library:
- * - Triple-AAA Luxury Upholstered King Bed (backlit fluted headboard, rounded duvet, pillows, sconces)
- * - Triple-AAA Next-Gen Sculpted Interior Fiddle-Leaf Potplant (ribbed planter + 28 arched botanical leaves)
- * - Tech & Screens Pack: 85" OLED Wall TV, Pro Laptop, 140" Corporate Boardroom LED Screen
- * - Corporate Suite: 8-Seat Executive Boardroom Table, Glass Workstation, Lounge Seating, CC0 Plants
+ * - Instant AssetContainer caching (< 2ms spawning & snappy Undo/Redo)
+ * - Automatic metric scale normalization (zero miscaled objects!)
+ * - Clean alpha-cutout leaf sanitization (zero black leaf textures + crisp foliage shadows)
+ * - Dimanche Low-Poly Designer Bed + Corporate Tech & Screen Suite
  */
 export class AssetMaterialManager {
   private scene: Scene;
   private shadowGen: ShadowGenerator;
   private matCache = new Map<string, PBRMaterial>();
+  private containerCache = new Map<string, AssetContainer>();
+  private containerPending = new Map<string, Promise<AssetContainer | null>>();
   public materials: MaterialLibraryItem[] = [];
   public models: ModelLibraryItem[] = [];
   public placedModels: PlacedFurnitureItem[] = [];
@@ -70,6 +117,10 @@ export class AssetMaterialManager {
     this.shadowGen = shadowGen;
     this.furnitureParent = new TransformNode('ArchvizFurnitureRoot', scene);
     this.registerBaseMaterials();
+  }
+
+  public setShadowGenerator(sg: ShadowGenerator): void {
+    this.shadowGen = sg;
   }
 
   private registerBaseMaterials(): void {
@@ -272,81 +323,113 @@ export class AssetMaterialManager {
     this.placedModels = [];
   }
 
+  private async getOrLoadContainer(spec: ModelLibraryItem): Promise<AssetContainer | null> {
+    if (this.containerCache.has(spec.id)) return this.containerCache.get(spec.id)!;
+    const inflight = this.containerPending.get(spec.id);
+    if (inflight) return inflight;
+
+    const p = (async () => {
+      try {
+        const container = await SceneLoader.LoadAssetContainerAsync(spec.rootUrl, spec.fileName, this.scene);
+        const isFoliageCategory = spec.category === 'Plants' || spec.category === 'Trees';
+        for (const mat of container.materials) {
+          if (mat instanceof PBRMaterial) {
+            sanitizeLeafMaterial(this.scene, mat, isFoliageCategory);
+          }
+        }
+        this.containerCache.set(spec.id, container);
+        return container;
+      } catch (err) {
+        console.warn(`[AssetMaterialManager] Could not load ${spec.id}:`, err);
+        return null;
+      } finally {
+        this.containerPending.delete(spec.id);
+      }
+    })();
+
+    this.containerPending.set(spec.id, p);
+    return p;
+  }
+
   public async spawnLibraryModel(
     modelId: string,
     worldPos: Vector3,
     rotationY = 0,
     scaleMultiplier = 1.0,
-    storey = 0
+    storey = 0,
+    storeyHeightM = 3.55
   ): Promise<PlacedFurnitureItem | null> {
     const spec = this.models.find((m) => m.id === modelId);
     if (!spec) return null;
 
-    const uid = `furn_${modelId}_${Date.now()}_${Math.floor(Math.random() * 999)}`;
+    const uid = `furn_${modelId}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
     const container = new TransformNode(uid, this.scene);
     container.parent = this.furnitureParent;
+    container.metadata = { furnitureUid: uid, label: spec.name };
 
     let meshes: AbstractMesh[] = [];
 
     if (spec.rootUrl === 'procedural://') {
       meshes = this.buildProceduralAaaModel(spec.id, container, uid, spec.name);
+      container.scaling.setAll((spec.defaultScale ?? 1.0) * scaleMultiplier);
     } else {
-      const result = await SceneLoader.ImportMeshAsync('', spec.rootUrl, spec.fileName, this.scene);
-      for (const m of result.meshes) {
-        if (!m.parent) m.parent = container;
+      const assetContainer = await this.getOrLoadContainer(spec);
+      if (!assetContainer) {
+        container.dispose();
+        return null;
+      }
+      // doNotInstantiate: true clones real Mesh instances in-memory (< 1ms) sharing GPU geometry buffers,
+      // enabling light-blue HighlightLayer outlines, per-object materials, AND crisp shadow casting on every tree/model!
+      const inst = assetContainer.instantiateModelsToScene((name) => `${uid}_${name}`, false, {
+        doNotInstantiate: true,
+      });
+      for (const rn of inst.rootNodes) {
+        rn.parent = container;
+        rn.metadata = { ...(rn.metadata || {}), furnitureUid: uid, label: spec.name };
+      }
+      const childMeshes = container.getChildMeshes(false);
+      for (const m of childMeshes) {
         m.receiveShadows = true;
+        m.isPickable = true;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: spec.name };
-        // Convert glTF ALPHABLEND leaf cards -> crisp ALPHATEST + two-sided sunlit foliage!
-        if (m.material instanceof PBRMaterial) {
-          const lname = m.material.name.toLowerCase();
-          const hasAlphaMode =
-            m.material.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST ||
-            m.material.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND ||
-            m.material.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND;
-
-          const isFoliageMat =
-            (spec.category === 'Plants' || spec.category === 'Trees') &&
-            !lname.includes('pot') &&
-            !lname.includes('ceramic') &&
-            !lname.includes('soil') &&
-            !lname.includes('bark') &&
-            !lname.includes('trunk') &&
-            !lname.includes('branch') &&
-            !lname.includes('boulder');
-
-          if (isFoliageMat || hasAlphaMode) {
-            m.material.backFaceCulling = false;
-            m.material.twoSidedLighting = true;
-            if (hasAlphaMode && m.material.albedoTexture) {
-              m.material.albedoTexture.hasAlpha = true;
-              m.material.useAlphaFromAlbedoTexture = true;
-              m.material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-              m.material.alphaCutOff = 0.45;
-              m.material.needDepthPrePass = false;
-            }
-          }
-        }
-        if (m instanceof Mesh) {
-          this.shadowGen.addShadowCaster(m, false);
-        }
+        this.shadowGen.addShadowCaster(m, true);
         meshes.push(m);
       }
+
+      // Auto-normalize real-world metric dimensions so ZERO models are ever miscaled!
+      container.scaling.setAll(1.0);
+      container.rotation.setAll(0);
+      container.position.setAll(0);
+      container.computeWorldMatrix(true);
+      const rawBounds = container.getHierarchyBoundingVectors(true);
+      const rawSize = rawBounds.max.subtract(rawBounds.min);
+      const rawMaxSpan = Math.max(rawSize.x, rawSize.y, rawSize.z);
+      const targetSpan = TARGET_MAX_SPAN_M[spec.id];
+      const normScale =
+        targetSpan && rawMaxSpan > 0.001 && Number.isFinite(rawMaxSpan)
+          ? targetSpan / rawMaxSpan
+          : spec.defaultScale ?? 1.0;
+
+      container.scaling.setAll(normScale * scaleMultiplier);
     }
 
-    container.scaling.setAll((spec.defaultScale ?? 1.0) * scaleMultiplier);
     container.rotation.y = rotationY;
+    container.position.set(0, 0, 0);
     container.computeWorldMatrix(true);
 
     const bounds = container.getHierarchyBoundingVectors(true);
-    const yOffset = worldPos.y - bounds.min.y;
+    const minY = Number.isFinite(bounds.min.y) ? bounds.min.y : 0;
+    const yOffset = worldPos.y - minY;
     container.position.set(worldPos.x, yOffset, worldPos.z);
 
+    const baseFloorY = storey * storeyHeightM;
     const item: PlacedFurnitureItem = {
       uid,
       modelId: spec.id,
       name: spec.name,
       category: spec.category,
       storey,
+      baseLocalY: yOffset - baseFloorY,
       root: container,
       meshes,
       locked: false,
@@ -433,98 +516,133 @@ export class AssetMaterialManager {
     const slateMat = this.getMaterial('charcoal_slate');
 
     if (id === 'aaa_luxury_king_bed') {
-      // Triple-AAA Contemporary Archviz King Bed (rounded upholstered bouclé frame, backlit LED headboard, plush linens!)
-      const boucleMat = makeFlatMat('boucleFabric', '#dfd8cc', 0.94, 0.0);
-      const linenMat = makeFlatMat('linenWhite', '#f6f4f0', 0.88, 0.0);
-      const throwMat = makeFlatMat('quiltedThrow', '#9d8d7c', 0.86, 0.0);
-      const pillowAccentMat = makeFlatMat('pillowAccent', '#b8a894', 0.9, 0.0);
-      const ledHaloMat = makeFlatMat('bedLedHalo', '#ffe5b8', 0.2, 0.0, '#ffd48a', 2.4);
+      // Dimanche Low-Poly Designer Bed: sleek minimalist European low-slung silhouette,
+      // recessed natural oak legs, soft-rounded oatmeal linen platform, low twin-cushion angled headboard,
+      // crisp draped white duvet, warm greige throw & compact matching bedside tables (clean 2.16m × 2.24m footprint!)
+      const frameFabricMat = makeFlatMat('dimancheFrameFabric', '#d9d1c5', 0.92, 0.0);
+      const linenWhiteMat = makeFlatMat('dimancheLinenWhite', '#f5f3ee', 0.88, 0.0);
+      const duvetFoldMat = makeFlatMat('dimancheDuvetFold', '#ece8e0', 0.9, 0.0);
+      const throwTaupeMat = makeFlatMat('dimancheThrowTaupe', '#a49585', 0.86, 0.0);
+      const cushionMat = makeFlatMat('dimancheCushion', '#c2b5a4', 0.9, 0.0);
 
-      const plinth = MeshBuilder.CreateBox('bed_plinth', { width: 1.9, height: 0.12, depth: 2.05 }, this.scene);
-      plinth.position.set(0, 0.06, 0);
-      register(plinth, slateMat);
-
-      // Soft rounded upholstered platform base
-      const frame = MeshBuilder.CreateBox('bed_frame', { width: 2.34, height: 0.26, depth: 2.36 }, this.scene);
-      frame.position.set(0, 0.24, 0.02);
-      register(frame, boucleMat);
-
-      // Architectural walnut backdrop + warm backlit recessed LED halo strip!
-      const wallPanel = MeshBuilder.CreateBox('bed_walnut_backdrop', { width: 3.65, height: 1.55, depth: 0.08 }, this.scene);
-      wallPanel.position.set(0, 0.9, -1.18);
-      register(wallPanel, timberMat);
-
-      const ledTop = MeshBuilder.CreateBox('bed_led_halo', { width: 3.55, height: 0.04, depth: 0.05 }, this.scene);
-      ledTop.position.set(0, 1.66, -1.14);
-      register(ledTop, ledHaloMat);
-
-      // Rounded vertical tufted bouclé headboard bolsters
-      for (let i = -3; i <= 3; i++) {
-        const flute = MeshBuilder.CreateCapsule(
-          `bed_head_flute_${i}`,
-          { radius: 0.16, height: 1.12, tessellation: 14 },
+      // 4 Recessed tapered natural oak designer legs
+      [
+        [-0.88, -0.92],
+        [0.88, -0.92],
+        [-0.88, 0.92],
+        [0.88, 0.92],
+      ].forEach(([lx, lz], i) => {
+        const leg = MeshBuilder.CreateCylinder(
+          `bed_leg_${i}`,
+          { height: 0.14, diameterTop: 0.075, diameterBottom: 0.05, tessellation: 10 },
           this.scene
         );
-        flute.position.set(i * 0.31, 0.82, -1.06);
-        flute.scaling.z = 0.55;
-        register(flute, boucleMat);
-      }
-
-      // Plush rounded King Mattress + Soft Draped Duvet
-      const mattress = MeshBuilder.CreateBox('bed_mattress', { width: 2.06, height: 0.3, depth: 2.1 }, this.scene);
-      mattress.position.set(0, 0.5, 0.04);
-      register(mattress, linenMat);
-
-      const duvet = MeshBuilder.CreateCapsule('bed_duvet_drape', { radius: 0.82, height: 2.18, tessellation: 18 }, this.scene);
-      duvet.rotation.z = Math.PI * 0.5;
-      duvet.scaling.set(0.18, 1.0, 0.95);
-      duvet.position.set(0, 0.62, 0.3);
-      register(duvet, linenMat);
-
-      // Folded quilted designer throw blanket across foot of bed
-      const footThrow = MeshBuilder.CreateBox('bed_throw', { width: 2.18, height: 0.1, depth: 0.66 }, this.scene);
-      footThrow.position.set(0, 0.68, 0.74);
-      register(footThrow, throwMat);
-
-      // 4 Plush Angled Pillows + Central Cylindrical Accent Bolster
-      [-0.5, 0.5].forEach((px, idx) => {
-        const p1 = MeshBuilder.CreateCapsule(`bed_p1_${idx}`, { radius: 0.17, height: 0.78, tessellation: 12 }, this.scene);
-        p1.rotation.z = Math.PI * 0.5;
-        p1.rotation.x = -0.25;
-        p1.scaling.z = 0.55;
-        p1.position.set(px, 0.82, -0.82);
-        register(p1, linenMat);
-
-        const p2 = MeshBuilder.CreateCapsule(`bed_p2_${idx}`, { radius: 0.14, height: 0.64, tessellation: 12 }, this.scene);
-        p2.rotation.z = Math.PI * 0.5;
-        p2.rotation.x = -0.35;
-        p2.scaling.z = 0.55;
-        p2.position.set(px, 0.77, -0.62);
-        register(p2, pillowAccentMat);
+        leg.position.set(lx, 0.07, lz);
+        register(leg, oakMat);
       });
 
-      const bolster = MeshBuilder.CreateCapsule('bed_bolster', { radius: 0.1, height: 0.9, tessellation: 14 }, this.scene);
-      bolster.rotation.z = Math.PI * 0.5;
-      bolster.position.set(0, 0.74, -0.44);
-      register(bolster, throwMat);
+      // Wide low-slung soft-beveled upholstered platform frame
+      const platform = MeshBuilder.CreateBox('bed_platform', { width: 2.14, height: 0.22, depth: 2.24 }, this.scene);
+      platform.position.set(0, 0.24, 0.0);
+      register(platform, frameFabricMat);
 
-      // Dual Floating Nightstands + Alabaster Globe Sconces
-      [-1.52, 1.52].forEach((nx, idx) => {
-        const stand = MeshBuilder.CreateBox(`bed_stand_${idx}`, { width: 0.56, height: 0.22, depth: 0.46 }, this.scene);
-        stand.position.set(nx, 0.44, -0.88);
+      // Soft rounded side rails & front bolster trim for authentic Dimanche soft-edge silhouette
+      [-1.07, 1.07].forEach((rx, i) => {
+        const rail = MeshBuilder.CreateCapsule(
+          `bed_side_rail_${i}`,
+          { radius: 0.11, height: 2.22, tessellation: 10 },
+          this.scene
+        );
+        rail.rotation.x = Math.PI * 0.5;
+        rail.position.set(rx, 0.24, 0.0);
+        register(rail, frameFabricMat);
+      });
+      const footRail = MeshBuilder.CreateCapsule(
+        'bed_foot_rail',
+        { radius: 0.11, height: 2.14, tessellation: 10 },
+        this.scene
+      );
+      footRail.rotation.z = Math.PI * 0.5;
+      footRail.position.set(0, 0.24, 1.12);
+      register(footRail, frameFabricMat);
+
+      // Iconic Dimanche low twin-pillow reclined upholstered headboard (no oversized wall panel!)
+      const headBack = MeshBuilder.CreateBox('bed_head_back', { width: 2.18, height: 0.72, depth: 0.1 }, this.scene);
+      headBack.position.set(0, 0.62, -1.07);
+      headBack.rotation.x = -0.09;
+      register(headBack, frameFabricMat);
+
+      [-0.53, 0.53].forEach((hx, i) => {
+        const headPad = MeshBuilder.CreateCapsule(
+          `bed_head_cushion_${i}`,
+          { radius: 0.29, height: 1.0, tessellation: 12 },
+          this.scene
+        );
+        headPad.rotation.z = Math.PI * 0.5;
+        headPad.scaling.set(0.95, 1.0, 0.34);
+        headPad.position.set(hx, 0.68, -0.97);
+        headPad.rotation.x = -0.14;
+        register(headPad, frameFabricMat);
+      });
+
+      // Clean low-poly plush mattress
+      const mattress = MeshBuilder.CreateBox('bed_mattress', { width: 1.94, height: 0.26, depth: 2.04 }, this.scene);
+      mattress.position.set(0, 0.46, 0.04);
+      register(mattress, linenWhiteMat);
+
+      // Soft draped low-poly duvet with natural top curve & subtle side folds
+      const duvetMain = MeshBuilder.CreateBox('bed_duvet_main', { width: 2.02, height: 0.12, depth: 1.56 }, this.scene);
+      duvetMain.position.set(0, 0.6, 0.28);
+      register(duvetMain, duvetFoldMat);
+
+      const duvetTopRoll = MeshBuilder.CreateCapsule(
+        'bed_duvet_roll',
+        { radius: 0.085, height: 2.02, tessellation: 10 },
+        this.scene
+      );
+      duvetTopRoll.rotation.z = Math.PI * 0.5;
+      duvetTopRoll.position.set(0, 0.62, -0.49);
+      register(duvetTopRoll, linenWhiteMat);
+
+      // Folded textured designer bed runner across the foot
+      const throwRunner = MeshBuilder.CreateBox('bed_throw', { width: 2.08, height: 0.08, depth: 0.56 }, this.scene);
+      throwRunner.position.set(0, 0.65, 0.72);
+      register(throwRunner, throwTaupeMat);
+
+      // 2 Crisp sleeping pillows + 2 angled decorative front cushions
+      [-0.48, 0.48].forEach((px, idx) => {
+        const p1 = MeshBuilder.CreateCapsule(
+          `bed_p1_${idx}`,
+          { radius: 0.14, height: 0.72, tessellation: 10 },
+          this.scene
+        );
+        p1.rotation.z = Math.PI * 0.5;
+        p1.rotation.x = -0.28;
+        p1.scaling.z = 0.55;
+        p1.position.set(px, 0.71, -0.78);
+        register(p1, linenWhiteMat);
+
+        const p2 = MeshBuilder.CreateCapsule(
+          `bed_p2_${idx}`,
+          { radius: 0.115, height: 0.52, tessellation: 10 },
+          this.scene
+        );
+        p2.rotation.z = Math.PI * 0.5;
+        p2.rotation.x = -0.36;
+        p2.scaling.z = 0.52;
+        p2.position.set(px * 0.85, 0.69, -0.58);
+        register(p2, cushionMat);
+      });
+
+      // Compact Minimalist Oak Bedside Tables (tight 2.95m total footprint, fits cleanly in all bedrooms!)
+      [-1.34, 1.34].forEach((nx, idx) => {
+        const stand = MeshBuilder.CreateBox(`bed_stand_${idx}`, { width: 0.42, height: 0.36, depth: 0.4 }, this.scene);
+        stand.position.set(nx, 0.24, -0.82);
         register(stand, oakMat);
 
-        const top = MeshBuilder.CreateBox(`bed_stand_top_${idx}`, { width: 0.58, height: 0.03, depth: 0.48 }, this.scene);
-        top.position.set(nx, 0.565, -0.88);
+        const top = MeshBuilder.CreateBox(`bed_stand_top_${idx}`, { width: 0.44, height: 0.024, depth: 0.42 }, this.scene);
+        top.position.set(nx, 0.432, -0.82);
         register(top, marbleMat);
-
-        const cord = MeshBuilder.CreateCylinder(`bed_sconce_cord_${idx}`, { height: 0.52, diameter: 0.015 }, this.scene);
-        cord.position.set(nx, 1.38, -0.92);
-        register(cord, bronzeMat);
-
-        const globe = MeshBuilder.CreateSphere(`bed_sconce_globe_${idx}`, { diameter: 0.2, segments: 14 }, this.scene);
-        globe.position.set(nx, 1.06, -0.92);
-        register(globe, ledHaloMat);
       });
     } else if (id === 'aaa_nextgen_potplant') {
       // Triple-AAA Next-Gen Sculpted Interior Fiddle-Leaf / Monstera Potplant!
@@ -749,7 +867,12 @@ export class AssetMaterialManager {
     return out;
   }
 
-  public async importCustomModelFile(file: File, dropPos: Vector3, storey = 0): Promise<PlacedFurnitureItem> {
+  public async importCustomModelFile(
+    file: File,
+    dropPos: Vector3,
+    storey = 0,
+    storeyHeightM = 3.55
+  ): Promise<PlacedFurnitureItem> {
     const ext = file.name.toLowerCase().endsWith('.obj')
       ? '.obj'
       : file.name.toLowerCase().endsWith('.gltf')
@@ -759,19 +882,34 @@ export class AssetMaterialManager {
     const uid = `custom_${Date.now()}`;
     const container = new TransformNode(uid, this.scene);
     container.parent = this.furnitureParent;
+    container.metadata = { furnitureUid: uid, label: file.name };
 
     try {
       const result = await SceneLoader.ImportMeshAsync('', '', url, this.scene, undefined, ext);
       for (const m of result.meshes) {
         if (!m.parent) m.parent = container;
         m.receiveShadows = true;
+        m.isPickable = true;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: file.name };
-        if (m instanceof Mesh) {
-          this.shadowGen.addShadowCaster(m, false);
+        if (m.material instanceof PBRMaterial) {
+          sanitizeLeafMaterial(this.scene, m.material, false);
         }
+        this.shadowGen.addShadowCaster(m, true);
       }
+      container.computeWorldMatrix(true);
+      const rawBounds = container.getHierarchyBoundingVectors(true);
+      const rawSize = rawBounds.max.subtract(rawBounds.min);
+      const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z);
+      // Guard against cm/mm exported SketchUp/Sketchfab/Megascans meshes (e.g. 200m giant or 0.02m tiny!)
+      if (maxDim > 18.0) {
+        container.scaling.setAll(2.2 / maxDim);
+      } else if (maxDim > 0.0001 && maxDim < 0.12) {
+        container.scaling.setAll(1.2 / maxDim);
+      }
+      container.computeWorldMatrix(true);
       const bounds = container.getHierarchyBoundingVectors(true);
-      container.position.set(dropPos.x, dropPos.y - bounds.min.y, dropPos.z);
+      const yOffset = dropPos.y - (Number.isFinite(bounds.min.y) ? bounds.min.y : 0);
+      container.position.set(dropPos.x, yOffset, dropPos.z);
 
       const item: PlacedFurnitureItem = {
         uid,
@@ -779,6 +917,7 @@ export class AssetMaterialManager {
         name: file.name.replace(/\.[^.]+$/, ''),
         category: 'Imported',
         storey,
+        baseLocalY: yOffset - storey * storeyHeightM,
         root: container,
         meshes: result.meshes,
         locked: false,
@@ -800,78 +939,87 @@ export class AssetMaterialManager {
     for (const item of this.placedModels) {
       const show = item.visible && (activeStorey === 'all' || item.storey <= activeStorey);
       item.root.setEnabled(show);
-      const baseFloorY = item.storey * storeyHeightM;
-      const localOffset = item.root.position.y - Math.floor(item.root.position.y / storeyHeightM) * storeyHeightM;
-      // Preserve clean elevation per storey when toggling exploded view
       const targetFloorY = item.storey * (storeyHeightM + gap);
-      if (exploded || item.storey > 0) {
-        item.root.position.y = targetFloorY + Math.max(0.08, Math.min(1.5, localOffset || 0.08));
-      } else {
-        void baseFloorY;
-      }
+      item.root.position.y = targetFloorY + item.baseLocalY;
     }
   }
 
   public async stageForBlueprint(blueprintId: string, storeyHeightM: number): Promise<void> {
     this.clearPlacedFurniture();
-    const list: Array<{ id: string; pos: [number, number, number]; rot: number; scale?: number; s?: number }> = [];
+
+    interface StageEntry {
+      id: string;
+      pos: [number, number, number];
+      rot: number;
+      scale?: number;
+      s?: number;
+      tag?: string;
+      onTopOf?: string;
+      dx?: number;
+      dz?: number;
+    }
+
+    const list: StageEntry[] = [];
 
     if (blueprintId === 'villa-verano-3bed') {
       list.push(
-        // Great Room — 100% Real Artist-Baked CC0 PBR Models!
-        { id: 'sofa_02', pos: [-2.6, 0.09, 1.5], rot: Math.PI, scale: 1.05, s: 0 },
-        { id: 'modern_coffee_table_01', pos: [-2.6, 0.09, 3.3], rot: 0, scale: 1.15, s: 0 },
-        { id: 'classic_laptop', pos: [-2.6, 0.56, 3.3], rot: 0.4, scale: 1.0, s: 0 },
-        { id: 'mid_century_lounge_chair', pos: [-5.6, 0.09, 3.2], rot: Math.PI * 0.35, scale: 1.08, s: 0 },
-        { id: 'modern_arm_chair_01', pos: [0.5, 0.09, 3.2], rot: -Math.PI * 0.4, scale: 1.05, s: 0 },
-        { id: 'modern_wooden_cabinet', pos: [-7.9, 0.09, 2.2], rot: Math.PI * 0.5, scale: 1.15, s: 0 },
-        { id: 'aaa_oled_wall_tv', pos: [-8.3, 0.09, 2.2], rot: Math.PI * 0.5, scale: 0.95, s: 0 },
+        // Great Room — Cleanly aligned facing solid fireplace/TV wall (zero window overlap!)
+        { id: 'aaa_oled_wall_tv', pos: [-2.5, 0.09, -0.35], rot: 0, scale: 0.92, s: 0 },
+        { id: 'sofa_02', pos: [-2.5, 0.09, 3.3], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'modern_coffee_table_01', pos: [-2.5, 0.09, 1.85], rot: 0, scale: 1.0, s: 0, tag: 'v3_coffee' },
+        { id: 'classic_laptop', pos: [-2.5, 0.5, 1.85], rot: 0.4, scale: 1.0, s: 0, onTopOf: 'v3_coffee', dx: 0.15, dz: 0.0 },
+        { id: 'mid_century_lounge_chair', pos: [-5.4, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
+        { id: 'modern_arm_chair_01', pos: [0.3, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
         // Dining & Patio — Real Baked Models!
-        { id: 'dining_table', pos: [5.8, 0.09, 4.0], rot: Math.PI * 0.5, scale: 1.05, s: 0 },
-        { id: 'dining_chair_02', pos: [4.8, 0.09, 3.5], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [4.8, 0.09, 4.5], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [6.8, 0.09, 3.5], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [6.8, 0.09, 4.5], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'outdoor_table_chair_set_01', pos: [4.5, 0.05, 8.2], rot: 0, scale: 1.05, s: 0 },
-        // Real Photogrammetry Baked Botanical Interior Potplants!
-        { id: 'calathea_orbifolia_01', pos: [-7.6, 0.09, 4.8], rot: 0.4, scale: 1.8, s: 0 },
-        { id: 'pachira_aquatica_01', pos: [2.2, 0.09, 4.8], rot: 1.1, scale: 1.45, s: 0 },
-        { id: 'anthurium_botany_01', pos: [7.8, 0.09, 4.8], rot: 0.8, scale: 1.75, s: 0 },
-        // Bedrooms & Study
-        { id: 'aaa_luxury_king_bed', pos: [-5.5, 0.09, -5.1], rot: 0, scale: 1.0, s: 0 },
-        { id: 'aaa_luxury_king_bed', pos: [1.0, 0.09, -5.1], rot: 0, scale: 0.86, s: 0 },
-        { id: 'metal_office_desk', pos: [6.5, 0.09, -4.6], rot: 0, scale: 1.05, s: 0 },
+        { id: 'dining_table', pos: [5.8, 0.09, 4.05], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [4.85, 0.09, 3.55], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [4.85, 0.09, 4.55], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.75, 0.09, 3.55], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.75, 0.09, 4.55], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.05, 8.2], rot: 0, scale: 1.0, s: 0 },
+        // Interior Photogrammetry Botanical Potplants (metric-normalized, zero wall overlap!)
+        { id: 'calathea_orbifolia_01', pos: [-7.4, 0.09, 4.6], rot: 0.4, scale: 1.0, s: 0 },
+        { id: 'pachira_aquatica_01', pos: [2.2, 0.09, 4.7], rot: 1.1, scale: 1.0, s: 0 },
+        { id: 'anthurium_botany_01', pos: [7.8, 0.09, 4.7], rot: 0.8, scale: 1.0, s: 0 },
+        // Bedrooms (Dimanche Low-Poly Bed) & Executive Study
+        { id: 'aaa_luxury_king_bed', pos: [-5.5, 0.09, -5.0], rot: 0, scale: 1.0, s: 0 },
+        { id: 'aaa_luxury_king_bed', pos: [1.0, 0.09, -5.0], rot: 0, scale: 0.9, s: 0 },
+        { id: 'metal_office_desk', pos: [6.5, 0.09, -4.6], rot: 0, scale: 1.0, s: 0, tag: 'v3_desk' },
         { id: 'dining_chair_02', pos: [6.5, 0.09, -3.7], rot: Math.PI, scale: 1.0, s: 0 },
-        { id: 'classic_laptop', pos: [6.5, 0.85, -4.6], rot: Math.PI, scale: 1.0, s: 0 },
-        { id: 'desk_lamp_arm_01', pos: [7.1, 0.85, -4.8], rot: -0.6, scale: 1.0, s: 0 }
+        { id: 'classic_laptop', pos: [6.5, 0.8, -4.6], rot: Math.PI, scale: 1.0, s: 0, onTopOf: 'v3_desk', dx: -0.05, dz: 0.02 },
+        { id: 'desk_lamp_arm_01', pos: [7.0, 0.8, -4.7], rot: -0.6, scale: 1.0, s: 0, onTopOf: 'v3_desk', dx: 0.52, dz: -0.18 }
       );
     } else if (blueprintId === 'steyn-4bed-double-storey') {
       const y1 = storeyHeightM + 0.09;
       list.push(
-        // Ground Floor — Real Baked Models
-        { id: 'sofa_02', pos: [-3.2, 0.09, 1.5], rot: Math.PI, scale: 1.08, s: 0 },
-        { id: 'modern_coffee_table_01', pos: [-3.2, 0.09, 3.3], rot: 0, scale: 1.15, s: 0 },
-        { id: 'mid_century_lounge_chair', pos: [-6.0, 0.09, 3.2], rot: Math.PI * 0.35, scale: 1.08, s: 0 },
-        { id: 'classic_laptop', pos: [-3.2, 0.56, 3.3], rot: 0.3, scale: 1.0, s: 0 },
-        { id: 'aaa_oled_wall_tv', pos: [-8.3, 0.09, 2.2], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_table', pos: [5.8, 0.09, 3.9], rot: Math.PI * 0.5, scale: 1.05, s: 0 },
-        { id: 'dining_chair_02', pos: [4.8, 0.09, 3.4], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [6.8, 0.09, 3.4], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'outdoor_table_chair_set_01', pos: [4.5, 0.05, 8.2], rot: 0, scale: 1.05, s: 0 },
-        { id: 'pachira_aquatica_01', pos: [-7.7, 0.09, 4.7], rot: 0.3, scale: 1.5, s: 0 },
-        { id: 'calathea_orbifolia_01', pos: [2.2, 0.09, 4.7], rot: 1.0, scale: 1.85, s: 0 },
-        { id: 'aaa_luxury_king_bed', pos: [-5.2, 0.09, -5.0], rot: 0, scale: 0.9, s: 0 },
-        { id: 'metal_office_desk', pos: [5.5, 0.09, -4.6], rot: 0, scale: 1.05, s: 0 },
-        { id: 'classic_laptop', pos: [5.5, 0.85, -4.6], rot: Math.PI, scale: 1.0, s: 0 },
-        { id: 'desk_lamp_arm_01', pos: [6.1, 0.85, -4.8], rot: -0.5, scale: 1.0, s: 0 },
-        // Level 1 Upper Floor
-        { id: 'aaa_luxury_king_bed', pos: [-4.8, y1, 1.6], rot: Math.PI, scale: 1.02, s: 1 },
-        { id: 'anthurium_botany_01', pos: [-7.8, y1, 4.5], rot: 0.6, scale: 1.75, s: 1 },
-        { id: 'sofa_03', pos: [4.2, y1, 1.6], rot: Math.PI, scale: 0.95, s: 1 },
-        { id: 'modern_coffee_table_01', pos: [4.2, y1, 3.2], rot: 0, scale: 1.0, s: 1 },
-        { id: 'aaa_oled_wall_tv', pos: [8.3, y1, 2.0], rot: -Math.PI * 0.5, scale: 0.9, s: 1 },
-        { id: 'aaa_luxury_king_bed', pos: [-4.5, y1, -5.0], rot: 0, scale: 0.9, s: 1 },
-        { id: 'aaa_luxury_king_bed', pos: [4.5, y1, -5.0], rot: 0, scale: 0.9, s: 1 }
+        // Ground Floor — Clean unobstructed architectural layout
+        { id: 'aaa_oled_wall_tv', pos: [-3.2, 0.09, -1.15], rot: 0, scale: 0.95, s: 0 },
+        { id: 'sofa_02', pos: [-3.2, 0.09, 3.2], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'modern_coffee_table_01', pos: [-3.2, 0.09, 1.75], rot: 0, scale: 1.0, s: 0, tag: 'ds_coffee' },
+        { id: 'classic_laptop', pos: [-3.2, 0.5, 1.75], rot: 0.3, scale: 1.0, s: 0, onTopOf: 'ds_coffee', dx: 0.14, dz: 0.0 },
+        { id: 'mid_century_lounge_chair', pos: [-6.0, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
+        { id: 'modern_arm_chair_01', pos: [-0.4, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
+        { id: 'dining_table', pos: [5.8, 0.09, 3.95], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [4.85, 0.09, 3.45], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [4.85, 0.09, 4.45], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.75, 0.09, 3.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.75, 0.09, 4.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.05, 8.2], rot: 0, scale: 1.0, s: 0 },
+        { id: 'pachira_aquatica_01', pos: [-7.6, 0.09, 4.5], rot: 0.3, scale: 1.0, s: 0 },
+        { id: 'calathea_orbifolia_01', pos: [2.2, 0.09, 4.5], rot: 1.0, scale: 1.0, s: 0 },
+        { id: 'aaa_luxury_king_bed', pos: [-5.2, 0.09, -4.9], rot: 0, scale: 0.92, s: 0 },
+        { id: 'metal_office_desk', pos: [5.2, 0.09, -4.5], rot: 0, scale: 1.0, s: 0, tag: 'ds_desk' },
+        { id: 'dining_chair_02', pos: [5.2, 0.09, -3.6], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'classic_laptop', pos: [5.2, 0.8, -4.5], rot: Math.PI, scale: 1.0, s: 0, onTopOf: 'ds_desk', dx: -0.05, dz: 0.02 },
+        { id: 'desk_lamp_arm_01', pos: [5.7, 0.8, -4.6], rot: -0.5, scale: 1.0, s: 0, onTopOf: 'ds_desk', dx: 0.52, dz: -0.18 },
+        // Level 1 Upper Floor (Master facing panoramic North glass!)
+        { id: 'aaa_luxury_king_bed', pos: [-4.8, y1, 0.3], rot: 0, scale: 1.0, s: 1 },
+        { id: 'anthurium_botany_01', pos: [-7.7, y1, 4.3], rot: 0.6, scale: 1.0, s: 1 },
+        { id: 'sofa_03', pos: [4.2, y1, 2.2], rot: Math.PI * 0.5, scale: 1.0, s: 1 },
+        { id: 'modern_coffee_table_01', pos: [5.9, y1, 2.2], rot: Math.PI * 0.5, scale: 0.95, s: 1 },
+        { id: 'aaa_oled_wall_tv', pos: [8.55, y1, 2.2], rot: -Math.PI * 0.5, scale: 0.9, s: 1 },
+        { id: 'aaa_luxury_king_bed', pos: [-4.5, y1, -4.9], rot: 0, scale: 0.92, s: 1 },
+        { id: 'aaa_luxury_king_bed', pos: [4.5, y1, -4.9], rot: 0, scale: 0.92, s: 1 }
       );
     } else if (blueprintId === 'metropolis-corporate-4storey') {
       const y1 = storeyHeightM + 0.09;
@@ -879,48 +1027,79 @@ export class AssetMaterialManager {
       const y3 = storeyHeightM * 3 + 0.09;
       list.push(
         // L0 Atrium Lobby — Real Baked Corporate Models + Photogrammetry Plants
-        { id: 'sofa_02', pos: [-6.5, 0.09, 3.0], rot: Math.PI * 0.5, scale: 1.1, s: 0 },
-        { id: 'coffee_table_round_01', pos: [-4.4, 0.09, 3.0], rot: 0, scale: 1.15, s: 0 },
-        { id: 'mid_century_lounge_chair', pos: [-2.6, 0.09, 3.0], rot: -Math.PI * 0.5, scale: 1.08, s: 0 },
-        { id: 'aaa_corporate_videowall', pos: [-5.0, 0.09, -5.8], rot: 0, scale: 1.05, s: 0 },
-        { id: 'pachira_aquatica_01', pos: [-9.2, 0.09, 6.0], rot: 0.2, scale: 1.65, s: 0 },
-        { id: 'calathea_orbifolia_01', pos: [9.2, 0.09, 6.0], rot: 1.5, scale: 2.0, s: 0 },
+        { id: 'sofa_02', pos: [-6.5, 0.09, 2.6], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'coffee_table_round_01', pos: [-4.6, 0.09, 2.6], rot: 0, scale: 1.0, s: 0 },
+        { id: 'mid_century_lounge_chair', pos: [-2.8, 0.09, 2.6], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'aaa_corporate_videowall', pos: [-4.5, 0.09, -5.85], rot: 0, scale: 1.0, s: 0 },
+        { id: 'pachira_aquatica_01', pos: [-9.2, 0.09, 5.8], rot: 0.2, scale: 1.05, s: 0 },
+        { id: 'calathea_orbifolia_01', pos: [9.2, 0.09, 5.8], rot: 1.5, scale: 1.05, s: 0 },
         // L1 Collaborative Tech Studio
-        { id: 'metal_office_desk', pos: [-6.8, y1, 2.0], rot: 0, scale: 1.08, s: 1 },
-        { id: 'classic_laptop', pos: [-6.8, y1 + 0.78, 2.0], rot: Math.PI, scale: 1.0, s: 1 },
-        { id: 'desk_lamp_arm_01', pos: [-6.2, y1 + 0.78, 1.8], rot: -0.5, scale: 1.0, s: 1 },
-        { id: 'dining_chair_02', pos: [-6.8, y1, 2.9], rot: Math.PI, scale: 1.0, s: 1 },
-        { id: 'metal_office_desk', pos: [-2.4, y1, 2.0], rot: 0, scale: 1.08, s: 1 },
-        { id: 'classic_laptop', pos: [-2.4, y1 + 0.78, 2.0], rot: Math.PI, scale: 1.0, s: 1 },
-        { id: 'dining_chair_02', pos: [-2.4, y1, 2.9], rot: Math.PI, scale: 1.0, s: 1 },
-        { id: 'steel_frame_shelves_01', pos: [7.2, y1, -5.2], rot: 0, scale: 1.15, s: 1 },
-        { id: 'anthurium_botany_01', pos: [-9.2, y1, 5.8], rot: 0.8, scale: 1.85, s: 1 },
+        { id: 'metal_office_desk', pos: [-6.8, y1, 1.8], rot: 0, scale: 1.0, s: 1, tag: 'c1_deskA' },
+        { id: 'classic_laptop', pos: [-6.8, y1 + 0.78, 1.8], rot: Math.PI, scale: 1.0, s: 1, onTopOf: 'c1_deskA', dx: -0.05, dz: 0.0 },
+        { id: 'desk_lamp_arm_01', pos: [-6.3, y1 + 0.78, 1.6], rot: -0.5, scale: 1.0, s: 1, onTopOf: 'c1_deskA', dx: 0.52, dz: -0.18 },
+        { id: 'dining_chair_02', pos: [-6.8, y1, 2.7], rot: Math.PI, scale: 1.0, s: 1 },
+        { id: 'metal_office_desk', pos: [-2.4, y1, 1.8], rot: 0, scale: 1.0, s: 1, tag: 'c1_deskB' },
+        { id: 'classic_laptop', pos: [-2.4, y1 + 0.78, 1.8], rot: Math.PI, scale: 1.0, s: 1, onTopOf: 'c1_deskB', dx: -0.05, dz: 0.0 },
+        { id: 'dining_chair_02', pos: [-2.4, y1, 2.7], rot: Math.PI, scale: 1.0, s: 1 },
+        { id: 'steel_frame_shelves_01', pos: [7.2, y1, -5.2], rot: 0, scale: 1.0, s: 1 },
+        { id: 'anthurium_botany_01', pos: [-9.2, y1, 5.6], rot: 0.8, scale: 1.0, s: 1 },
         // L2 Executive Boardrooms & Video Wall
-        { id: 'dining_table', pos: [-4.5, y2, 1.0], rot: 0, scale: 1.45, s: 2 },
-        { id: 'dining_chair_02', pos: [-5.6, y2, 2.1], rot: Math.PI, scale: 1.0, s: 2 },
-        { id: 'dining_chair_02', pos: [-4.5, y2, 2.1], rot: Math.PI, scale: 1.0, s: 2 },
-        { id: 'dining_chair_02', pos: [-3.4, y2, 2.1], rot: Math.PI, scale: 1.0, s: 2 },
-        { id: 'dining_chair_02', pos: [-5.6, y2, -0.1], rot: 0, scale: 1.0, s: 2 },
-        { id: 'dining_chair_02', pos: [-4.5, y2, -0.1], rot: 0, scale: 1.0, s: 2 },
-        { id: 'dining_chair_02', pos: [-3.4, y2, -0.1], rot: 0, scale: 1.0, s: 2 },
-        { id: 'aaa_corporate_videowall', pos: [-4.5, y2, -5.8], rot: 0, scale: 1.1, s: 2 },
-        { id: 'pachira_aquatica_01', pos: [9.0, y2, 5.6], rot: 0.4, scale: 1.5, s: 2 },
+        { id: 'dining_table', pos: [-4.5, y2, 1.0], rot: 0, scale: 1.35, s: 2 },
+        { id: 'dining_chair_02', pos: [-5.5, y2, 2.05], rot: Math.PI, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-4.5, y2, 2.05], rot: Math.PI, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-3.5, y2, 2.05], rot: Math.PI, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-5.5, y2, -0.05], rot: 0, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-4.5, y2, -0.05], rot: 0, scale: 1.0, s: 2 },
+        { id: 'dining_chair_02', pos: [-3.5, y2, -0.05], rot: 0, scale: 1.0, s: 2 },
+        { id: 'aaa_corporate_videowall', pos: [-4.5, y2, -5.85], rot: 0, scale: 1.05, s: 2 },
+        { id: 'pachira_aquatica_01', pos: [9.0, y2, 5.6], rot: 0.4, scale: 1.0, s: 2 },
         // L3 Penthouse C-Suite & Sky Lounge
-        { id: 'metal_office_desk', pos: [-5.5, y3, -1.5], rot: 0, scale: 1.15, s: 3 },
-        { id: 'classic_laptop', pos: [-5.5, y3 + 0.82, -1.5], rot: Math.PI, scale: 1.0, s: 3 },
-        { id: 'sofa_02', pos: [6.8, y3, 1.5], rot: Math.PI, scale: 1.05, s: 3 },
-        { id: 'modern_coffee_table_01', pos: [6.8, y3, 3.2], rot: 0, scale: 1.1, s: 3 },
-        { id: 'aaa_oled_wall_tv', pos: [10.3, y3, 1.5], rot: -Math.PI * 0.5, scale: 1.0, s: 3 },
-        { id: 'calathea_orbifolia_01', pos: [-9.0, y3, 5.6], rot: 0.4, scale: 1.85, s: 3 }
+        { id: 'metal_office_desk', pos: [-5.5, y3, -1.5], rot: 0, scale: 1.08, s: 3, tag: 'c3_desk' },
+        { id: 'classic_laptop', pos: [-5.5, y3 + 0.8, -1.5], rot: Math.PI, scale: 1.0, s: 3, onTopOf: 'c3_desk', dx: -0.05, dz: 0.0 },
+        { id: 'dining_chair_02', pos: [-5.5, y3, -0.6], rot: Math.PI, scale: 1.0, s: 3 },
+        { id: 'sofa_02', pos: [6.5, y3, 1.8], rot: Math.PI * 0.5, scale: 1.0, s: 3 },
+        { id: 'modern_coffee_table_01', pos: [8.1, y3, 1.8], rot: Math.PI * 0.5, scale: 0.95, s: 3 },
+        { id: 'aaa_oled_wall_tv', pos: [10.45, y3, 1.8], rot: -Math.PI * 0.5, scale: 0.95, s: 3 },
+        { id: 'calathea_orbifolia_01', pos: [-9.0, y3, 5.6], rot: 0.4, scale: 1.0, s: 3 }
       );
     }
 
+    // Pass 1: Spawn floor-standing items first so desks/tables expose their exact top surface bounds.max.y
+    const floorItems = list.filter((e) => !e.onTopOf);
+    const surfaceItems = list.filter((e) => !!e.onTopOf);
+    const taggedBounds = new Map<string, { x: number; z: number; topY: number }>();
+
     await Promise.all(
-      list.map((p) =>
-        this.spawnLibraryModel(p.id, new Vector3(p.pos[0], p.pos[1], p.pos[2]), p.rot, p.scale ?? 1.0, p.s ?? 0).catch(
-          () => null
-        )
-      )
+      floorItems.map(async (p) => {
+        const spawned = await this.spawnLibraryModel(
+          p.id,
+          new Vector3(p.pos[0], p.pos[1], p.pos[2]),
+          p.rot,
+          p.scale ?? 1.0,
+          p.s ?? 0,
+          storeyHeightM
+        ).catch(() => null);
+        if (spawned && p.tag) {
+          spawned.root.computeWorldMatrix(true);
+          const b = spawned.root.getHierarchyBoundingVectors(true);
+          taggedBounds.set(p.tag, {
+            x: p.pos[0],
+            z: p.pos[2],
+            topY: Number.isFinite(b.max.y) ? b.max.y + 0.002 : p.pos[1] + 0.74,
+          });
+        }
+      })
+    );
+
+    // Pass 2: Spawn laptops & desk lamps flush on top of their supporting table/desk surface!
+    await Promise.all(
+      surfaceItems.map((p) => {
+        const host = p.onTopOf ? taggedBounds.get(p.onTopOf) : undefined;
+        const pos = host
+          ? new Vector3(host.x + (p.dx ?? 0), host.topY, host.z + (p.dz ?? 0))
+          : new Vector3(p.pos[0], p.pos[1], p.pos[2]);
+        return this.spawnLibraryModel(p.id, pos, p.rot, p.scale ?? 1.0, p.s ?? 0, storeyHeightM).catch(() => null);
+      })
     );
   }
 }

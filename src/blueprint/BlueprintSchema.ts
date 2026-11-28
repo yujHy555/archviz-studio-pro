@@ -253,10 +253,10 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
   ],
   tourStops: [
-    { name: 'Great Room & OLED Lounge', storey: 0, pos: [-5.8, 1.68, 0.8], look: [1.5, 1.6, 5.2] },
-    { name: 'Kitchen & Calacatta Island', storey: 0, pos: [1.8, 1.68, 3.6], look: [6.8, 1.4, 1.2] },
-    { name: 'Master Bedroom Suite', storey: 0, pos: [-7.5, 1.65, -2.5], look: [-4.5, 1.2, -5.6] },
-    { name: 'Infinity Pool Terrace', storey: 0, pos: [6.5, 1.72, 9.6], look: [-2.5, 1.8, 2.0] },
+    { name: 'Great Room & OLED Lounge', storey: 0, pos: [-6.8, 1.65, 4.4], look: [-1.5, 1.3, 0.5] },
+    { name: 'Kitchen & Calacatta Island', storey: 0, pos: [1.8, 1.65, 4.6], look: [6.4, 1.25, 1.2] },
+    { name: 'Master Bedroom Suite', storey: 0, pos: [-7.8, 1.6, -2.2], look: [-5.2, 0.85, -5.0] },
+    { name: 'Infinity Pool Terrace', storey: 0, pos: [7.8, 1.78, 10.6], look: [-2.0, 1.9, 2.5] },
   ],
 };
 
@@ -575,11 +575,11 @@ export const RESIDENTIAL_4BED_DOUBLE_BLUEPRINT: BlueprintDesign = {
     },
   ],
   tourStops: [
-    { name: 'L0 Great Room & Cinema', storey: 0, pos: [-6.4, 1.68, 1.0], look: [1.5, 1.6, 5.2] },
-    { name: 'L0 Kitchen & Pool Deck', storey: 0, pos: [2.2, 1.68, 3.8], look: [6.8, 1.4, 1.0] },
-    { name: 'L1 Master Suite Panorama', storey: 1, pos: [-7.2, 5.2, 0.2], look: [-3.5, 4.9, 5.8] },
-    { name: 'L1 Pyjama Lounge', storey: 1, pos: [1.2, 5.2, 1.2], look: [6.2, 4.9, 4.5] },
-    { name: 'Exterior Double-Storey Vista', storey: 0, pos: [11.0, 2.4, 15.5], look: [-1.0, 3.6, 1.5] },
+    { name: 'L0 Great Room & Cinema', storey: 0, pos: [-7.2, 1.65, 4.4], look: [-2.2, 1.3, 0.2] },
+    { name: 'L0 Kitchen & Pool Deck', storey: 0, pos: [2.0, 1.65, 4.6], look: [6.2, 1.25, 1.2] },
+    { name: 'L1 Master Suite Panorama', storey: 1, pos: [-7.6, 5.15, 4.2], look: [-4.4, 4.3, 0.3] },
+    { name: 'L1 Pyjama Lounge', storey: 1, pos: [1.0, 5.15, 4.2], look: [6.4, 4.55, 2.0] },
+    { name: 'Exterior Double-Storey Vista', storey: 0, pos: [13.5, 3.2, 17.5], look: [0.0, 3.4, 1.0] },
   ],
 };
 
@@ -720,10 +720,10 @@ function buildCorporate4StoreyBlueprint(): BlueprintDesign {
     rooms,
     walls,
     tourStops: [
-      { name: 'L0 Grand Atrium Lobby', storey: 0, pos: [-8.5, 1.72, 4.8], look: [3.5, 1.8, -1.0] },
-      { name: 'L1 Tech Studio Floor', storey: 1, pos: [-8.2, 5.6, 4.6], look: [1.0, 5.3, -1.5] },
-      { name: 'L2 Executive Boardroom', storey: 2, pos: [-7.5, 9.5, 4.5], look: [6.8, 9.2, 0.5] },
-      { name: 'L3 C-Suite Penthouse', storey: 3, pos: [-8.0, 13.4, 4.8], look: [4.5, 13.0, -1.0] },
+      { name: 'L0 Grand Atrium Lobby', storey: 0, pos: [-9.2, 1.72, 5.4], look: [-3.8, 1.5, -1.5] },
+      { name: 'L1 Tech Studio Floor', storey: 1, pos: [-9.0, 5.6, 5.2], look: [-3.8, 4.8, 1.5] },
+      { name: 'L2 Executive Boardroom', storey: 2, pos: [-8.8, 9.5, 5.0], look: [-4.2, 8.8, -0.5] },
+      { name: 'L3 C-Suite Penthouse', storey: 3, pos: [-8.8, 13.4, 5.0], look: [-3.5, 12.6, -1.0] },
     ],
   };
 }

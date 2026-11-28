@@ -16,6 +16,7 @@ import {
   TransformNode,
   HighlightLayer,
   PBRMaterial,
+  Material,
   Texture,
 } from '@babylonjs/core';
 import {
@@ -28,7 +29,7 @@ import {
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
 import { parseDxfFloorplan } from './blueprint/CadSketchupImporter';
 import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMaterialManager';
-import { HdriSunRig, LightingPresetId, GiMethodId } from './lighting/HdriSunRig';
+import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode } from './lighting/HdriSunRig';
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
@@ -67,6 +68,20 @@ class ArchvizStudioProApp {
   private selectedNode: Node | null = null;
   private lockedMeshIds = new Set<number>();
   private meshMaterialOverrides: Record<string, string> = {};
+  private hiddenArchMeshNames = new Set<string>();
+  private archDefaultMaterials = new Map<string, Material | null>();
+  private isRestoringSnapshot = false;
+
+  private camGlide: {
+    startPos: Vector3;
+    endPos: Vector3;
+    startLook: Vector3;
+    endLook: Vector3;
+    t: number;
+    dur: number;
+  } | null = null;
+  private activeRoomStopIdx = -1;
+  private treeWindTime = 0;
 
   private gizmoMode: GizmoMode = 'select';
   private snapEnabled = true;
@@ -131,6 +146,11 @@ class ArchvizStudioProApp {
     this.foliageSystem = new ExteriorFoliageSystem(this.scene, this.sunRig.shadowGen);
     this.matMgr = new AssetMaterialManager(this.scene, this.sunRig.shadowGen);
     this.bpGen = new BlueprintGenerator(this.scene, this.sunRig.shadowGen, this.matMgr);
+    this.sunRig.onShadowGeneratorRebuilt = (sg) => {
+      this.foliageSystem.setShadowGenerator(sg);
+      this.matMgr.setShadowGenerator(sg);
+      this.bpGen.setShadowGenerator(sg);
+    };
     this.bakingEngine = new GuidedBakingEngine(this.scene);
     this.historyMgr = new ProjectHistoryManager();
 
@@ -215,14 +235,30 @@ class ArchvizStudioProApp {
     this.activeStorey = 'all';
     this.explodedStoreys = false;
     this.meshMaterialOverrides = {};
+    this.hiddenArchMeshNames.clear();
+    this.archDefaultMaterials.clear();
+    this.activeRoomStopIdx = -1;
+    this.camGlide = null;
     this.clearSelection();
     this.bakingEngine.resetSteps();
     this.iesSystem.clear();
 
+    // Reset viewport shading to Rendered cleanly before regenerating meshes
+    if (this.sunRig.shadingMode !== 'rendered') {
+      this.sunRig.setViewportShadingMode('rendered');
+      document.querySelectorAll('.shading-btn').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.shading === 'rendered');
+      });
+    }
+
     this.activeResult = this.bpGen.generate(design);
+    for (const m of this.activeResult.root.getChildMeshes()) {
+      this.archDefaultMaterials.set(m.name, m.material);
+    }
     this.sunRig.syncInteriorLightsForBlueprint(design);
     this.bpGen.setDollhouseMode(this.dollhouseActive);
-    void this.foliageSystem.populateAroundFootprint(design.widthM, design.depthM, design.hasPool);
+    // Exterior foliage excluded by default so the user can drag trees & ground cover freely (or click + Populate Trees)
+    this.foliageSystem.clear();
 
     const sub = document.getElementById('projectSubtitle');
     if (sub) sub.textContent = `Project: ${design.name} • ${design.subtitle}`;
@@ -279,10 +315,12 @@ class ArchvizStudioProApp {
         angleDeg: l.angleDeg,
       })),
       meshMaterialOverrides: { ...this.meshMaterialOverrides },
+      hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
     };
   }
 
   private recordUndoState(): void {
+    if (this.isRestoringSnapshot) return;
     this.historyMgr.pushSnapshot(this.captureProjectSnapshot());
     this.syncUndoRedoButtons();
   }
@@ -295,53 +333,108 @@ class ArchvizStudioProApp {
   }
 
   private async restoreSnapshot(snap: ProjectSnapshot): Promise<void> {
-    const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId) || RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
-    if (preset.id !== this.activeDesign.id) {
-      await this.loadBlueprint(preset, false, true);
-    }
-
-    this.matMgr.clearPlacedFurniture();
-    for (const f of snap.furniture) {
-      const s = Math.max(0, Math.floor(f.pos[1] / Math.max(1, this.activeDesign.storeyHeightM)));
-      const item = await this.matMgr.spawnLibraryModel(
-        f.modelId,
-        new Vector3(f.pos[0], f.pos[1], f.pos[2]),
-        f.rot[1],
-        f.scale[0],
-        s
-      );
-      if (item) {
-        item.root.position.set(f.pos[0], f.pos[1], f.pos[2]);
-        item.root.rotation.set(f.rot[0], f.rot[1], f.rot[2]);
-        item.root.scaling.set(f.scale[0], f.scale[1], f.scale[2]);
-        item.visible = f.visible;
-        item.locked = f.locked;
-        item.root.setEnabled(f.visible);
+    this.isRestoringSnapshot = true;
+    try {
+      const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId) || RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
+      if (preset.id !== this.activeDesign.id) {
+        await this.loadBlueprint(preset, false, true);
       }
-    }
 
-    this.iesSystem.clear();
-    for (const l of snap.iesLights) {
-      this.iesSystem.spawnIesLight(l.profileId, new Vector3(l.pos[0], l.pos[1], l.pos[2]), l.intensity, l.kelvin, l.angleDeg);
-    }
+      this.clearSelection();
 
-    // Restore material overrides
-    this.meshMaterialOverrides = { ...snap.meshMaterialOverrides };
-    if (this.activeResult) {
-      for (const m of this.activeResult.root.getChildMeshes()) {
-        const matId = this.meshMaterialOverrides[m.name];
-        if (matId) this.matMgr.applyMaterialToMesh(m, matId);
+      // SNAPPY IN-PLACE DIFFING (< 5ms): Reuse existing placed models by modelId without network reloads!
+      const poolByModel = new Map<string, PlacedFurnitureItem[]>();
+      for (const existing of this.matMgr.placedModels) {
+        const arr = poolByModel.get(existing.modelId) || [];
+        arr.push(existing);
+        poolByModel.set(existing.modelId, arr);
       }
-    }
 
-    this.sunRig.timeHour = snap.timeHour;
-    this.sunRig.selectHdriById(snap.hdriId);
-    this.setActiveStorey(snap.activeStorey);
-    this.explodedStoreys = snap.explodedStoreys;
-    this.bpGen.setExplodedView(this.explodedStoreys);
-    this.renderOutlinerTree();
-    this.syncBlueprintOverlayCanvas();
-    this.syncUndoRedoButtons();
+      const nextPlaced: PlacedFurnitureItem[] = [];
+      for (const f of snap.furniture) {
+        const s = Math.max(0, Math.floor(f.pos[1] / Math.max(1, this.activeDesign.storeyHeightM)));
+        const bucket = poolByModel.get(f.modelId);
+        let item: PlacedFurnitureItem | null = bucket && bucket.length > 0 ? bucket.shift()! : null;
+
+        if (!item) {
+          item = await this.matMgr.spawnLibraryModel(
+            f.modelId,
+            new Vector3(f.pos[0], f.pos[1], f.pos[2]),
+            f.rot[1],
+            1.0,
+            s,
+            this.activeDesign.storeyHeightM
+          );
+          // spawnLibraryModel pushed to placedModels; we'll replace the array cleanly below
+        }
+
+        if (item) {
+          item.storey = s;
+          item.baseLocalY = f.pos[1] - s * this.activeDesign.storeyHeightM;
+          item.root.position.set(f.pos[0], f.pos[1], f.pos[2]);
+          item.root.rotation.set(f.rot[0], f.rot[1], f.rot[2]);
+          item.root.scaling.set(f.scale[0], f.scale[1], f.scale[2]);
+          item.visible = f.visible;
+          item.locked = f.locked;
+          item.root.setEnabled(f.visible);
+          nextPlaced.push(item);
+        }
+      }
+
+      // Dispose any leftover furniture removed by this Undo/Redo step
+      for (const leftovers of poolByModel.values()) {
+        for (const oldItem of leftovers) {
+          for (const m of oldItem.meshes) m.dispose();
+          oldItem.root.dispose();
+        }
+      }
+      this.matMgr.placedModels = nextPlaced;
+
+      // Restore IES lights
+      this.iesSystem.clear();
+      for (const l of snap.iesLights) {
+        this.iesSystem.spawnIesLight(
+          l.profileId,
+          new Vector3(l.pos[0], l.pos[1], l.pos[2]),
+          l.intensity,
+          l.kelvin,
+          l.angleDeg
+        );
+      }
+
+      // Restore architectural mesh visibility (deleted walls/floors/etc.) AND material overrides
+      this.hiddenArchMeshNames = new Set(snap.hiddenArchMeshNames || []);
+      this.meshMaterialOverrides = { ...snap.meshMaterialOverrides };
+      if (this.activeResult) {
+        for (const m of this.activeResult.root.getChildMeshes()) {
+          const isHidden = this.hiddenArchMeshNames.has(m.name);
+          m.isVisible = !isHidden;
+          m.isPickable = !isHidden;
+          const matId = this.meshMaterialOverrides[m.name];
+          if (matId) {
+            this.matMgr.applyMaterialToMesh(m, matId);
+          } else if (this.archDefaultMaterials.has(m.name)) {
+            m.material = this.archDefaultMaterials.get(m.name) || m.material;
+          }
+        }
+      }
+
+      this.sunRig.timeHour = snap.timeHour;
+      if (snap.hdriId && snap.hdriId !== this.sunRig.activeHdriId) {
+        this.sunRig.selectHdriById(snap.hdriId);
+        this.renderHdriLibraryUI();
+      } else {
+        this.sunRig.updateSunAndHdri();
+      }
+      this.setActiveStorey(snap.activeStorey);
+      this.explodedStoreys = snap.explodedStoreys;
+      this.bpGen.setExplodedView(this.explodedStoreys);
+      this.renderOutlinerTree();
+      this.syncBlueprintOverlayCanvas();
+      this.syncUndoRedoButtons();
+    } finally {
+      this.isRestoringSnapshot = false;
+    }
   }
 
   // ==================== LIGHT-BLUE SELECTION OUTLINE & INSPECTOR ====================
@@ -609,10 +702,15 @@ class ArchvizStudioProApp {
       posG.snapDistance = this.snapEnabled ? this.snapGridM : 0;
       posG.onDragEndObservable.clear();
       posG.onDragEndObservable.add(() => {
-        if (this.selectedFurniture && this.snapEnabled) {
+        if (this.selectedFurniture) {
           const p = this.selectedFurniture.root.position;
-          p.x = Math.round(p.x / this.snapGridM) * this.snapGridM;
-          p.z = Math.round(p.z / this.snapGridM) * this.snapGridM;
+          if (this.snapEnabled) {
+            p.x = Math.round(p.x / this.snapGridM) * this.snapGridM;
+            p.z = Math.round(p.z / this.snapGridM) * this.snapGridM;
+          }
+          const s = Math.max(0, Math.floor(p.y / Math.max(1, this.activeDesign.storeyHeightM)));
+          this.selectedFurniture.storey = s;
+          this.selectedFurniture.baseLocalY = p.y - s * this.activeDesign.storeyHeightM;
         }
         this.syncBlueprintOverlayCanvas();
         this.recordUndoState();
@@ -760,13 +858,24 @@ class ArchvizStudioProApp {
       });
       card.addEventListener('click', async () => {
         const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
-        const y = s * this.activeDesign.storeyHeightM + 0.1;
-        const spawned = await this.matMgr.spawnLibraryModel(m.id, new Vector3(0, y, 2.2), 0, 1.0, s);
+        const y = m.category === 'Trees' ? -0.2 : s * this.activeDesign.storeyHeightM + 0.09;
+        const pos =
+          m.category === 'Trees'
+            ? new Vector3(this.activeDesign.widthM * 0.5 + 4.5, y, this.activeDesign.depthM * 0.5 + 3.0)
+            : new Vector3(0, y, 2.2);
+        const spawned = await this.matMgr.spawnLibraryModel(
+          m.id,
+          pos,
+          0,
+          1.0,
+          m.category === 'Trees' ? 0 : s,
+          this.activeDesign.storeyHeightM
+        );
         if (spawned) {
           this.selectFurnitureItem(spawned);
           this.syncBlueprintOverlayCanvas();
           this.recordUndoState();
-          this.toast(`Placed ${m.name} on Level ${s}`);
+          this.toast(`Placed ${m.name} — Move [W], Rotate [E], Scale [R], or Delete!`);
         }
       });
       grid.appendChild(card);
@@ -944,10 +1053,13 @@ class ArchvizStudioProApp {
     wrap.innerHTML = '';
     this.activeDesign.tourStops.forEach((stop, idx) => {
       const btn = document.createElement('button');
-      btn.className = 'cam-btn';
+      btn.className = `cam-btn ${this.activeRoomStopIdx === idx ? 'active' : ''}`;
+      btn.dataset.stopIdx = String(idx);
       btn.textContent = stop.name;
       btn.addEventListener('click', () => {
         this.autoTourPlaying = false;
+        const tourBtn = document.getElementById('btnTourPlayPause');
+        if (tourBtn) tourBtn.textContent = '▶ Auto Tour';
         this.jumpToRoomStop(idx);
       });
       wrap.appendChild(btn);
@@ -957,14 +1069,53 @@ class ArchvizStudioProApp {
   private jumpToRoomStop(idx: number): void {
     const stop = this.activeDesign.tourStops[idx];
     if (!stop) return;
+    this.activeRoomStopIdx = idx;
+
+    // If Technical CAD split is hiding the 3D view, automatically open full 3D view so user sees the room!
+    const layer = document.getElementById('blueprintSplitLayer');
+    if (layer && !layer.classList.contains('hidden') && this.splitPct > 55) {
+      this.setSplitView(false);
+      document.querySelectorAll('.wf-tab').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.mode === 'walkthrough');
+      });
+    }
+
+    // Ensure the target room's storey is visible in 3D!
+    const targetStorey = stop.storey ?? 0;
+    if (this.activeStorey !== 'all' && targetStorey > this.activeStorey) {
+      this.setActiveStorey('all');
+    }
+
+    const startPos =
+      this.scene.activeCamera === this.walkCam
+        ? this.walkCam.position.clone()
+        : this.orbitCam.position.clone();
+    const startLook =
+      this.scene.activeCamera === this.walkCam
+        ? this.walkCam.getTarget().clone()
+        : this.orbitCam.getTarget().clone();
+
     this.orbitCam.detachControl();
     this.scene.activeCamera = this.walkCam;
     this.walkCam.attachControl(this.canvas, true);
-    this.walkCam.position.set(stop.pos[0], stop.pos[1], stop.pos[2]);
-    this.walkCam.setTarget(new Vector3(stop.look[0], stop.look[1], stop.look[2]));
+    this.walkCam.position.copyFrom(startPos);
+    this.walkCam.setTarget(startLook);
+
+    this.camGlide = {
+      startPos,
+      endPos: new Vector3(stop.pos[0], stop.pos[1], stop.pos[2]),
+      startLook,
+      endLook: new Vector3(stop.look[0], stop.look[1], stop.look[2]),
+      t: 0,
+      dur: 0.6,
+    };
+
     document.getElementById('btnCamWalk')?.classList.add('active');
     document.getElementById('btnCamOrbit')?.classList.remove('active');
-    this.toast(`Camera: ${stop.name}`);
+    document.querySelectorAll<HTMLButtonElement>('#roomQuickButtons .cam-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.stopIdx === String(idx));
+    });
+    this.toast(`Camera → ${stop.name} (WASD to walk, mouse to look)`);
   }
 
   private refreshGuidedBakingUI(): void {
@@ -1075,15 +1226,19 @@ class ArchvizStudioProApp {
     const layer = document.getElementById('blueprintSplitLayer');
     const divider = document.getElementById('splitDivider');
     const navDock = document.getElementById('navGizmoDock');
+    const shadingBar = document.getElementById('shadingModeBar');
     layer?.classList.toggle('hidden', !enabled);
     divider?.classList.toggle('hidden', !enabled || pct >= 99);
     navDock?.classList.toggle('hidden', enabled && pct >= 99);
+    shadingBar?.classList.toggle('hidden', enabled && pct >= 99);
 
     if (enabled && layer && divider) {
       this.splitPct = pct;
       layer.style.width = `${pct}%`;
       divider.style.left = `${pct}%`;
       this.syncBlueprintOverlayCanvas();
+    } else if (!enabled) {
+      this.splitPct = 0;
     }
   }
 
@@ -1126,7 +1281,14 @@ class ArchvizStudioProApp {
           pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
         }
         const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
-        const placed = await this.matMgr.spawnLibraryModel(payload.id, pt, 0, 1.0, s);
+        const placed = await this.matMgr.spawnLibraryModel(
+          payload.id,
+          pt,
+          0,
+          1.0,
+          s,
+          this.activeDesign.storeyHeightM
+        );
         if (placed) {
           this.selectFurnitureItem(placed);
           this.syncBlueprintOverlayCanvas();
@@ -1181,21 +1343,30 @@ class ArchvizStudioProApp {
         return;
       }
 
-      const iesUid = pick.pickedMesh.metadata?.iesUid as string | undefined;
+      // Walk up the parent hierarchy so EVERY child mesh of any glTF/OBJ/tree/furniture/IES light is 100% selectable!
+      let iesUid: string | undefined;
+      let furnUid: string | undefined;
+      let cur: Node | null = pick.pickedMesh;
+      while (cur) {
+        if (!iesUid && cur.metadata?.iesUid) iesUid = cur.metadata.iesUid as string;
+        if (!furnUid && cur.metadata?.furnitureUid) furnUid = cur.metadata.furnitureUid as string;
+        cur = cur.parent;
+      }
+
       if (iesUid) {
         const l = this.iesSystem.placedLights.find((x) => x.uid === iesUid) || null;
         this.selectIesLight(l);
         return;
       }
 
-      const furnUid = pick.pickedMesh.metadata?.furnitureUid as string | undefined;
       if (furnUid) {
         const item = this.matMgr.placedModels.find((f) => f.uid === furnUid) || null;
         this.selectFurnitureItem(item);
         return;
       }
 
-      if (pick.pickedMesh.metadata?.archType) {
+      const lname = pick.pickedMesh.name.toLowerCase();
+      if (!lname.includes('skybox') && !lname.includes('gizmo') && !lname.includes('measureline')) {
         this.selectArchMesh(pick.pickedMesh);
       } else {
         this.clearSelection();
@@ -1254,6 +1425,7 @@ class ArchvizStudioProApp {
 
   private deleteSelected(): void {
     if (this.selectedFurniture) {
+      const label = this.selectedFurniture.name;
       for (const m of this.selectedFurniture.meshes) m.dispose();
       this.selectedFurniture.root.dispose();
       this.matMgr.placedModels = this.matMgr.placedModels.filter((x) => x !== this.selectedFurniture);
@@ -1261,11 +1433,24 @@ class ArchvizStudioProApp {
       this.syncBlueprintOverlayCanvas();
       this.renderOutlinerTree();
       this.recordUndoState();
+      this.toast(`Deleted "${label}" — Press Ctrl+Z to Undo`);
     } else if (this.selectedIesLight) {
+      const label = this.selectedIesLight.name;
       this.iesSystem.removeLight(this.selectedIesLight.uid);
       this.clearSelection();
       this.renderOutlinerTree();
       this.recordUndoState();
+      this.toast(`Deleted IES Light "${label}" — Press Ctrl+Z to Undo`);
+    } else if (this.selectedNode instanceof AbstractMesh) {
+      const mesh = this.selectedNode;
+      const label = this.getSelectedLabel();
+      mesh.isVisible = false;
+      mesh.isPickable = false;
+      this.hiddenArchMeshNames.add(mesh.name);
+      this.clearSelection();
+      this.renderOutlinerTree();
+      this.recordUndoState();
+      this.toast(`Deleted "${label}" — Press Ctrl+Z to Undo`);
     }
   }
 
@@ -1279,20 +1464,46 @@ class ArchvizStudioProApp {
     }
     bar?.classList.remove('hidden');
     if (nameEl) nameEl.textContent = this.getSelectedLabel();
-    if (delBtn) delBtn.classList.toggle('hidden', !this.selectedFurniture && !this.selectedIesLight);
+    // Every selected object in the 3D viewport is deletable (and undoable via Ctrl+Z!)
+    if (delBtn) delBtn.classList.remove('hidden');
   }
 
   private tickLoop(): void {
     const fpsEl = document.getElementById('fpsReadout');
     if (fpsEl) fpsEl.textContent = `${Math.round(this.engine.getFps())} FPS`;
+    const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
 
     // Dynamically scale Right-Mouse-Button pan speed to camera distance so RMB drag is ultra-responsive!
     if (this.scene.activeCamera === this.orbitCam) {
       this.orbitCam.panningSensibility = Math.max(14, 190 / Math.max(4, this.orbitCam.radius));
     }
 
+    // Smooth camera glide when clicking Room Quick Links!
+    if (this.camGlide && this.scene.activeCamera === this.walkCam) {
+      this.camGlide.t += dt;
+      const u = Math.min(1, this.camGlide.t / this.camGlide.dur);
+      const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      this.walkCam.position.copyFrom(Vector3.Lerp(this.camGlide.startPos, this.camGlide.endPos, ease));
+      this.walkCam.setTarget(Vector3.Lerp(this.camGlide.startLook, this.camGlide.endLook, ease));
+      if (u >= 1) this.camGlide = null;
+    }
+
+    // Gentle live wind sway for user-placed Trees & Bushes dragged from Models → Trees!
+    if (this.foliageSystem.windSpeed > 0.005) {
+      this.treeWindTime += dt * (1.2 + this.foliageSystem.windSpeed * 2.0);
+      let idx = 0;
+      for (const item of this.matMgr.placedModels) {
+        if (item.category === 'Trees' && item.visible && this.selectedFurniture !== item) {
+          const gust = Math.sin(this.treeWindTime + idx * 1.3) * 0.015 * this.foliageSystem.windSpeed;
+          item.root.rotation.z = gust;
+          item.root.rotation.x = gust * 0.6;
+        }
+        idx++;
+      }
+    }
+
     if (this.autoTourPlaying && this.activeDesign.tourStops.length >= 2) {
-      const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
+      this.camGlide = null;
       this.tourTime += dt * 0.14;
       const stops = this.activeDesign.tourStops;
       const t = this.tourTime % stops.length;
@@ -1422,7 +1633,8 @@ class ArchvizStudioProApp {
         const placed = await this.matMgr.importCustomModelFile(
           f,
           new Vector3(0, s * this.activeDesign.storeyHeightM + 0.1, 2.5),
-          s
+          s,
+          this.activeDesign.storeyHeightM
         );
         this.selectFurnitureItem(placed);
         this.syncBlueprintOverlayCanvas();
@@ -1607,7 +1819,33 @@ class ArchvizStudioProApp {
       this.sunRig.setShadowDarkness(v);
     });
 
-    // Exterior Foliage & Wind System
+    // 3D Viewport Shading Mode Switcher (Rendered / Material / Clay / Wireframe)
+    document.querySelectorAll<HTMLButtonElement>('.shading-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn.dataset.shading || 'rendered') as ViewportShadingMode;
+        document.querySelectorAll('.shading-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.sunRig.setViewportShadingMode(mode);
+        this.toast(`3D Viewport Shading: ${mode.toUpperCase()}`);
+      });
+    });
+
+    // Exterior Foliage & Wind System (Optional 1-click populate or clear — excluded by default!)
+    document.getElementById('btnPopulateFoliage')?.addEventListener('click', async () => {
+      this.toast('Populating Photogrammetry Estate Trees, Bushes & South African Flowers...');
+      await this.foliageSystem.populateAroundFootprint(
+        this.activeDesign.widthM,
+        this.activeDesign.depthM,
+        this.activeDesign.hasPool
+      );
+      (document.getElementById('togFoliage') as HTMLInputElement).checked = true;
+      this.foliageSystem.setVisible(true);
+      this.toast('Estate Landscaping Populated with Crisp Foliage Shadows & Wind!');
+    });
+    document.getElementById('btnClearFoliage')?.addEventListener('click', () => {
+      this.foliageSystem.clear();
+      this.toast('Cleared auto-populated exterior landscaping');
+    });
     (document.getElementById('togFoliage') as HTMLInputElement).addEventListener('change', (e) => {
       this.foliageSystem.setVisible((e.target as HTMLInputElement).checked);
     });

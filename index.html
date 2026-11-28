@@ -82,8 +82,8 @@
           + CAD (.DXF)
           <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
         </label>
-        <label class="chip-btn file-chip" for="customModelUploadInput">
-          + SketchUp/Chocofur
+        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp, or Chocofur (.GLB/.GLTF/.OBJ)">
+          + Import GLB/OBJ
           <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj" class="hidden" />
         </label>
       </div>
@@ -213,8 +213,12 @@
           <div class="split-knob" title="Drag left/right to sweep CAD vs AAA Render">◀ ▶</div>
         </div>
 
-        <div class="vp-badge vp-badge-right">
-          VIEWPORT 02 • BABYLON.JS AAA PCSS SHADOWS + RTGI + IES ENGINE
+        <!-- 3D VIEWPORT SHADING MODE SWITCHER (RENDERED / MATERIAL / CLAY / WIREFRAME) -->
+        <div id="shadingModeBar" class="shading-mode-bar" title="Switch 3D Viewport Rendering Mode">
+          <button class="shading-btn active" data-shading="rendered">Rendered</button>
+          <button class="shading-btn" data-shading="material">Material</button>
+          <button class="shading-btn" data-shading="clay">Clay</button>
+          <button class="shading-btn" data-shading="wireframe">Wireframe</button>
         </div>
 
         <!-- MULTI-STOREY INTERACTIVE FLOOR VISUALIZER (SYNCED TO BOTH 3D & CAD!) -->
@@ -391,7 +395,7 @@
           </label>
           <label class="toggle-item">
             <span>PCSS Contact Hardening</span>
-            <input id="togPcss" type="checkbox" checked />
+            <input id="togPcss" type="checkbox" />
           </label>
         </div>
         <div class="slider-group">
@@ -412,11 +416,18 @@
 
         <div class="divider"></div>
 
-        <!-- EXTERIOR FOLIAGE & WIND SYSTEM -->
-        <div class="section-heading">EXTERIOR FOLIAGE &amp; WIND (LOD)</div>
+        <!-- EXTERIOR FOLIAGE & WIND SYSTEM (EXCLUDED BY DEFAULT — DRAG FROM MODELS → TREES OR POPULATE) -->
+        <div class="section-heading">EXTERIOR FOLIAGE &amp; WIND</div>
+        <div class="pane-hint" style="margin-bottom: 6px">
+          Buildings start clean. Drag trees &amp; ground cover from <strong>Models → Trees</strong>, or auto-populate:
+        </div>
+        <div class="foliage-action-row">
+          <button id="btnPopulateFoliage" class="chip-btn" style="flex: 1">+ Populate Trees</button>
+          <button id="btnClearFoliage" class="chip-btn">Clear</button>
+        </div>
         <div class="toggle-list" style="margin-bottom: 6px">
           <label class="toggle-item">
-            <span>AAA Trees, Bushes &amp; Flowers</span>
+            <span>Show Populated Landscaping</span>
             <input id="togFoliage" type="checkbox" checked />
           </label>
         </div>
