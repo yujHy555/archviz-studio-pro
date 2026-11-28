@@ -65,6 +65,14 @@ class ArchvizStudioProApp {
   private gizmoMgr: GizmoManager;
   private minimapVisible = false;
   private dragActiveName = '';
+  private pendingDragPayload: {
+    type: 'material' | 'model' | 'ies' | 'warehouse';
+    id: string;
+    name: string;
+    thumb?: string;
+    category?: string;
+  } | null = null;
+  private progressHideTimer: number | null = null;
   private collapsedOutlinerGroups = new Set<string>();
   private highlightLayer: HighlightLayer;
   private historyMgr: ProjectHistoryManager;
@@ -208,13 +216,20 @@ class ArchvizStudioProApp {
     this.warehousePanel = new WarehouseBrowserPanel(document.getElementById('warehouseBrowserPane') as HTMLElement);
     this.warehousePanel.onDragStartModel = (entry) => {
       this.dragActiveName = entry.name;
+      this.pendingDragPayload = {
+        type: 'warehouse',
+        id: entry.id,
+        name: entry.name,
+        thumb: entry.thumb,
+        category: entry.categories.find((c) => !c.startsWith('collection')) || 'Warehouse',
+      };
     };
     this.warehousePanel.onDragEndModel = () => {
       this.dragActiveName = '';
       this.surfacePlacer.hideDragReticle();
       this.updatePlacementHud(null);
     };
-    this.warehousePanel.onSelectModel = (entry, rootUrl, fileName) => {
+    this.warehousePanel.onSelectModel = async (entry, rootUrl, fileName) => {
       const lib = this.matMgr.registerRemoteWarehouseModel(
         `wh_${entry.id}`,
         entry.name,
@@ -223,7 +238,18 @@ class ArchvizStudioProApp {
         fileName,
         entry.thumb
       );
-      void this.beginInteractivePlacement('model', lib.id, lib.name);
+      this.showModelDownloadProgress(`Loading "${entry.name}"`, 15, 'Downloading geometry & PBR textures...');
+      await this.beginInteractivePlacement('model', lib.id, lib.name, (pct, loaded, total) => {
+        const mbTxt =
+          total > 0
+            ? `${(loaded / 1048576).toFixed(2)} MB / ${(total / 1048576).toFixed(2)} MB`
+            : loaded > 0
+            ? `${(loaded / 1048576).toFixed(2)} MB downloaded...`
+            : 'Preparing mesh & PBR materials...';
+        this.showModelDownloadProgress(`Loading "${entry.name}"`, Math.max(15, pct), mbTxt);
+      });
+      this.showModelDownloadProgress(`Ready: "${entry.name}"`, 100, 'Move mouse onto any 3D surface & click to place!');
+      this.hideModelDownloadProgress(900);
       this.toast(`🏛 3D Warehouse "${entry.name}" ready — click any 3D surface to place! ([R] Rotate • [Esc] Cancel)`);
     };
 
@@ -467,11 +493,47 @@ class ArchvizStudioProApp {
     this.toast(`🪑 Received "${displayName}" from Blender — move mouse onto any 3D surface & click to place! ([R] Rotate • [Esc] Cancel)`);
   }
 
-  // ==================== INTERACTIVE 3D SURFACE PLACEMENT ====================
-  private async beginInteractivePlacement(kind: 'model' | 'ies', id: string, name: string): Promise<void> {
+  // ==================== DOWNLOAD PROGRESS & INTERACTIVE 3D SURFACE PLACEMENT ====================
+  private showModelDownloadProgress(title: string, pct: number, sub: string): void {
+    if (this.progressHideTimer !== null) {
+      window.clearTimeout(this.progressHideTimer);
+      this.progressHideTimer = null;
+    }
+    const card = document.getElementById('warehouseProgressHud');
+    const titleEl = document.getElementById('whProgTitle');
+    const pctEl = document.getElementById('whProgPct');
+    const fillEl = document.getElementById('whProgFill');
+    const subEl = document.getElementById('whProgSub');
+    card?.classList.remove('hidden');
+    if (titleEl) titleEl.textContent = title;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    if (pctEl) pctEl.textContent = `${clamped}%`;
+    if (fillEl) fillEl.style.width = `${clamped}%`;
+    if (subEl) subEl.textContent = sub;
+  }
+
+  private hideModelDownloadProgress(delayMs = 0): void {
+    if (this.progressHideTimer !== null) window.clearTimeout(this.progressHideTimer);
+    if (delayMs <= 0) {
+      document.getElementById('warehouseProgressHud')?.classList.add('hidden');
+      this.progressHideTimer = null;
+    } else {
+      this.progressHideTimer = window.setTimeout(() => {
+        document.getElementById('warehouseProgressHud')?.classList.add('hidden');
+        this.progressHideTimer = null;
+      }, delayMs);
+    }
+  }
+
+  private async beginInteractivePlacement(
+    kind: 'model' | 'ies',
+    id: string,
+    name: string,
+    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
+  ): Promise<void> {
     this.clearSelection();
     if (this.splitPct > 65) this.setSplitView(false);
-    await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM);
+    await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
     this.updatePlacementHud(`📍 Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
   }
 
@@ -504,12 +566,15 @@ class ArchvizStudioProApp {
         this.activeDesign.storeyHeightM
       );
       if (placed) {
+        this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
         this.syncBlueprintOverlayCanvas();
+        this.renderOutlinerTree();
         this.recordUndoState();
         this.toast(`Placed "${active.name}" flush on ${active.lastSurfaceLabel}`);
         if (!keepPlacing) {
           this.surfacePlacer.cancel();
           this.updatePlacementHud(null);
+          this.setGizmoMode('select'); // Always return tool icon cleanly back to Select [Q]!
           this.selectFurnitureItem(placed);
         }
       }
@@ -520,11 +585,14 @@ class ArchvizStudioProApp {
       else iesPt.y += 0.12;
       const placed = this.iesSystem.spawnIesLight(active.id, iesPt);
       if (placed) {
+        this.collapsedOutlinerGroups.delete('IES Photometric Lights');
+        this.renderOutlinerTree();
         this.recordUndoState();
         this.toast(`Placed IES Light "${active.name}" at ${active.lastSurfaceLabel}`);
         if (!keepPlacing) {
           this.surfacePlacer.cancel();
           this.updatePlacementHud(null);
+          this.setGizmoMode('select'); // Always return tool icon cleanly back to Select [Q]!
           this.selectIesLight(placed);
         }
       }
@@ -767,9 +835,8 @@ class ArchvizStudioProApp {
 
     if (item) {
       this.applyLightBlueOutline(item.meshes);
-      if (!item.locked) {
-        if (this.gizmoMode === 'select') this.setGizmoMode('move');
-        else this.gizmoMgr.attachToNode(item.root);
+      if (!item.locked && this.gizmoMode !== 'select') {
+        this.gizmoMgr.attachToNode(item.root);
       } else {
         this.gizmoMgr.attachToNode(null);
       }
@@ -791,8 +858,11 @@ class ArchvizStudioProApp {
 
     if (light) {
       this.applyLightBlueOutline(light.fixtureMeshes);
-      if (this.gizmoMode === 'select') this.setGizmoMode('move');
-      else this.gizmoMgr.attachToNode(light.root);
+      if (this.gizmoMode !== 'select') {
+        this.gizmoMgr.attachToNode(light.root);
+      } else {
+        this.gizmoMgr.attachToNode(null);
+      }
     } else {
       this.highlightLayer.removeAllMeshes();
       this.gizmoMgr.attachToNode(null);
@@ -1181,10 +1251,14 @@ class ArchvizStudioProApp {
       `;
       card.addEventListener('dragstart', (e) => {
         this.dragActiveName = spec.name;
-        e.dataTransfer?.setData(
-          'application/x-archviz',
-          JSON.stringify({ type: 'ies', id: spec.id, name: spec.name })
-        );
+        const p = { type: 'ies' as const, id: spec.id, name: spec.name };
+        this.pendingDragPayload = p;
+        const str = JSON.stringify(p);
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('application/x-archviz', str);
+          e.dataTransfer.setData('text/plain', str);
+        }
       });
       card.addEventListener('dragend', () => {
         this.dragActiveName = '';
@@ -1215,10 +1289,14 @@ class ArchvizStudioProApp {
         <div class="asset-meta"><div class="asset-title">${mat.name}</div></div>
       `;
       card.addEventListener('dragstart', (e) => {
-        e.dataTransfer?.setData(
-          'application/x-archviz',
-          JSON.stringify({ type: 'material', id: mat.id, name: mat.name })
-        );
+        const p = { type: 'material' as const, id: mat.id, name: mat.name };
+        this.pendingDragPayload = p;
+        const str = JSON.stringify(p);
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('application/x-archviz', str);
+          e.dataTransfer.setData('text/plain', str);
+        }
       });
       card.addEventListener('click', () => {
         if (this.selectedNode instanceof AbstractMesh) {
@@ -1256,10 +1334,14 @@ class ArchvizStudioProApp {
       `;
       card.addEventListener('dragstart', (e) => {
         this.dragActiveName = m.name;
-        e.dataTransfer?.setData(
-          'application/x-archviz',
-          JSON.stringify({ type: 'model', id: m.id, name: m.name })
-        );
+        const p = { type: 'model' as const, id: m.id, name: m.name };
+        this.pendingDragPayload = p;
+        const str = JSON.stringify(p);
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('application/x-archviz', str);
+          e.dataTransfer.setData('text/plain', str);
+        }
       });
       card.addEventListener('dragend', () => {
         this.dragActiveName = '';
@@ -1656,6 +1738,20 @@ class ArchvizStudioProApp {
 
     stage.addEventListener('dragover', (e) => {
       e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+
+      // While pointer is still over the left CAD/Warehouse overlay, hide 3D reticle until cursor enters 3D view!
+      const splitLayer = document.getElementById('blueprintSplitLayer');
+      if (splitLayer && !splitLayer.classList.contains('hidden')) {
+        const sRect = splitLayer.getBoundingClientRect();
+        if (e.clientX < sRect.right) {
+          this.surfacePlacer.hideDragReticle();
+          dropInd.classList.add('hidden');
+          this.updatePlacementHud(`➜ Drag <strong>${this.dragActiveName || 'Model'}</strong> right into the 3D Viewport to place on any surface`);
+          return;
+        }
+      }
+
       const rect = this.canvas.getBoundingClientRect();
       const hit = this.surfacePlacer.showDragReticleAt(
         e.clientX - rect.left,
@@ -1685,16 +1781,34 @@ class ArchvizStudioProApp {
       this.surfacePlacer.hideDragReticle();
       this.updatePlacementHud(null);
       this.dragActiveName = '';
-      const raw = e.dataTransfer?.getData('application/x-archviz');
-      if (!raw) return;
 
-      const payload = JSON.parse(raw) as {
-        type: 'material' | 'model' | 'ies' | 'warehouse';
-        id: string;
-        name: string;
-        thumb?: string;
-        category?: string;
-      };
+      // Read payload reliably from custom MIME, text/plain, OR in-memory pendingDragPayload!
+      const raw =
+        e.dataTransfer?.getData('application/x-archviz') ||
+        e.dataTransfer?.getData('text/plain') ||
+        '';
+      let payload = this.pendingDragPayload;
+      this.pendingDragPayload = null;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.type && parsed.id) payload = parsed;
+        } catch {
+          // Keep pendingDragPayload fallback
+        }
+      }
+      if (!payload) return;
+
+      // Ignore drops released back inside the left CAD/Warehouse panel
+      const splitLayer = document.getElementById('blueprintSplitLayer');
+      if (splitLayer && !splitLayer.classList.contains('hidden')) {
+        const sRect = splitLayer.getBoundingClientRect();
+        if (e.clientX < sRect.right) {
+          this.toast('Drag across the cyan divider into the 3D Viewport on the right to place!');
+          return;
+        }
+      }
+
       const rect = this.canvas.getBoundingClientRect();
       const pick = this.surfacePlacer.pickSurface(e.clientX - rect.left, e.clientY - rect.top);
 
@@ -1704,9 +1818,18 @@ class ArchvizStudioProApp {
       }
 
       if (payload.type === 'warehouse') {
-        this.toast(`Downloading "${payload.name}" from 3D Warehouse...`);
+        const pt = pick.pickedPoint.clone();
+        const surfaceLabel = (pick.pickedMesh.metadata?.label as string) || pick.pickedMesh.name || '3D Surface';
+        if (this.snapEnabled) {
+          pt.x = Math.round(pt.x / this.snapGridM) * this.snapGridM;
+          pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
+        }
+        const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+
+        this.showModelDownloadProgress(`Downloading "${payload.name}"`, 10, 'Resolving 3D Warehouse glTF manifest...');
         const resolved = await this.warehousePanel.resolveGltfUrl(payload.id);
         if (!resolved) {
+          this.hideModelDownloadProgress(0);
           this.toast(`Could not fetch "${payload.name}" from 3D Warehouse`);
           return;
         }
@@ -1718,18 +1841,40 @@ class ArchvizStudioProApp {
           resolved.fileName,
           payload.thumb || ''
         );
-        const pt = pick.pickedPoint.clone();
-        if (this.snapEnabled) {
-          pt.x = Math.round(pt.x / this.snapGridM) * this.snapGridM;
-          pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
-        }
-        const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
-        const placed = await this.matMgr.spawnLibraryModel(lib.id, pt, 0, 1.0, s, this.activeDesign.storeyHeightM);
+
+        this.showModelDownloadProgress(`Downloading "${payload.name}"`, 20, 'Streaming 3D geometry & PBR textures...');
+        const placed = await this.matMgr.spawnLibraryModel(
+          lib.id,
+          pt,
+          0,
+          1.0,
+          s,
+          this.activeDesign.storeyHeightM,
+          (pct, loaded, total) => {
+            const scaledPct = 20 + pct * 0.78;
+            const mbTxt =
+              total > 0
+                ? `${(loaded / 1048576).toFixed(2)} MB / ${(total / 1048576).toFixed(2)} MB`
+                : loaded > 0
+                ? `${(loaded / 1048576).toFixed(2)} MB downloaded...`
+                : 'Loading textures & normals...';
+            this.showModelDownloadProgress(`Downloading "${payload.name}"`, scaledPct, mbTxt);
+          }
+        );
+
         if (placed) {
+          this.showModelDownloadProgress(`Added "${payload.name}"`, 100, `Placed flush on ${surfaceLabel} & added to Outliner!`);
+          this.hideModelDownloadProgress(1200);
+          this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
+          this.setGizmoMode('select');
           this.selectFurnitureItem(placed);
           this.syncBlueprintOverlayCanvas();
+          this.renderOutlinerTree();
           this.recordUndoState();
-          this.toast(`🏛 Placed 3D Warehouse "${payload.name}" onto ${pick.pickedMesh.metadata?.label || 'surface'}`);
+          this.toast(`🏛 Added 3D Warehouse "${payload.name}" onto ${surfaceLabel}`);
+        } else {
+          this.hideModelDownloadProgress(0);
+          this.toast(`Failed to load "${payload.name}" — please try another model.`);
         }
         return;
       }
@@ -1747,19 +1892,28 @@ class ArchvizStudioProApp {
           pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
         }
         const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+        this.showModelDownloadProgress(`Loading "${payload.name}"`, 25, 'Preparing 3D mesh & PBR maps...');
         const placed = await this.matMgr.spawnLibraryModel(
           payload.id,
           pt,
           0,
           1.0,
           s,
-          this.activeDesign.storeyHeightM
+          this.activeDesign.storeyHeightM,
+          (pct) => this.showModelDownloadProgress(`Loading "${payload.name}"`, Math.max(25, pct), 'Optimizing shadows & materials...')
         );
         if (placed) {
+          this.showModelDownloadProgress(`Added "${payload.name}"`, 100, 'Added to Scene & Outliner!');
+          this.hideModelDownloadProgress(800);
+          this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
+          this.setGizmoMode('select');
           this.selectFurnitureItem(placed);
           this.syncBlueprintOverlayCanvas();
+          this.renderOutlinerTree();
           this.recordUndoState();
           this.toast(`Placed "${payload.name}" on Level ${s}`);
+        } else {
+          this.hideModelDownloadProgress(0);
         }
       } else if (payload.type === 'ies') {
         const pt = pick.pickedPoint.clone();
@@ -1772,7 +1926,10 @@ class ArchvizStudioProApp {
         }
         const placed = this.iesSystem.spawnIesLight(payload.id, pt);
         if (placed) {
+          this.collapsedOutlinerGroups.delete('IES Photometric Lights');
+          this.setGizmoMode('select');
           this.selectIesLight(placed);
+          this.renderOutlinerTree();
           this.recordUndoState();
           this.toast(`Dropped IES Light "${payload.name}" — tune Lumens, Kelvin & Beam Angle on the right!`);
         }
@@ -2243,8 +2400,11 @@ class ArchvizStudioProApp {
           s,
           this.activeDesign.storeyHeightM
         );
+        this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
+        this.setGizmoMode('select');
         this.selectFurnitureItem(placed);
         this.syncBlueprintOverlayCanvas();
+        this.renderOutlinerTree();
         this.recordUndoState();
         this.toast(`Imported "${f.name}" onto Level ${s}`);
       } catch {
@@ -2578,6 +2738,10 @@ class ArchvizStudioProApp {
         const whPane = document.getElementById('warehouseBrowserPane');
         if (tab === 'warehouse') {
           whPane?.classList.remove('hidden');
+          // Ensure Split View is open so user can immediately drag & drop from 3D Warehouse into 3D View!
+          if (this.splitPct >= 95) {
+            this.setSplitView(true, 45);
+          }
           void this.warehousePanel.ensureLoaded();
         } else {
           whPane?.classList.add('hidden');

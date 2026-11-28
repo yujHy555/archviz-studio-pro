@@ -136,17 +136,20 @@ export class WarehouseBrowserPanel {
       `;
 
       card.addEventListener('dragstart', (e) => {
+        const payload = {
+          type: 'warehouse',
+          id: entry.id,
+          name: entry.name,
+          thumb: entry.thumb,
+          category: primaryCat,
+        };
+        const str = JSON.stringify(payload);
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('application/x-archviz', str);
+          e.dataTransfer.setData('text/plain', str);
+        }
         this.onDragStartModel?.(entry);
-        e.dataTransfer?.setData(
-          'application/x-archviz',
-          JSON.stringify({
-            type: 'warehouse',
-            id: entry.id,
-            name: entry.name,
-            thumb: entry.thumb,
-            category: primaryCat,
-          })
-        );
       });
 
       card.addEventListener('dragend', () => {

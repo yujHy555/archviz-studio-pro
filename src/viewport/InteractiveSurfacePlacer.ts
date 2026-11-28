@@ -97,7 +97,13 @@ export class InteractiveSurfacePlacer {
   }
 
   /** Starts interactive 3D ghost placement mode where the model follows the cursor across every 3D surface. */
-  public async startPlacement(kind: 'model' | 'ies', id: string, name: string, storeyHeightM: number): Promise<void> {
+  public async startPlacement(
+    kind: 'model' | 'ies',
+    id: string,
+    name: string,
+    storeyHeightM: number,
+    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
+  ): Promise<void> {
     this.cancel();
     this.active = {
       kind,
@@ -111,7 +117,15 @@ export class InteractiveSurfacePlacer {
 
     if (kind === 'model') {
       // Spawn instant cached ghost preview (removed from placedModels so it's purely a visual ghost!)
-      const preview = await this.matMgr.spawnLibraryModel(id, new Vector3(0, -100, 0), 0, 1.0, 0, storeyHeightM);
+      const preview = await this.matMgr.spawnLibraryModel(
+        id,
+        new Vector3(0, -100, 0),
+        0,
+        1.0,
+        0,
+        storeyHeightM,
+        onProgress
+      );
       if (preview) {
         this.matMgr.placedModels = this.matMgr.placedModels.filter((x) => x !== preview);
         for (const m of preview.meshes) {

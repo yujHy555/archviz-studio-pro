@@ -379,11 +379,11 @@
       "thumb": "/assets/textures/exterior_deck_wood/diffuse.jpg"
     },
     {
-      "id": "aaa_archviz_person_male",
-      "name": "Archviz 3D Person (Resort Pose)",
+      "id": "archviz_person",
+      "name": "Archviz 3D Person (Posed Model)",
       "category": "People",
-      "rootUrl": "procedural://",
-      "fileName": "aaa_archviz_person_male",
+      "rootUrl": "/assets/models/archviz_person/",
+      "fileName": "archviz_person.glb",
       "thumb": "/assets/textures/stucco_plaster/diffuse.jpg"
     },
     {

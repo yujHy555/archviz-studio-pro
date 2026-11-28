@@ -96,6 +96,7 @@ const TARGET_MAX_SPAN_M: Record<string, number> = {
   electric_stove: 0.88,
   vintage_microwave: 0.52,
   vintage_electric_kettle: 0.28,
+  archviz_person: 1.72,
 };
 
 /**
@@ -349,20 +350,40 @@ export class AssetMaterialManager {
     this.placedModels = [];
   }
 
-  private async getOrLoadContainer(spec: ModelLibraryItem): Promise<AssetContainer | null> {
-    if (this.containerCache.has(spec.id)) return this.containerCache.get(spec.id)!;
+  private async getOrLoadContainer(
+    spec: ModelLibraryItem,
+    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
+  ): Promise<AssetContainer | null> {
+    if (this.containerCache.has(spec.id)) {
+      onProgress?.(100, 0, 0);
+      return this.containerCache.get(spec.id)!;
+    }
     const inflight = this.containerPending.get(spec.id);
     if (inflight) return inflight;
 
     const p = (async () => {
       try {
-        const container = await SceneLoader.LoadAssetContainerAsync(spec.rootUrl, spec.fileName, this.scene);
+        const container = await SceneLoader.LoadAssetContainerAsync(
+          spec.rootUrl,
+          spec.fileName,
+          this.scene,
+          (evt) => {
+            if (!onProgress) return;
+            if (evt.lengthComputable && evt.total > 0) {
+              const pct = Math.min(99, Math.round((evt.loaded / evt.total) * 100));
+              onProgress(pct, evt.loaded, evt.total);
+            } else {
+              onProgress(55, evt.loaded, 0);
+            }
+          }
+        );
         const isFoliageCategory = spec.category === 'Plants' || spec.category === 'Trees';
         for (const mat of container.materials) {
           if (mat instanceof PBRMaterial) {
             sanitizeLeafMaterial(this.scene, mat, isFoliageCategory);
           }
         }
+        onProgress?.(100, 0, 0);
         this.containerCache.set(spec.id, container);
         return container;
       } catch (err) {
@@ -383,7 +404,8 @@ export class AssetMaterialManager {
     rotationY = 0,
     scaleMultiplier = 1.0,
     storey = 0,
-    storeyHeightM = 3.55
+    storeyHeightM = 3.55,
+    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
   ): Promise<PlacedFurnitureItem | null> {
     const spec = this.models.find((m) => m.id === modelId);
     if (!spec) return null;
@@ -398,8 +420,9 @@ export class AssetMaterialManager {
     if (spec.rootUrl === 'procedural://') {
       meshes = this.buildProceduralAaaModel(spec.id, container, uid, spec.name);
       container.scaling.setAll((spec.defaultScale ?? 1.0) * scaleMultiplier);
+      onProgress?.(100, 0, 0);
     } else {
-      const assetContainer = await this.getOrLoadContainer(spec);
+      const assetContainer = await this.getOrLoadContainer(spec, onProgress);
       if (!assetContainer) {
         container.dispose();
         return null;
@@ -422,7 +445,7 @@ export class AssetMaterialManager {
         meshes.push(m);
       }
 
-      // Auto-normalize real-world metric dimensions so ZERO models are ever miscaled!
+      // Auto-normalize real-world metric dimensions so ZERO models (local or 3D Warehouse!) are ever miscaled!
       container.scaling.setAll(1.0);
       container.rotation.setAll(0);
       container.position.setAll(0);
@@ -431,10 +454,14 @@ export class AssetMaterialManager {
       const rawSize = rawBounds.max.subtract(rawBounds.min);
       const rawMaxSpan = Math.max(rawSize.x, rawSize.y, rawSize.z);
       const targetSpan = TARGET_MAX_SPAN_M[spec.id];
-      const normScale =
-        targetSpan && rawMaxSpan > 0.001 && Number.isFinite(rawMaxSpan)
-          ? targetSpan / rawMaxSpan
-          : spec.defaultScale ?? 1.0;
+      let normScale = spec.defaultScale ?? 1.0;
+      if (targetSpan && rawMaxSpan > 0.001 && Number.isFinite(rawMaxSpan)) {
+        normScale = targetSpan / rawMaxSpan;
+      } else if (rawMaxSpan > 9.0 && Number.isFinite(rawMaxSpan)) {
+        normScale = 2.0 / rawMaxSpan;
+      } else if (rawMaxSpan > 0.0001 && rawMaxSpan < 0.08) {
+        normScale = 0.65 / rawMaxSpan;
+      }
 
       container.scaling.setAll(normScale * scaleMultiplier);
     }
@@ -1010,100 +1037,6 @@ export class AssetMaterialManager {
         rib.rotation.z = -0.22;
         register(rib, slateMat);
       }
-    } else if (id === 'aaa_archviz_person_male') {
-      // Posed Optimized 1.80m Archviz 3D Person (HumanAlloy Style: crisp white rolled-sleeve linen shirt, tailored grey shorts, relaxed stance!)
-      const skinMat = makeFlatMat('personSkin', '#d9aa8a', 0.62, 0.0);
-      const shirtMat = makeFlatMat('personWhiteShirt', '#f3f4f6', 0.88, 0.0);
-      const shortsMat = makeFlatMat('personGreyShorts', '#8d96a2', 0.85, 0.0);
-      const hairMat = makeFlatMat('personHair', '#2b1e16', 0.78, 0.0);
-      const sandalMat = makeFlatMat('personSandal', '#3a2a1e', 0.68, 0.0);
-
-      // Relaxed stance legs & sandals (slight natural contrapposto!)
-      [-0.11, 0.115].forEach((lx, i) => {
-        const sandal = MeshBuilder.CreateBox(`p_sandal_${i}`, { width: 0.1, height: 0.032, depth: 0.25 }, this.scene);
-        sandal.position.set(lx, 0.016, i === 0 ? 0.04 : 0.02);
-        sandal.rotation.y = i === 0 ? -0.14 : 0.16;
-        register(sandal, sandalMat);
-
-        const foot = MeshBuilder.CreateCapsule(`p_foot_${i}`, { radius: 0.042, height: 0.18, tessellation: 10 }, this.scene);
-        foot.rotation.x = Math.PI * 0.5;
-        foot.position.set(lx, 0.05, i === 0 ? 0.05 : 0.03);
-        register(foot, skinMat);
-
-        const calf = MeshBuilder.CreateCylinder(`p_calf_${i}`, { height: 0.44, diameterTop: 0.115, diameterBottom: 0.072, tessellation: 12 }, this.scene);
-        calf.position.set(lx, 0.28, 0);
-        register(calf, skinMat);
-
-        const knee = MeshBuilder.CreateSphere(`p_knee_${i}`, { diameter: 0.115, segments: 10 }, this.scene);
-        knee.position.set(lx, 0.5, 0.008);
-        register(knee, skinMat);
-
-        const thighShort = MeshBuilder.CreateCylinder(`p_shortLeg_${i}`, { height: 0.34, diameterTop: 0.175, diameterBottom: 0.145, tessellation: 14 }, this.scene);
-        thighShort.position.set(lx * 0.92, 0.68, 0);
-        register(thighShort, shortsMat);
-      });
-
-      // Tailored grey shorts hip block
-      const hips = MeshBuilder.CreateCylinder('p_hips', { height: 0.22, diameterTop: 0.34, diameterBottom: 0.35, tessellation: 16 }, this.scene);
-      hips.scaling.z = 0.68;
-      hips.position.set(0, 0.88, 0);
-      register(hips, shortsMat);
-
-      // Crisp untucked white linen button-down shirt torso (smooth organic taper!)
-      const shirtBody = MeshBuilder.CreateCylinder('p_shirtBody', { height: 0.58, diameterTop: 0.42, diameterBottom: 0.37, tessellation: 18 }, this.scene);
-      shirtBody.scaling.z = 0.62;
-      shirtBody.position.set(0, 1.18, 0);
-      register(shirtBody, shirtMat);
-
-      const shoulders = MeshBuilder.CreateCapsule('p_shoulders', { radius: 0.115, height: 0.46, tessellation: 14 }, this.scene);
-      shoulders.rotation.z = Math.PI * 0.5;
-      shoulders.position.set(0, 1.42, 0);
-      register(shoulders, shirtMat);
-
-      // Open collared neckline + neck
-      const collar = MeshBuilder.CreateTorus('p_collar', { diameter: 0.16, thickness: 0.032, tessellation: 16 }, this.scene);
-      collar.position.set(0, 1.5, 0.005);
-      register(collar, shirtMat);
-
-      const neck = MeshBuilder.CreateCylinder('p_neck', { height: 0.12, diameterTop: 0.098, diameterBottom: 0.112, tessellation: 12 }, this.scene);
-      neck.position.set(0, 1.55, 0.005);
-      register(neck, skinMat);
-
-      // Sculpted head + styled short dark hair + neat beard matching HumanAlloy ref
-      const head = MeshBuilder.CreateSphere('p_head', { diameterX: 0.17, diameterY: 0.225, diameterZ: 0.195, segments: 16 }, this.scene);
-      head.position.set(0, 1.69, 0.012);
-      register(head, skinMat);
-
-      const hairTop = MeshBuilder.CreateSphere('p_hairTop', { diameterX: 0.178, diameterY: 0.13, diameterZ: 0.205, segments: 14 }, this.scene);
-      hairTop.position.set(0, 1.755, -0.005);
-      register(hairTop, hairMat);
-
-      const beard = MeshBuilder.CreateSphere('p_beard', { diameterX: 0.145, diameterY: 0.095, diameterZ: 0.155, segments: 12 }, this.scene);
-      beard.position.set(0, 1.625, 0.035);
-      register(beard, hairMat);
-
-      // Relaxed rolled-sleeve arms & hands clasped gently in front of waist!
-      [-1, 1].forEach((side, i) => {
-        const upperArm = MeshBuilder.CreateCylinder(`p_uArm_${i}`, { height: 0.28, diameterTop: 0.115, diameterBottom: 0.098, tessellation: 12 }, this.scene);
-        upperArm.position.set(side * 0.22, 1.29, 0.02);
-        upperArm.rotation.z = side * 0.14;
-        upperArm.rotation.x = -0.18;
-        register(upperArm, shirtMat);
-
-        const cuff = MeshBuilder.CreateTorus(`p_cuff_${i}`, { diameter: 0.095, thickness: 0.02, tessellation: 12 }, this.scene);
-        cuff.position.set(side * 0.24, 1.15, 0.045);
-        register(cuff, shirtMat);
-
-        const forearm = MeshBuilder.CreateCylinder(`p_fArm_${i}`, { height: 0.28, diameterTop: 0.078, diameterBottom: 0.062, tessellation: 12 }, this.scene);
-        forearm.position.set(side * 0.15, 1.03, 0.115);
-        forearm.rotation.z = -side * 0.62;
-        forearm.rotation.x = -0.52;
-        register(forearm, skinMat);
-
-        const hand = MeshBuilder.CreateSphere(`p_hand_${i}`, { diameter: 0.078, segments: 10 }, this.scene);
-        hand.position.set(side * 0.04, 0.94, 0.165);
-        register(hand, skinMat);
-      });
     } else if (id === 'aaa_exec_boardroom_table') {
       const leatherMat = makeFlatMat('execLeather', '#272422', 0.42, 0.05);
       const top = MeshBuilder.CreateBox('boardroom_top', { width: 3.8, height: 0.07, depth: 1.45 }, this.scene);
@@ -1334,7 +1267,7 @@ export class AssetMaterialManager {
         // Outdoor Pool Patio: Dining Set + Cantilever Umbrella + 1 Posed Archviz 3D Person!
         { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
         { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'aaa_archviz_person_male', pos: [-1.6, 0.03, 8.3], rot: Math.PI * 0.85, scale: 1.0, s: 0 },
+        { id: 'archviz_person', pos: [-1.6, 0.03, 8.3], rot: Math.PI * 0.85, scale: 1.0, s: 0 },
         // Bedrooms (User's Exact Dimanche Low-Poly Bed GLB!) & Executive Study
         { id: 'dimanche_bed', pos: [-5.5, 0.09, -4.9], rot: 0, scale: 1.0, s: 0 },
         { id: 'dimanche_bed', pos: [1.0, 0.09, -4.9], rot: 0, scale: 0.9, s: 0 },
@@ -1368,7 +1301,7 @@ export class AssetMaterialManager {
         // Outdoor Patio: Dining Set + Cantilever Umbrella + 1 Posed Archviz 3D Person!
         { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
         { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'aaa_archviz_person_male', pos: [-1.4, 0.03, 8.2], rot: Math.PI * 0.85, scale: 1.0, s: 0 },
+        { id: 'archviz_person', pos: [-1.4, 0.03, 8.2], rot: Math.PI * 0.85, scale: 1.0, s: 0 },
         // L0 Guest Suite (User's Exact Dimanche Bed!) & Executive Study
         { id: 'dimanche_bed', pos: [-5.2, 0.09, -4.8], rot: 0, scale: 0.92, s: 0 },
         { id: 'metal_office_desk', pos: [5.2, 0.09, -4.5], rot: 0, scale: 1.0, s: 0, tag: 'ds_desk' },
@@ -1394,7 +1327,7 @@ export class AssetMaterialManager {
         { id: 'coffee_table_round_01', pos: [-4.6, 0.09, 2.6], rot: 0, scale: 1.0, s: 0 },
         { id: 'mid_century_lounge_chair', pos: [-2.8, 0.09, 2.6], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'aaa_corporate_videowall', pos: [-4.5, 0.09, -5.85], rot: 0, scale: 1.0, s: 0 },
-        { id: 'aaa_archviz_person_male', pos: [1.2, 0.09, 2.4], rot: -Math.PI * 0.35, scale: 1.0, s: 0 },
+        { id: 'archviz_person', pos: [1.2, 0.09, 2.4], rot: -Math.PI * 0.35, scale: 1.0, s: 0 },
         // L1 Collaborative Tech Studio + Espresso Bar
         { id: 'metal_office_desk', pos: [-6.8, y1, 1.8], rot: 0, scale: 1.0, s: 1, tag: 'c1_deskA' },
         { id: 'classic_laptop', pos: [-6.8, y1 + 0.78, 1.8], rot: Math.PI, scale: 1.0, s: 1, onTopOf: 'c1_deskA', dx: -0.05, dz: 0.0 },

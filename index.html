@@ -308,6 +308,16 @@
           <button id="btnSelDelete" class="sel-btn danger">Delete</button>
         </div>
 
+        <!-- LIVE 3D WAREHOUSE DOWNLOAD PROGRESS HUD -->
+        <div id="warehouseProgressHud" class="warehouse-progress-hud hidden">
+          <div class="wh-prog-head">
+            <span id="whProgTitle" class="wh-prog-title">Downloading 3D Model...</span>
+            <span id="whProgPct" class="wh-prog-pct">0%</span>
+          </div>
+          <div class="wh-prog-track"><div id="whProgFill" class="wh-prog-fill"></div></div>
+          <div id="whProgSub" class="wh-prog-sub">Connecting to 3D Warehouse CDN...</div>
+        </div>
+
         <!-- LIVE 3D SURFACE PLACEMENT HUD -->
         <div id="placementHudPill" class="placement-hud-pill hidden">
           📍 Placing on Surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel
