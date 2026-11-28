@@ -1358,3 +1358,125 @@ body {
 .door-prompt-pill strong {
   color: #fbbf24;
 }
+
+.chip-btn.accent-cyan {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.chip-btn.accent-cyan:hover {
+  background: rgba(56, 189, 248, 0.3);
+  color: #fff;
+}
+
+/* LIVE 3D SURFACE PLACEMENT HUD */
+.placement-hud-pill {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(14, 24, 42, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.3);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 999px;
+  z-index: 18;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.placement-hud-pill strong {
+  color: #38bdf8;
+}
+
+/* INTERACTIVE TOUR MODE FLOORPLAN MINIMAP */
+.tour-minimap-dock {
+  position: absolute;
+  bottom: 58px;
+  left: 14px;
+  z-index: 17;
+  width: 248px;
+  background: rgba(11, 18, 32, 0.93);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  border-radius: 11px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.minimap-title {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #7dd3fc;
+}
+
+.minimap-storey-tabs {
+  display: flex;
+  gap: 3px;
+}
+
+.minimap-storey-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+
+.minimap-storey-btn.active {
+  background: rgba(56, 189, 248, 0.3);
+  border-color: var(--cyan);
+  color: #fff;
+}
+
+.minimap-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 3px;
+}
+
+.minimap-close:hover {
+  color: #fff;
+}
+
+#tourMinimapCanvas {
+  width: 236px;
+  height: 196px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  display: block;
+}
+
+.minimap-footer {
+  font-size: 9.5px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.minimap-footer strong {
+  color: #fbbf24;
+}

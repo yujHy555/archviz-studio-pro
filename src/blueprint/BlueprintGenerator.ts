@@ -8,9 +8,12 @@ import {
   ShadowGenerator,
   VertexBuffer,
   Vector3,
+  SceneLoader,
 } from '@babylonjs/core';
+import '@babylonjs/loaders/glTF';
 import { BlueprintDesign, WallSegmentSpec } from './BlueprintSchema';
 import { AssetMaterialManager } from '../library/AssetMaterialManager';
+import { sanitizeLeafMaterial } from '../environment/FoliageMaterialHelper';
 
 export interface InteractiveDoorHandle {
   id: string;
@@ -141,31 +144,47 @@ export class BlueprintGenerator {
       this.storeyRoofMeshes.set(s, []);
     }
 
-    // Compute exact north/south/east/west wall footprint bounds so plinth & patio NEVER overlap!
-    let minWX = -design.widthM * 0.5,
-      maxWX = design.widthM * 0.5,
-      minWZ = -design.depthM * 0.5,
-      maxWZ = design.depthM * 0.5;
-    if (design.walls.length > 0) {
-      minWX = Infinity;
-      maxWX = -Infinity;
-      minWZ = Infinity;
-      maxWZ = -Infinity;
+    // Compute exact per-storey exterior wall bounds so slabs, roofs, walls, balconies & patios are 100% watertight!
+    const storeyBounds = new Map<
+      number,
+      { minX: number; maxX: number; minZ: number; maxZ: number; wallH: number; extThick: number }
+    >();
+    for (let s = 0; s < Math.max(1, design.storeyCount); s++) {
+      let minX = Infinity,
+        maxX = -Infinity,
+        minZ = Infinity,
+        maxZ = -Infinity,
+        maxH = 0,
+        extThick = 0.28;
       for (const w of design.walls) {
-        if ((w.storey ?? 0) !== 0) continue;
-        minWX = Math.min(minWX, w.x1, w.x2);
-        maxWX = Math.max(maxWX, w.x1, w.x2);
-        minWZ = Math.min(minWZ, w.z1, w.z2);
-        maxWZ = Math.max(maxWZ, w.z1, w.z2);
+        if ((w.storey ?? 0) !== s || !w.isExterior) continue;
+        minX = Math.min(minX, w.x1, w.x2);
+        maxX = Math.max(maxX, w.x1, w.x2);
+        minZ = Math.min(minZ, w.z1, w.z2);
+        maxZ = Math.max(maxZ, w.z1, w.z2);
+        maxH = Math.max(maxH, w.heightM);
+        extThick = Math.max(extThick, w.thicknessM);
       }
+      if (!Number.isFinite(minX)) {
+        minX = -design.widthM * 0.5;
+        maxX = design.widthM * 0.5;
+        minZ = -design.depthM * 0.5;
+        maxZ = design.depthM * 0.5;
+        maxH = design.storeyHeightM - 0.2;
+      }
+      const isTop = s === Math.max(1, design.storeyCount) - 1;
+      const wallH = isTop ? Math.max(3.35, maxH) : design.storeyHeightM - 0.22;
+      storeyBounds.set(s, { minX, maxX, minZ, maxZ, wallH, extThick });
     }
-    const fpW = maxWX - minWX + 0.36;
-    const fpD = maxWZ - minWZ + 0.36;
-    const fpCx = (minWX + maxWX) * 0.5;
-    const fpCz = (minWZ + maxWZ) * 0.5;
+
+    const b0 = storeyBounds.get(0)!;
+    const fpW = b0.maxX - b0.minX + b0.extThick;
+    const fpD = b0.maxZ - b0.minZ + b0.extThick;
+    const fpCx = (b0.minX + b0.maxX) * 0.5;
+    const fpCz = (b0.minZ + b0.maxZ) * 0.5;
     const plinthNorthZ = fpCz + fpD * 0.5;
 
-    // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO Z-FIGHTING!)
+    // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO GAPS & ZERO Z-FIGHTING!)
     // Real Poly Haven (HDRI Haven) 2K Grass PBR Material (Diffuse + Normal + Roughness)
     const siteW = design.widthM + 42;
     const siteD = design.depthM + 44;
@@ -191,10 +210,10 @@ export class BlueprintGenerator {
 
     const foundationSlab = MeshBuilder.CreateBox(
       'Foundation_Concrete_Slab',
-      { width: fpW, height: 0.098, depth: fpD },
+      { width: fpW + 0.02, height: 0.102, depth: fpD + 0.02 },
       this.scene
     );
-    foundationSlab.position.set(fpCx, -0.05, fpCz); // Bottom -0.099m, Top -0.001m
+    foundationSlab.position.set(fpCx, -0.051, fpCz); // Bottom -0.102m (flush with stone!), Top 0.000m (flush with walls!)
     foundationSlab.material = this.matMgr.getMaterial('arch_concrete');
     foundationSlab.parent = root;
     foundationSlab.receiveShadows = true;
@@ -202,16 +221,98 @@ export class BlueprintGenerator {
     BlueprintGenerator.prepareMeshForBaking(foundationSlab, fpW / 2.6, fpD / 2.6);
     this.shadowGen.addShadowCaster(foundationSlab, false);
 
-    // 2. INSET NON-OVERLAPPING ROOM FLOORS & CEILINGS (ZERO WALL INTERSECTION!)
+    // 1B. MONOLITHIC INTER-STOREY CONCRETE SLABS & WATERTIGHT ROOF + ARCHITECTURAL PARAPET!
+    for (let s = 0; s < Math.max(1, design.storeyCount); s++) {
+      const sb = storeyBounds.get(s)!;
+      const parent = this.storeyNodes.get(s) || root;
+      const sW = sb.maxX - sb.minX + sb.extThick;
+      const sD = sb.maxZ - sb.minZ + sb.extThick;
+      const sCx = (sb.minX + sb.maxX) * 0.5;
+      const sCz = (sb.minZ + sb.maxZ) * 0.5;
+
+      // Inter-storey structural floor plate bridging storey s-1 wall top (-0.22m) up to storey s floor base (0.00m)!
+      if (s >= 1) {
+        const interSlab = MeshBuilder.CreateBox(
+          `Storey_${s}_Structural_Slab`,
+          { width: sW + 0.02, height: 0.224, depth: sD + 0.02 },
+          this.scene
+        );
+        interSlab.position.set(sCx, -0.11, sCz); // Bottom -0.222m (seals L(s-1) wall top!), Top +0.002m
+        interSlab.material = this.matMgr.getMaterial('arch_concrete');
+        interSlab.parent = parent;
+        interSlab.receiveShadows = true;
+        interSlab.metadata = { archType: 'floor', storey: s, label: `L${s} Structural Floor Slab`, bakeable: true };
+        BlueprintGenerator.prepareMeshForBaking(interSlab, sW / 3.0, sD / 3.0);
+        this.shadowGen.addShadowCaster(interSlab, false);
+        this.bakeableMeshes.push(interSlab);
+      }
+
+      // Top Storey Watertight Full-Footprint Roof Slab + Modern Architectural Parapet Coping!
+      if (s === Math.max(1, design.storeyCount) - 1) {
+        const roofThick = 0.22;
+        const roofSlab = MeshBuilder.CreateBox(
+          `Roof_Slab_L${s}`,
+          { width: sW + 0.04, height: roofThick, depth: sD + 0.04 },
+          this.scene
+        );
+        roofSlab.position.set(sCx, sb.wallH + roofThick * 0.5, sCz);
+        roofSlab.material = this.matMgr.getMaterial('arch_concrete');
+        roofSlab.parent = parent;
+        roofSlab.receiveShadows = true;
+        roofSlab.metadata = { archType: 'ceiling', storey: s, label: `L${s} Architectural Roof Slab`, bakeable: true };
+        BlueprintGenerator.prepareMeshForBaking(roofSlab, sW / 3.2, sD / 3.2);
+        this.shadowGen.addShadowCaster(roofSlab, false);
+        this.bakeableMeshes.push(roofSlab);
+        this.roofMeshes.push(roofSlab);
+        this.storeyRoofMeshes.get(s)?.push(roofSlab);
+
+        // Sleek 4-sided Parapet Wall Rim around Roof Perimeter (watertight, zero overlap!)
+        const pH = 0.34;
+        const pT = 0.24;
+        const pY = sb.wallH + roofThick + pH * 0.5;
+        const pMat = this.matMgr.getMaterial('stucco_plaster');
+        const makeParapet = (name: string, w: number, d: number, x: number, z: number) => {
+          const pm = MeshBuilder.CreateBox(name, { width: w, height: pH, depth: d }, this.scene);
+          pm.position.set(x, pY, z);
+          pm.material = pMat;
+          pm.parent = parent;
+          pm.receiveShadows = true;
+          pm.metadata = { archType: 'ceiling', storey: s, label: `L${s} Roof Parapet`, bakeable: true };
+          BlueprintGenerator.prepareMeshForBaking(pm, Math.max(1, w / 3), 0.5);
+          this.shadowGen.addShadowCaster(pm, false);
+          this.roofMeshes.push(pm);
+          this.storeyRoofMeshes.get(s)?.push(pm);
+        };
+        makeParapet(`Parapet_N_L${s}`, sW + 0.04, pT, sCx, sCz + sD * 0.5 + 0.02 - pT * 0.5);
+        makeParapet(`Parapet_S_L${s}`, sW + 0.04, pT, sCx, sCz - sD * 0.5 - 0.02 + pT * 0.5);
+        const pSideD = Math.max(0.2, sD + 0.04 - pT * 2 - 0.002);
+        makeParapet(`Parapet_W_L${s}`, pT, pSideD, sCx - sW * 0.5 - 0.02 + pT * 0.5, sCz);
+        makeParapet(`Parapet_E_L${s}`, pT, pSideD, sCx + sW * 0.5 + 0.02 - pT * 0.5, sCz);
+      }
+    }
+
+    // 2. WATERTIGHT EDGE-TO-EDGE ROOM FLOORS & INTERIOR CEILING SOFFITS (ZERO OPEN-PLAN TRENCHES!)
     for (const room of design.rooms) {
       const s = room.storey ?? 0;
       const parent = this.storeyNodes.get(s) || root;
+      const sb = storeyBounds.get(s)!;
+      const innerMinX = sb.minX + sb.extThick * 0.5 + 0.001;
+      const innerMaxX = sb.maxX - sb.extThick * 0.5 - 0.001;
+      const innerMinZ = sb.minZ + sb.extThick * 0.5 + 0.001;
+      const innerMaxZ = sb.maxZ - sb.extThick * 0.5 - 0.001;
 
-      // Inset 32cm total (16cm per side) so floor slab stays strictly inside wall inner faces!
-      const floorW = Math.max(0.5, room.w - 0.32);
-      const floorD = Math.max(0.5, room.d - 0.32);
-      const floor = MeshBuilder.CreateBox(`Floor_${room.id}`, { width: floorW, height: 0.075, depth: floorD }, this.scene);
-      floor.position.set(room.x, 0.042, room.z); // Bottom +0.0045m, Top +0.0795m
+      // Clamp room tile strictly to exterior wall inner face while keeping open-plan room edges 100% flush!
+      const rx1 = Math.max(innerMinX, room.x - room.w * 0.5);
+      const rx2 = Math.min(innerMaxX, room.x + room.w * 0.5);
+      const rz1 = Math.max(innerMinZ, room.z - room.d * 0.5);
+      const rz2 = Math.min(innerMaxZ, room.z + room.d * 0.5);
+      const floorW = Math.max(0.4, rx2 - rx1 - 0.002);
+      const floorD = Math.max(0.4, rz2 - rz1 - 0.002);
+      const floorCx = (rx1 + rx2) * 0.5;
+      const floorCz = (rz1 + rz2) * 0.5;
+
+      const floor = MeshBuilder.CreateBox(`Floor_${room.id}`, { width: floorW, height: 0.078, depth: floorD }, this.scene);
+      floor.position.set(floorCx, 0.041, floorCz); // Bottom +0.002m (above concrete slab!), Top +0.080m
       floor.material = this.matMgr.getMaterial(room.floorMaterial);
       floor.parent = parent;
       floor.receiveShadows = true;
@@ -219,31 +320,28 @@ export class BlueprintGenerator {
       BlueprintGenerator.prepareMeshForBaking(floor, floorW / 2.6, floorD / 2.6);
       this.bakeableMeshes.push(floor);
 
-      const ceilH = 0.14;
-      const maxCeilBottom = Math.min(room.ceilingHeightM, design.storeyHeightM - ceilH - 0.04);
-      const ceilY = s < design.storeyCount - 1 ? maxCeilBottom : room.ceilingHeightM;
+      const ceilH = 0.08;
+      const ceilY = sb.wallH - ceilH * 0.5 - 0.002;
       const ceilMatId = room.hasTimberSoffit ? 'timber_slats' : 'stucco_plaster';
-
-      const ceilW = Math.max(0.5, room.w - 0.32);
-      const ceilD = Math.max(0.5, room.d - 0.32);
-      const ceiling = MeshBuilder.CreateBox(`Ceiling_${room.id}`, { width: ceilW, height: ceilH, depth: ceilD }, this.scene);
-      ceiling.position.set(room.x, ceilY + ceilH * 0.5, room.z);
+      const ceiling = MeshBuilder.CreateBox(`Ceiling_${room.id}`, { width: floorW, height: ceilH, depth: floorD }, this.scene);
+      ceiling.position.set(floorCx, ceilY, floorCz);
       ceiling.material = this.matMgr.getMaterial(ceilMatId);
       ceiling.parent = parent;
       ceiling.receiveShadows = true;
       ceiling.metadata = { archType: 'ceiling', storey: s, roomId: room.id, label: `${room.name} Ceiling`, bakeable: true };
-      BlueprintGenerator.prepareMeshForBaking(ceiling, ceilW / 2.6, ceilD / 2.6);
+      BlueprintGenerator.prepareMeshForBaking(ceiling, floorW / 2.6, floorD / 2.6);
       this.shadowGen.addShadowCaster(ceiling, false);
       this.bakeableMeshes.push(ceiling);
       this.roofMeshes.push(ceiling);
       this.storeyRoofMeshes.get(s)?.push(ceiling);
     }
 
-    // 3. TRIMMED ZERO-INTERSECTION WALLS & CLEAN INSET MULLIONS
+    // 3. WATERTIGHT BUTT-JOINTED WALLS, CORNERS & FLUSH OPENINGS
     for (const wall of design.walls) {
       const s = wall.storey ?? 0;
       const parent = this.storeyNodes.get(s) || root;
-      this.buildTrimmedWallWithOpenings(wall, parent, s, design);
+      const sb = storeyBounds.get(s)!;
+      this.buildTrimmedWallWithOpenings(wall, parent, s, sb);
     }
 
     // 4. BUILT-IN JOINERY (CLEAN CLEARANCE FROM WALLS & FLOORS!)
@@ -283,15 +381,19 @@ export class BlueprintGenerator {
         }
         const s1 = this.storeyNodes.get(1);
         if (s1) {
-          const balc = MeshBuilder.CreateBox('L1_Cantilever_Balcony', { width: 17.8, height: 0.14, depth: 2.0 }, this.scene);
-          balc.position.set(0, -0.02, 6.95);
+          const b1 = storeyBounds.get(1)!;
+          const balcStartZ = b1.maxZ + b1.extThick * 0.5 + 0.002;
+          const balcDepth = 2.1;
+          const balcW = b1.maxX - b1.minX + b1.extThick;
+          const balc = MeshBuilder.CreateBox('L1_Cantilever_Balcony', { width: balcW, height: 0.16, depth: balcDepth }, this.scene);
+          balc.position.set((b1.minX + b1.maxX) * 0.5, -0.08, balcStartZ + balcDepth * 0.5);
           balc.material = this.matMgr.getMaterial('exterior_deck_wood');
           balc.parent = s1;
           balc.receiveShadows = true;
           this.shadowGen.addShadowCaster(balc, false);
 
-          const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: 17.6, height: 1.02, depth: 0.04 }, this.scene);
-          rail.position.set(0, 0.58, 7.9);
+          const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: balcW - 0.12, height: 1.04, depth: 0.04 }, this.scene);
+          rail.position.set((b1.minX + b1.maxX) * 0.5, 0.52, balcStartZ + balcDepth - 0.06);
           rail.material = this.glassMat;
           rail.parent = s1;
         }
@@ -308,12 +410,12 @@ export class BlueprintGenerator {
       this.bakeableMeshes.push(desk);
     }
 
-    // 5. NON-OVERLAPPING PATIO DECK (starts strictly north of plinthNorthZ + 0.02m!) & RECESSED POOL
+    // 5. TIGHT SEAMLESS PATIO DECK (starts flush at plinthNorthZ + 0.002m!) & RECESSED POOL
     if (design.hasPool) {
       const deckDepth = 3.8;
-      const deckCz = plinthNorthZ + 0.02 + deckDepth * 0.5;
-      const patioDeck = MeshBuilder.CreateBox('Covered_Patio_Deck', { width: fpW, height: 0.13, depth: deckDepth }, this.scene);
-      patioDeck.position.set(fpCx, -0.032, deckCz); // Bottom -0.097m, Top +0.033m (zero plinth overlap!)
+      const deckCz = plinthNorthZ + 0.002 + deckDepth * 0.5;
+      const patioDeck = MeshBuilder.CreateBox('Covered_Patio_Deck', { width: fpW + 0.02, height: 0.13, depth: deckDepth }, this.scene);
+      patioDeck.position.set(fpCx, -0.036, deckCz); // Bottom -0.101m, Top +0.029m (zero gap, zero overlap!)
       patioDeck.material = this.matMgr.getMaterial('exterior_deck_wood');
       patioDeck.parent = root;
       patioDeck.receiveShadows = true;
@@ -367,7 +469,7 @@ export class BlueprintGenerator {
     wall: WallSegmentSpec,
     parent: TransformNode,
     storey: number,
-    design: BlueprintDesign
+    sb: { minX: number; maxX: number; minZ: number; maxZ: number; wallH: number; extThick: number }
   ): void {
     let x1 = wall.x1;
     let z1 = wall.z1;
@@ -379,15 +481,42 @@ export class BlueprintGenerator {
     const rawLen = Math.hypot(rawDx, rawDz);
     if (rawLen < 0.2) return;
 
+    const ux = rawDx / rawLen;
+    const uz = rawDz / rawLen;
     const isMostlyVertical = Math.abs(rawDz) > Math.abs(rawDx);
-    const trimEnd = !wall.isExterior || isMostlyVertical ? 0.165 : 0.0;
-    if (trimEnd > 0 && rawLen > trimEnd * 2 + 0.2) {
-      const ux = rawDx / rawLen;
-      const uz = rawDz / rawLen;
-      x1 += ux * trimEnd;
-      z1 += uz * trimEnd;
-      x2 -= ux * trimEnd;
-      z2 -= uz * trimEnd;
+    const extHalf = sb.extThick * 0.5;
+
+    // Precision watertight corner & T-junction butt-joints (1mm separation = ZERO gaps AND ZERO Z-fighting!)
+    if (wall.isExterior && !isMostlyVertical) {
+      x1 -= ux * extHalf;
+      z1 -= uz * extHalf;
+      x2 += ux * extHalf;
+      z2 += uz * extHalf;
+    } else if (wall.isExterior && isMostlyVertical) {
+      const t = extHalf + 0.001;
+      if (rawLen > t * 2 + 0.2) {
+        x1 += ux * t;
+        z1 += uz * t;
+        x2 -= ux * t;
+        z2 -= uz * t;
+      }
+    } else {
+      const endTrim = (px: number, pz: number) => {
+        const hitsExt =
+          Math.abs(px - sb.minX) < 0.35 ||
+          Math.abs(px - sb.maxX) < 0.35 ||
+          Math.abs(pz - sb.minZ) < 0.35 ||
+          Math.abs(pz - sb.maxZ) < 0.35;
+        return hitsExt ? extHalf + 0.001 : 0.111;
+      };
+      const t1 = endTrim(x1, z1);
+      const t2 = endTrim(x2, z2);
+      if (rawLen > t1 + t2 + 0.2) {
+        x1 += ux * t1;
+        z1 += uz * t1;
+        x2 -= ux * t2;
+        z2 -= uz * t2;
+      }
     }
 
     const dx = x2 - x1;
@@ -395,14 +524,12 @@ export class BlueprintGenerator {
     const totalLen = Math.hypot(dx, dz);
     if (totalLen < 0.1) return;
 
-    const safeWallH =
-      storey < design.storeyCount - 1
-        ? Math.min(wall.heightM, design.storeyHeightM - 0.22)
-        : wall.heightM;
+    // Uniform full-height walls seal hermetically against concrete floor slabs & roof soffit!
+    const safeWallH = wall.isExterior ? sb.wallH : Math.min(wall.heightM, sb.wallH - 0.002);
 
     const angle = -Math.atan2(dz, dx);
     const holder = new TransformNode(`WallGroup_${wall.id}`, this.scene);
-    holder.position.set(x1, 0.005, z1); // Sits cleanly on concrete plinth (floors are inset inside walls!)
+    holder.position.set(x1, 0.001, z1);
     holder.rotation.y = angle;
     holder.parent = parent;
 
@@ -444,11 +571,11 @@ export class BlueprintGenerator {
       if (op.sillM > 0.04) spawnSolidSegment(opStart, opEnd, 0, op.sillM, `sill_${idx}`);
       if (opTop < safeWallH - 0.04) spawnSolidSegment(opStart, opEnd, opTop, safeWallH, `head_${idx}`);
 
-      // Inset glazing, mullions, AND Interactive Hinged/Sliding Doors cleanly -> ZERO Z-fighting!
+      // Flush glazing, mullions, AND Interactive Hinged/Sliding Doors (1mm inset = ZERO light slits & ZERO Z-fighting!)
       const opW = opEnd - opStart;
       const opH = opTop - op.sillM;
-      const inset = 0.012;
-      const mDepth = wall.thicknessM * 0.5;
+      const inset = 0.001;
+      const mDepth = wall.thicknessM * 0.72;
 
       if (opW > 0.3 && opH > 0.3 && op.kind === 'door') {
         // Architectural Door Frame (charcoal aluminum jambs + header)
@@ -521,9 +648,20 @@ export class BlueprintGenerator {
         frameBot.parent = holder;
 
         if (op.kind === 'glass_slider') {
+          // Outer left & right vertical slider frame jambs flush against masonry (zero edge gaps!)
+          const jambL = MeshBuilder.CreateBox(`SliderJambL_${wall.id}_${idx}`, { width: 0.055, height: opH - inset * 2, depth: mDepth }, this.scene);
+          jambL.position.set(opStart + 0.028, op.sillM + opH * 0.5, 0);
+          jambL.material = this.mullionMat;
+          jambL.parent = holder;
+
+          const jambR = MeshBuilder.CreateBox(`SliderJambR_${wall.id}_${idx}`, { width: 0.055, height: opH - inset * 2, depth: mDepth }, this.scene);
+          jambR.position.set(opEnd - 0.028, op.sillM + opH * 0.5, 0);
+          jambR.material = this.mullionMat;
+          jambR.parent = holder;
+
           // Two-panel architectural sliding glass terrace door: 1 fixed panel + 1 interactive sliding door panel!
-          const halfW = (opW - 0.12) * 0.5;
-          const paneH = Math.max(0.4, opH - 0.14);
+          const halfW = (opW - 0.1) * 0.5;
+          const paneH = Math.max(0.4, opH - 0.11);
 
           const fixedGlass = MeshBuilder.CreateBox(
             `GlazingFixed_${wall.id}_${idx}`,
@@ -608,6 +746,112 @@ export class BlueprintGenerator {
     });
 
     spawnSolidSegment(cursor, totalLen, 0, safeWallH, 'tail');
+  }
+
+  /**
+   * Replaces the current architectural building shell with a full .GLB building exported from Blender
+   * (via the Archviz Studio Pro Blender Add-on Live Bridge or direct .GLB file upload),
+   * keeping ALL Blender Principled BSDF PBR materials, textures, shadows, and lawn ground!
+   */
+  public async loadExternalBuildingGlb(url: string, displayName: string): Promise<GeneratedArchResult> {
+    this.clear();
+
+    const root = new TransformNode(`BlenderBuilding_${Date.now()}`, this.scene);
+    this.currentRoot = root;
+    const s0 = new TransformNode('Storey_0', this.scene);
+    s0.parent = root;
+    this.storeyNodes.set(0, s0);
+    this.storeyRoofMeshes.set(0, []);
+
+    const imported = await SceneLoader.ImportMeshAsync('', '', url, this.scene, undefined, '.glb');
+    const modelGroup = new TransformNode('BlenderBuildingMeshGroup', this.scene);
+    modelGroup.parent = s0;
+
+    for (const m of imported.meshes) {
+      if (!m.parent) m.parent = modelGroup;
+      m.receiveShadows = true;
+      m.isPickable = true;
+      if (m.material instanceof PBRMaterial) {
+        sanitizeLeafMaterial(this.scene, m.material, false);
+      }
+      if (m instanceof Mesh && m.getTotalVertices() > 0) {
+        m.metadata = {
+          ...(m.metadata || {}),
+          archType: 'wall',
+          storey: 0,
+          label: m.name || displayName,
+          bakeable: true,
+        };
+        this.shadowGen.addShadowCaster(m, true);
+        this.bakeableMeshes.push(m);
+      }
+    }
+
+    // Center horizontally & rest bottom cleanly at Y = 0.00m
+    modelGroup.computeWorldMatrix(true);
+    const bounds = modelGroup.getHierarchyBoundingVectors(true);
+    const size = bounds.max.subtract(bounds.min);
+    const cx = (bounds.min.x + bounds.max.x) * 0.5;
+    const cz = (bounds.min.z + bounds.max.z) * 0.5;
+    modelGroup.position.set(-cx, -bounds.min.y, -cz);
+
+    const wM = Math.max(8, Math.round(size.x * 10) / 10);
+    const dM = Math.max(8, Math.round(size.z * 10) / 10);
+    const hM = Math.max(3.4, Math.round(size.y * 10) / 10);
+
+    // Surround imported Blender building with the Poly Haven 2K Grass PBR ground plane cleanly at Y = -0.02m
+    const siteW = wM + 42;
+    const siteD = dM + 42;
+    const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
+    siteBase.position.set(0, -0.17, 0);
+    siteBase.material = this.matMgr.getMaterial('exterior_lawn');
+    siteBase.parent = root;
+    siteBase.receiveShadows = true;
+    siteBase.metadata = { archType: 'exterior', label: 'Estate Lawn (Poly Haven Grass PBR)', bakeable: false };
+    BlueprintGenerator.prepareMeshForBaking(siteBase, siteW / 3.2, siteD / 3.2);
+
+    const syntheticDesign: BlueprintDesign = {
+      id: `blender-${Date.now()}`,
+      name: `${displayName} (Blender Live Sync)`,
+      category: 'residential',
+      subtitle: `Blender PBR Building • ${wM}m × ${dM}m × ${hM}m`,
+      totalAreaSqm: Math.round(wM * dM),
+      widthM: wM,
+      depthM: dM,
+      storeyCount: 1,
+      storeyHeightM: Math.min(4.2, hM),
+      hasPool: false,
+      rooms: [
+        {
+          id: 'blender-main',
+          name: displayName,
+          storey: 0,
+          x: 0,
+          z: 0,
+          w: wM,
+          d: dM,
+          floorMaterial: 'oak_floor',
+          ceilingHeightM: hM,
+        },
+      ],
+      walls: [],
+      tourStops: [
+        { name: 'Exterior Hero View', storey: 0, pos: [wM * 0.72, 2.1, dM * 0.78], look: [0, hM * 0.35, 0] },
+        { name: 'Center Interior', storey: 0, pos: [0, 1.65, dM * 0.25], look: [0, 1.5, -dM * 0.2] },
+        { name: 'Opposite Facade', storey: 0, pos: [-wM * 0.72, 2.1, -dM * 0.75], look: [0, hM * 0.35, 0] },
+      ],
+    };
+    this.activeDesign = syntheticDesign;
+
+    return {
+      root,
+      storeyNodes: this.storeyNodes,
+      storeyRoofMeshes: this.storeyRoofMeshes,
+      bakeableMeshes: this.bakeableMeshes,
+      roofMeshes: this.roofMeshes,
+      doors: this.interactiveDoors,
+      blueprint: syntheticDesign,
+    };
   }
 
   public updateInteractiveDoors(dt: number): void {

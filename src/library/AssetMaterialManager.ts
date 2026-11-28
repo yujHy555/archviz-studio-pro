@@ -878,6 +878,24 @@ export class AssetMaterialManager {
     return out;
   }
 
+  public registerRemoteBlenderModel(url: string, name: string): ModelLibraryItem {
+    const id = `blender_${Date.now()}`;
+    const lastSlash = url.lastIndexOf('/');
+    const rootUrl = lastSlash >= 0 ? url.slice(0, lastSlash + 1) : '/';
+    const fileName = lastSlash >= 0 ? url.slice(lastSlash + 1) : url;
+    const item: ModelLibraryItem = {
+      id,
+      name: `${name} (Blender)`,
+      category: 'Living',
+      rootUrl,
+      fileName,
+      thumb: '/assets/textures/arch_concrete/diffuse.jpg',
+      defaultScale: 1.0,
+    };
+    this.models.unshift(item);
+    return item;
+  }
+
   public async importCustomModelFile(
     file: File,
     dropPos: Vector3,

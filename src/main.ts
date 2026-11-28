@@ -35,6 +35,8 @@ import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
+import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
+import { TourMinimap } from './viewport/TourMinimap';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
@@ -54,7 +56,11 @@ class ArchvizStudioProApp {
   private bakingEngine: GuidedBakingEngine;
   private bpOverlay: BlueprintOverlayRenderer;
   private navGizmo: BlenderNavGizmo;
+  private surfacePlacer: InteractiveSurfacePlacer;
+  private tourMinimap: TourMinimap;
   private gizmoMgr: GizmoManager;
+  private minimapVisible = false;
+  private dragActiveName = '';
   private highlightLayer: HighlightLayer;
   private historyMgr: ProjectHistoryManager;
 
@@ -181,6 +187,17 @@ class ArchvizStudioProApp {
       document.getElementById('blenderNavGizmo') as HTMLCanvasElement,
       this.orbitCam
     );
+    this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
+    this.tourMinimap = new TourMinimap(document.getElementById('tourMinimapCanvas') as HTMLCanvasElement);
+    this.tourMinimap.onNavigate = (hit) => {
+      if (hit.kind === 'stop' && hit.stopIdx !== undefined) {
+        this.autoTourPlaying = false;
+        this.jumpToRoomStop(hit.stopIdx);
+      } else {
+        this.autoTourPlaying = false;
+        this.glideWalkCameraToPoint(hit.worldX, hit.worldZ, hit.storey, hit.label);
+      }
+    };
 
     this.gizmoMgr = new GizmoManager(this.scene);
     this.gizmoMgr.usePointerToAttachGizmos = false;
@@ -209,6 +226,7 @@ class ArchvizStudioProApp {
     this.bindViewportPointer();
     this.bindKeyboardShortcuts();
     this.bindUI();
+    this.connectBlenderLiveBridge();
     void this.bootStudio();
 
     this.engine.runRenderLoop(() => {
@@ -327,6 +345,8 @@ class ArchvizStudioProApp {
 
     this.renderStoreyControls();
     this.renderRoomQuickButtons();
+    this.tourMinimap.setDesign(design);
+    this.renderMinimapStoreyTabs();
     this.renderOutlinerTree();
     this.refreshGuidedBakingUI();
     this.syncBlueprintOverlayCanvas();
@@ -337,6 +357,216 @@ class ArchvizStudioProApp {
     if (!skipHistory) {
       this.recordUndoState();
     }
+  }
+
+  // ==================== BLENDER LIVE BRIDGE (BUILDING & MESH SYNC) ====================
+  private connectBlenderLiveBridge(): void {
+    try {
+      const es = new EventSource('/api/blender-bridge/events');
+      es.onmessage = async (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as {
+            type: string;
+            mode?: 'building' | 'mesh';
+            name?: string;
+            url?: string;
+          };
+          if (msg.type === 'import' && msg.url) {
+            const label = msg.name || 'Blender Asset';
+            if (msg.mode === 'building') {
+              await this.loadBlenderBuildingFromUrl(msg.url, label);
+            } else {
+              await this.importBlenderMeshFromUrl(msg.url, label);
+            }
+          }
+        } catch {
+          // Ignore keepalive / malformed frames
+        }
+      };
+      es.onerror = () => {
+        // Silent when running static Vercel build without local Vite middleware
+      };
+    } catch {
+      // Ignore if EventSource unsupported
+    }
+  }
+
+  private async loadBlenderBuildingFromUrl(url: string, displayName: string): Promise<void> {
+    this.clearSelection();
+    this.surfacePlacer.cancel();
+    this.updatePlacementHud(null);
+    this.matMgr.clearPlacedFurniture();
+    this.iesSystem.clear();
+    this.foliageSystem.clear();
+    this.bakingEngine.resetSteps();
+    this.meshMaterialOverrides = {};
+    this.hiddenArchMeshNames.clear();
+    this.archDefaultMaterials.clear();
+
+    this.toast(`Receiving Building "${displayName}" from Blender with all PBR materials...`);
+    const res = await this.bpGen.loadExternalBuildingGlb(url, displayName);
+    this.activeResult = res;
+    this.activeDesign = res.blueprint;
+    this.activeStorey = 'all';
+    this.explodedStoreys = false;
+
+    for (const m of res.root.getChildMeshes()) {
+      this.archDefaultMaterials.set(m.name, m.material);
+    }
+
+    const sub = document.getElementById('projectSubtitle');
+    if (sub) sub.textContent = `Project: ${res.blueprint.name} • ${res.blueprint.subtitle}`;
+
+    this.renderStoreyControls();
+    this.renderRoomQuickButtons();
+    this.tourMinimap.setDesign(res.blueprint);
+    this.renderMinimapStoreyTabs();
+    this.renderOutlinerTree();
+    this.refreshGuidedBakingUI();
+    this.syncBlueprintOverlayCanvas();
+    this.setSplitView(false);
+    this.switchToOrbit();
+    this.frameSelectionOrScene();
+    this.recordUndoState();
+    this.toast(`🏠 Imported Building "${displayName}" from Blender with all PBR materials in place!`);
+  }
+
+  private async importBlenderMeshFromUrl(url: string, displayName: string): Promise<void> {
+    const libItem = this.matMgr.registerRemoteBlenderModel(url, displayName);
+    this.renderModelLibraryUI();
+    this.activateLeftTab('models');
+    await this.beginInteractivePlacement('model', libItem.id, libItem.name);
+    this.toast(`🪑 Received "${displayName}" from Blender — move mouse onto any 3D surface & click to place! ([R] Rotate • [Esc] Cancel)`);
+  }
+
+  // ==================== INTERACTIVE 3D SURFACE PLACEMENT ====================
+  private async beginInteractivePlacement(kind: 'model' | 'ies', id: string, name: string): Promise<void> {
+    this.clearSelection();
+    if (this.splitPct > 65) this.setSplitView(false);
+    await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM);
+    this.updatePlacementHud(`📍 Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
+  }
+
+  private updatePlacementHud(html: string | null): void {
+    const pill = document.getElementById('placementHudPill');
+    if (!pill) return;
+    if (!html) {
+      pill.classList.add('hidden');
+    } else {
+      pill.innerHTML = html;
+      pill.classList.remove('hidden');
+    }
+  }
+
+  private async commitInteractivePlacement(keepPlacing: boolean): Promise<void> {
+    const active = this.surfacePlacer.active;
+    if (!active || !active.lastHitPoint) return;
+
+    const pt = active.lastHitPoint.clone();
+    const rotY = active.rotationY;
+
+    if (active.kind === 'model') {
+      const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+      const placed = await this.matMgr.spawnLibraryModel(
+        active.id,
+        pt,
+        rotY,
+        1.0,
+        s,
+        this.activeDesign.storeyHeightM
+      );
+      if (placed) {
+        this.syncBlueprintOverlayCanvas();
+        this.recordUndoState();
+        this.toast(`Placed "${active.name}" flush on ${active.lastSurfaceLabel}`);
+        if (!keepPlacing) {
+          this.surfacePlacer.cancel();
+          this.updatePlacementHud(null);
+          this.selectFurnitureItem(placed);
+        }
+      }
+    } else if (active.kind === 'ies') {
+      const spec = IES_LIGHT_LIBRARY.find((x) => x.id === active.id);
+      const iesPt = pt.clone();
+      if (spec && spec.ringPattern !== 'uplight') iesPt.y += 2.6;
+      else iesPt.y += 0.12;
+      const placed = this.iesSystem.spawnIesLight(active.id, iesPt);
+      if (placed) {
+        this.recordUndoState();
+        this.toast(`Placed IES Light "${active.name}" at ${active.lastSurfaceLabel}`);
+        if (!keepPlacing) {
+          this.surfacePlacer.cancel();
+          this.updatePlacementHud(null);
+          this.selectIesLight(placed);
+        }
+      }
+    }
+  }
+
+  // ==================== INTERACTIVE TOUR MINIMAP ====================
+  private setMinimapVisible(v: boolean): void {
+    this.minimapVisible = v;
+    this.tourMinimap.setVisible(v);
+    document.getElementById('tourMinimapDock')?.classList.toggle('hidden', !v);
+    document.getElementById('btnToggleMinimap')?.classList.toggle('active', v);
+  }
+
+  private renderMinimapStoreyTabs(): void {
+    const wrap = document.getElementById('minimapStoreyTabs');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    for (let s = 0; s < Math.max(1, this.activeDesign.storeyCount); s++) {
+      const btn = document.createElement('button');
+      btn.className = `minimap-storey-btn ${this.tourMinimap.getStorey() === s ? 'active' : ''}`;
+      btn.textContent = `L${s}`;
+      btn.addEventListener('click', () => {
+        this.tourMinimap.setStorey(s);
+        this.renderMinimapStoreyTabs();
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
+  private glideWalkCameraToPoint(worldX: number, worldZ: number, storey: number, label: string): void {
+    const layer = document.getElementById('blueprintSplitLayer');
+    if (layer && !layer.classList.contains('hidden') && this.splitPct > 55) {
+      this.setSplitView(false);
+    }
+    if (this.activeStorey !== 'all' && storey > this.activeStorey) {
+      this.setActiveStorey('all');
+    }
+
+    const eyeY = storey * this.activeDesign.storeyHeightM + 1.65;
+    const endPos = new Vector3(worldX, eyeY, worldZ);
+    // Aim gently toward the building center so user always faces into the room!
+    const lookTarget = new Vector3(0, eyeY - 0.15, 0);
+    if (Vector3.Distance(endPos, lookTarget) < 1.2) {
+      lookTarget.set(worldX, eyeY - 0.1, worldZ - 4.0);
+    }
+
+    const startPos =
+      this.scene.activeCamera === this.walkCam
+        ? this.walkCam.position.clone()
+        : this.orbitCam.position.clone();
+    const startLook =
+      this.scene.activeCamera === this.walkCam
+        ? this.walkCam.getTarget().clone()
+        : this.orbitCam.getTarget().clone();
+
+    this.orbitCam.detachControl();
+    this.scene.activeCamera = this.walkCam;
+    this.walkCam.attachControl(this.canvas, true);
+    this.walkCam.position.copyFrom(startPos);
+    this.walkCam.setTarget(startLook);
+
+    this.camGlide = { startPos, endPos, startLook, endLook: lookTarget, t: 0, dur: 0.55 };
+    this.tourMinimap.setStorey(storey);
+    this.renderMinimapStoreyTabs();
+    this.setMinimapVisible(true);
+
+    document.getElementById('btnCamWalk')?.classList.add('active');
+    document.getElementById('btnCamOrbit')?.classList.remove('active');
+    this.toast(`🗺 Minimap → ${label} (WASD walk • [Z] open/close doors)`);
   }
 
   // ==================== PROJECT FILE SYSTEM & UNDO / REDO ====================
@@ -922,20 +1152,19 @@ class ArchvizStudioProApp {
         </div>
       `;
       card.addEventListener('dragstart', (e) => {
+        this.dragActiveName = spec.name;
         e.dataTransfer?.setData(
           'application/x-archviz',
           JSON.stringify({ type: 'ies', id: spec.id, name: spec.name })
         );
       });
+      card.addEventListener('dragend', () => {
+        this.dragActiveName = '';
+        this.surfacePlacer.hideDragReticle();
+        this.updatePlacementHud(null);
+      });
       card.addEventListener('click', () => {
-        const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
-        const y = s * this.activeDesign.storeyHeightM + (spec.ringPattern === 'uplight' ? 0.2 : 2.95);
-        const placed = this.iesSystem.spawnIesLight(spec.id, new Vector3(0, y, 2.0));
-        if (placed) {
-          this.selectIesLight(placed);
-          this.recordUndoState();
-          this.toast(`Placed IES Luminaire "${spec.name}" — Move with [W] or tune Lumens/Kelvin on right!`);
-        }
+        void this.beginInteractivePlacement('ies', spec.id, spec.name);
       });
       wrap.appendChild(card);
     }
@@ -998,32 +1227,19 @@ class ArchvizStudioProApp {
         <div class="asset-meta"><div class="asset-title">${m.name}</div></div>
       `;
       card.addEventListener('dragstart', (e) => {
+        this.dragActiveName = m.name;
         e.dataTransfer?.setData(
           'application/x-archviz',
           JSON.stringify({ type: 'model', id: m.id, name: m.name })
         );
       });
-      card.addEventListener('click', async () => {
-        const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
-        const y = m.category === 'Trees' ? -0.2 : s * this.activeDesign.storeyHeightM + 0.09;
-        const pos =
-          m.category === 'Trees'
-            ? new Vector3(this.activeDesign.widthM * 0.5 + 4.5, y, this.activeDesign.depthM * 0.5 + 3.0)
-            : new Vector3(0, y, 2.2);
-        const spawned = await this.matMgr.spawnLibraryModel(
-          m.id,
-          pos,
-          0,
-          1.0,
-          m.category === 'Trees' ? 0 : s,
-          this.activeDesign.storeyHeightM
-        );
-        if (spawned) {
-          this.selectFurnitureItem(spawned);
-          this.syncBlueprintOverlayCanvas();
-          this.recordUndoState();
-          this.toast(`Placed ${m.name} — Move [W], Rotate [E], Scale [R], or Delete!`);
-        }
+      card.addEventListener('dragend', () => {
+        this.dragActiveName = '';
+        this.surfacePlacer.hideDragReticle();
+        this.updatePlacementHud(null);
+      });
+      card.addEventListener('click', () => {
+        void this.beginInteractivePlacement('model', m.id, m.name);
       });
       grid.appendChild(card);
     }
@@ -1262,7 +1478,11 @@ class ArchvizStudioProApp {
     document.querySelectorAll<HTMLButtonElement>('#roomQuickButtons .cam-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.stopIdx === String(idx));
     });
-    this.toast(`Camera → ${stop.name} (WASD to walk, mouse to look)`);
+    this.tourMinimap.setStorey(targetStorey);
+    this.tourMinimap.setActiveStop(idx);
+    this.renderMinimapStoreyTabs();
+    this.setMinimapVisible(true);
+    this.toast(`Camera → ${stop.name} (WASD walk • [Z] open/close doors • Click Minimap to jump anywhere!)`);
   }
 
   private refreshGuidedBakingUI(): void {
@@ -1395,23 +1615,44 @@ class ArchvizStudioProApp {
 
     stage.addEventListener('dragover', (e) => {
       e.preventDefault();
-      dropInd.classList.remove('hidden');
+      const rect = this.canvas.getBoundingClientRect();
+      const hit = this.surfacePlacer.showDragReticleAt(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        this.snapEnabled,
+        this.snapGridM
+      );
+      if (hit) {
+        dropInd.classList.add('hidden');
+        this.updatePlacementHud(
+          `📍 Drop <strong>${this.dragActiveName || 'Asset'}</strong> onto <strong>${hit.surfaceLabel}</strong> (X: ${hit.point.x.toFixed(2)}m, Y: ${hit.point.y.toFixed(2)}m, Z: ${hit.point.z.toFixed(2)}m)`
+        );
+      } else {
+        dropInd.classList.remove('hidden');
+      }
     });
-    stage.addEventListener('dragleave', () => {
-      dropInd.classList.add('hidden');
+    stage.addEventListener('dragleave', (e) => {
+      if (!stage.contains(e.relatedTarget as globalThis.Node | null)) {
+        dropInd.classList.add('hidden');
+        this.surfacePlacer.hideDragReticle();
+        this.updatePlacementHud(null);
+      }
     });
     stage.addEventListener('drop', async (e) => {
       e.preventDefault();
       dropInd.classList.add('hidden');
+      this.surfacePlacer.hideDragReticle();
+      this.updatePlacementHud(null);
+      this.dragActiveName = '';
       const raw = e.dataTransfer?.getData('application/x-archviz');
       if (!raw) return;
 
       const payload = JSON.parse(raw) as { type: 'material' | 'model' | 'ies'; id: string; name: string };
       const rect = this.canvas.getBoundingClientRect();
-      const pick = this.scene.pick(e.clientX - rect.left, e.clientY - rect.top);
+      const pick = this.surfacePlacer.pickSurface(e.clientX - rect.left, e.clientY - rect.top);
 
       if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {
-        this.toast('Drop directly onto a 3D wall, floor, ceiling, or exterior surface!');
+        this.toast('Drop directly onto a 3D wall, floor, desk, table, patio, or lawn surface!');
         return;
       }
 
@@ -1463,6 +1704,37 @@ class ArchvizStudioProApp {
 
   private bindViewportPointer(): void {
     this.scene.onPointerObservable.add((info) => {
+      // Live 3D Ghost Surface Tracking while in Interactive Placement Mode!
+      if (info.type === PointerEventTypes.POINTERMOVE && this.surfacePlacer.isPlacing()) {
+        const hit = this.surfacePlacer.updateAtPointer(
+          this.scene.pointerX,
+          this.scene.pointerY,
+          this.snapEnabled,
+          this.snapGridM,
+          info.event.shiftKey
+        );
+        const act = this.surfacePlacer.active;
+        if (act && hit) {
+          const deg = Math.round(((act.rotationY * 180) / Math.PI + 360) % 360);
+          this.updatePlacementHud(
+            `📍 <strong>${act.name}</strong> → <strong>${hit.surfaceLabel}</strong> (Y: ${hit.point.y.toFixed(2)}m • ${deg}°) • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Done`
+          );
+        }
+        return;
+      }
+
+      if (info.type === PointerEventTypes.POINTERDOWN && this.surfacePlacer.isPlacing()) {
+        if (info.event.button === 2) {
+          // Right-click while placing rotates preview 45° cleanly!
+          this.surfacePlacer.rotateStep(Math.PI * 0.25);
+          return;
+        }
+        if (info.event.button === 0) {
+          this.pointerDownPos = { x: this.scene.pointerX, y: this.scene.pointerY };
+          return;
+        }
+      }
+
       if (info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
         this.pointerDownPos = { x: this.scene.pointerX, y: this.scene.pointerY };
         return;
@@ -1476,6 +1748,12 @@ class ArchvizStudioProApp {
       const dy = this.scene.pointerY - this.pointerDownPos.y;
       this.pointerDownPos = null;
       if (Math.hypot(dx, dy) > 5 || this.customPanning) return;
+
+      // Commit interactive surface placement on clean left-click!
+      if (this.surfacePlacer.isPlacing()) {
+        void this.commitInteractivePlacement(info.event.shiftKey);
+        return;
+      }
 
       const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
       if (!pick || !pick.hit || !pick.pickedPoint || !pick.pickedMesh) {
@@ -1561,6 +1839,17 @@ class ArchvizStudioProApp {
       }
 
       const key = e.key.toLowerCase();
+      if (key === 'escape' && this.surfacePlacer.isPlacing()) {
+        this.surfacePlacer.cancel();
+        this.updatePlacementHud(null);
+        this.toast('Exited Interactive Surface Placement Mode');
+        return;
+      }
+      if (key === 'r' && this.surfacePlacer.isPlacing()) {
+        e.preventDefault();
+        this.surfacePlacer.rotateStep(Math.PI * 0.25);
+        return;
+      }
       if (key === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         // Open / close nearest interactive door (works in Walk / Tour mode AND whenever near a door!)
         const camPos =
@@ -1731,6 +2020,17 @@ class ArchvizStudioProApp {
       this.walkCam.position.copyFrom(Vector3.Lerp(p0, p1, s));
       this.walkCam.setTarget(Vector3.Lerp(l0, l1, s));
     }
+
+    // Live 60 FPS Tour Minimap radar render (camera position + FOV viewing cone + clickable POIs!)
+    if (this.minimapVisible) {
+      const camPos =
+        this.scene.activeCamera === this.walkCam ? this.walkCam.position : this.orbitCam.position;
+      const camFwd =
+        this.scene.activeCamera === this.walkCam
+          ? this.walkCam.getDirection(Vector3.Forward())
+          : this.orbitCam.getTarget().subtract(this.orbitCam.position).normalize();
+      this.tourMinimap.render(camPos, camFwd, this.matMgr.placedModels);
+    }
   }
 
   private bindUI(): void {
@@ -1833,6 +2133,22 @@ class ArchvizStudioProApp {
         this.toast(`CAD DXF Error: ${err?.message || 'Invalid ASCII DXF'}`);
       }
       dxfInput.value = '';
+    });
+
+    // Offline / Direct Blender Full Building .GLB Import (works on Vercel & localhost!)
+    const buildingGlbInput = document.getElementById('buildingGlbUploadInput') as HTMLInputElement | null;
+    buildingGlbInput?.addEventListener('change', async () => {
+      const f = buildingGlbInput.files?.[0];
+      if (!f) return;
+      const objUrl = URL.createObjectURL(f);
+      try {
+        await this.loadBlenderBuildingFromUrl(objUrl, f.name.replace(/\.[^.]+$/, ''));
+      } catch (err: any) {
+        this.toast(`Building GLB Import Error: ${err?.message || 'Invalid GLB file'}`);
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
+      }
+      buildingGlbInput.value = '';
     });
 
     const customInput = document.getElementById('customModelUploadInput') as HTMLInputElement;
@@ -2148,11 +2464,17 @@ class ArchvizStudioProApp {
     });
     document.getElementById('btnSelDelete')?.addEventListener('click', () => this.deleteSelected());
 
-    // Bottom Camera Controls
+    // Bottom Camera Controls & Interactive Tour Minimap
     document.getElementById('btnCamOrbit')?.addEventListener('click', () => this.switchToOrbit());
     document.getElementById('btnCamWalk')?.addEventListener('click', () => {
       this.autoTourPlaying = false;
       this.jumpToRoomStop(0);
+    });
+    document.getElementById('btnToggleMinimap')?.addEventListener('click', () => {
+      this.setMinimapVisible(!this.minimapVisible);
+    });
+    document.getElementById('btnCloseMinimap')?.addEventListener('click', () => {
+      this.setMinimapVisible(false);
     });
     document.getElementById('btnTourPlayPause')?.addEventListener('click', () => {
       this.autoTourPlaying = !this.autoTourPlaying;
@@ -2161,6 +2483,7 @@ class ArchvizStudioProApp {
         this.orbitCam.detachControl();
         this.scene.activeCamera = this.walkCam;
         this.walkCam.attachControl(this.canvas, true);
+        this.setMinimapVisible(true);
       }
       const btn = document.getElementById('btnTourPlayPause');
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';

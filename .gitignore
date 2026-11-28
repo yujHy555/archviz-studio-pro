@@ -4,3 +4,5 @@ dist
 .DS_Store
 *.log
 .tmp_trees/
+
+public/assets/blender_imports/

@@ -82,10 +82,23 @@
           + CAD (.DXF)
           <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
         </label>
-        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp, or Chocofur (.GLB/.GLTF/.OBJ)">
-          + Import GLB/OBJ
+        <label class="chip-btn file-chip" for="buildingGlbUploadInput" title="Import a full Building (.GLB) from Blender with all PBR materials">
+          + Building (.GLB)
+          <input id="buildingGlbUploadInput" type="file" accept=".glb,.gltf" class="hidden" />
+        </label>
+        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp, Blender, or Chocofur (.GLB/.GLTF/.OBJ)">
+          + Import Mesh
           <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj" class="hidden" />
         </label>
+        <a
+          id="btnDownloadBlenderAddon"
+          href="/downloads/archviz_studio_pro_bridge.py"
+          download="archviz_studio_pro_bridge.py"
+          class="chip-btn accent-cyan"
+          title="Download Blender 3.6–5.0 Add-on (Install via Blender → Edit → Preferences → Add-ons → Install)"
+        >
+          ⬇ Blender Add-on
+        </a>
       </div>
 
       <div class="sub-group">
@@ -257,6 +270,24 @@
           <button id="btnSelDelete" class="sel-btn danger">Delete</button>
         </div>
 
+        <!-- LIVE 3D SURFACE PLACEMENT HUD -->
+        <div id="placementHudPill" class="placement-hud-pill hidden">
+          📍 Placing on Surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel
+        </div>
+
+        <!-- INTERACTIVE TOUR MODE FLOORPLAN MINIMAP (CLICK ANY POI OR FLOOR SPOT TO GO THERE!) -->
+        <div id="tourMinimapDock" class="tour-minimap-dock hidden">
+          <div class="minimap-header">
+            <span class="minimap-title">🗺 TOUR MINIMAP</span>
+            <div id="minimapStoreyTabs" class="minimap-storey-tabs"></div>
+            <button id="btnCloseMinimap" class="minimap-close" title="Hide Minimap">✕</button>
+          </div>
+          <canvas id="tourMinimapCanvas" width="236" height="196"></canvas>
+          <div class="minimap-footer">
+            Click any <strong>gold POI pin</strong> or <strong>any floor area</strong> to teleport
+          </div>
+        </div>
+
         <div id="doorPromptPill" class="door-prompt-pill hidden">
           🚪 Press <strong>[Z]</strong> to Open Door
         </div>
@@ -270,6 +301,7 @@
             <button id="btnTourPlayPause" class="cam-btn primary">▶ Auto Tour</button>
             <button id="btnCamOrbit" class="cam-btn active">Orbit</button>
             <button id="btnCamWalk" class="cam-btn">WASD Walk</button>
+            <button id="btnToggleMinimap" class="cam-btn" title="Toggle Interactive Tour Minimap">🗺 Minimap</button>
           </div>
           <div id="roomQuickButtons" class="room-pills"></div>
         </div>
