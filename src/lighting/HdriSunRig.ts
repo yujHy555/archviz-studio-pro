@@ -101,6 +101,8 @@ export class HdriSunRig {
     sg.contactHardeningLightSizeUVRatio = 0.045;
     sg.bias = this.shadowBias;
     sg.normalBias = 0.015;
+    sg.transparencyShadow = true; // Cast crisp lacy leaf-cutout shadows from alpha foliage!
+    sg.enableSoftTransparentShadow = true;
     sg.setDarkness(this.shadowDarkness);
     return sg;
   }

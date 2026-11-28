@@ -296,13 +296,33 @@ export class AssetMaterialManager {
         if (!m.parent) m.parent = container;
         m.receiveShadows = true;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: spec.name };
-        // Ensure crisp alpha-test botanical foliage on real baked plants & trees
+        // Convert glTF ALPHABLEND leaf cards -> crisp ALPHATEST + two-sided sunlit foliage!
         if (m.material instanceof PBRMaterial) {
-          if (spec.category === 'Plants' || spec.category === 'Trees') {
+          const lname = m.material.name.toLowerCase();
+          const hasAlphaMode =
+            m.material.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST ||
+            m.material.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND ||
+            m.material.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND;
+
+          const isFoliageMat =
+            (spec.category === 'Plants' || spec.category === 'Trees') &&
+            !lname.includes('pot') &&
+            !lname.includes('ceramic') &&
+            !lname.includes('soil') &&
+            !lname.includes('bark') &&
+            !lname.includes('trunk') &&
+            !lname.includes('branch') &&
+            !lname.includes('boulder');
+
+          if (isFoliageMat || hasAlphaMode) {
             m.material.backFaceCulling = false;
-            if (m.material.albedoTexture && m.material.albedoTexture.hasAlpha) {
+            m.material.twoSidedLighting = true;
+            if (hasAlphaMode && m.material.albedoTexture) {
+              m.material.albedoTexture.hasAlpha = true;
+              m.material.useAlphaFromAlbedoTexture = true;
               m.material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-              m.material.alphaCutOff = 0.4;
+              m.material.alphaCutOff = 0.45;
+              m.material.needDepthPrePass = false;
             }
           }
         }
