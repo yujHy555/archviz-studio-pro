@@ -202,10 +202,14 @@ export class InteractiveSurfacePlacer {
       this.ghostItem.root.setEnabled(true);
       this.ghostItem.root.rotation.y = this.active?.rotationY ?? 0;
       this.ghostItem.root.position.set(0, 0, 0);
-      this.ghostItem.root.computeWorldMatrix(true);
-      const b = this.ghostItem.root.getHierarchyBoundingVectors(true);
+      const b = AssetMaterialManager.computeAccurateBounds(this.ghostItem.root);
       const minY = Number.isFinite(b.min.y) ? b.min.y : 0;
-      this.ghostItem.root.position.set(pt.x, pt.y - minY + 0.002, pt.z);
+      const cx =
+        Number.isFinite(b.min.x) && Number.isFinite(b.max.x) ? (b.min.x + b.max.x) * 0.5 : 0;
+      const cz =
+        Number.isFinite(b.min.z) && Number.isFinite(b.max.z) ? (b.min.z + b.max.z) * 0.5 : 0;
+      this.ghostItem.root.position.set(pt.x - cx, pt.y - minY + 0.002, pt.z - cz);
+      AssetMaterialManager.computeAccurateBounds(this.ghostItem.root);
     }
 
     return { point: pt, surfaceLabel };

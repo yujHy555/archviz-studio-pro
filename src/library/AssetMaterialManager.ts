@@ -398,6 +398,23 @@ export class AssetMaterialManager {
     return p;
   }
 
+  /**
+   * Forces a complete recursive world-matrix & bounding-info refresh across every descendant node/mesh
+   * so newly instantiated glTF/GLB models (including remote 3D Warehouse models) NEVER return stale bounds!
+   */
+  public static computeAccurateBounds(root: TransformNode): { min: Vector3; max: Vector3 } {
+    root.computeWorldMatrix(true);
+    for (const d of root.getDescendants(false)) {
+      if (d instanceof TransformNode || d instanceof AbstractMesh) {
+        d.computeWorldMatrix(true);
+      }
+      if (d instanceof AbstractMesh) {
+        d.getBoundingInfo().update(d.computeWorldMatrix(true));
+      }
+    }
+    return root.getHierarchyBoundingVectors(true);
+  }
+
   public async spawnLibraryModel(
     modelId: string,
     worldPos: Vector3,
@@ -434,10 +451,14 @@ export class AssetMaterialManager {
       });
       for (const rn of inst.rootNodes) {
         rn.parent = container;
+        rn.setEnabled(true);
         rn.metadata = { ...(rn.metadata || {}), furnitureUid: uid, label: spec.name };
       }
+      container.setEnabled(true);
       const childMeshes = container.getChildMeshes(false);
       for (const m of childMeshes) {
+        m.setEnabled(true);
+        m.isVisible = true;
         m.receiveShadows = true;
         m.isPickable = true;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: spec.name };
@@ -445,12 +466,11 @@ export class AssetMaterialManager {
         meshes.push(m);
       }
 
-      // Auto-normalize real-world metric dimensions so ZERO models (local or 3D Warehouse!) are ever miscaled!
+      // Auto-normalize real-world metric dimensions using freshly computed recursive bounds!
       container.scaling.setAll(1.0);
       container.rotation.setAll(0);
       container.position.setAll(0);
-      container.computeWorldMatrix(true);
-      const rawBounds = container.getHierarchyBoundingVectors(true);
+      const rawBounds = AssetMaterialManager.computeAccurateBounds(container);
       const rawSize = rawBounds.max.subtract(rawBounds.min);
       const rawMaxSpan = Math.max(rawSize.x, rawSize.y, rawSize.z);
       const targetSpan = TARGET_MAX_SPAN_M[spec.id];
@@ -468,12 +488,21 @@ export class AssetMaterialManager {
 
     container.rotation.y = rotationY;
     container.position.set(0, 0, 0);
-    container.computeWorldMatrix(true);
 
-    const bounds = container.getHierarchyBoundingVectors(true);
+    // Compute exact post-scale, post-rotation world bounds and center X/Z + ground minY flush to worldPos!
+    const bounds = AssetMaterialManager.computeAccurateBounds(container);
     const minY = Number.isFinite(bounds.min.y) ? bounds.min.y : 0;
+    const centerX =
+      Number.isFinite(bounds.min.x) && Number.isFinite(bounds.max.x)
+        ? (bounds.min.x + bounds.max.x) * 0.5
+        : 0;
+    const centerZ =
+      Number.isFinite(bounds.min.z) && Number.isFinite(bounds.max.z)
+        ? (bounds.min.z + bounds.max.z) * 0.5
+        : 0;
     const yOffset = worldPos.y - minY;
-    container.position.set(worldPos.x, yOffset, worldPos.z);
+    container.position.set(worldPos.x - centerX, yOffset, worldPos.z - centerZ);
+    AssetMaterialManager.computeAccurateBounds(container);
 
     const baseFloorY = storey * storeyHeightM;
     const item: PlacedFurnitureItem = {
@@ -1264,10 +1293,10 @@ export class AssetMaterialManager {
         { id: 'dining_chair_02', pos: [4.85, 0.09, 4.55], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 3.55], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 4.55], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        // Outdoor Pool Patio: Dining Set + Cantilever Umbrella + 1 Posed Archviz 3D Person!
+        // Outdoor Pool Patio: Dining Set + Cantilever Umbrella + Real 3D Person Standing Outside!
         { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
         { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'archviz_person', pos: [-1.6, 0.03, 8.3], rot: Math.PI * 0.85, scale: 1.0, s: 0 },
+        { id: 'archviz_person', pos: [-1.2, 0.03, 8.8], rot: Math.PI * 0.12, scale: 1.0, s: 0 },
         // Bedrooms (User's Exact Dimanche Low-Poly Bed GLB!) & Executive Study
         { id: 'dimanche_bed', pos: [-5.5, 0.09, -4.9], rot: 0, scale: 1.0, s: 0 },
         { id: 'dimanche_bed', pos: [1.0, 0.09, -4.9], rot: 0, scale: 0.9, s: 0 },
@@ -1298,10 +1327,10 @@ export class AssetMaterialManager {
         { id: 'dining_chair_02', pos: [4.85, 0.09, 4.45], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 3.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 4.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        // Outdoor Patio: Dining Set + Cantilever Umbrella + 1 Posed Archviz 3D Person!
+        // Outdoor Patio: Dining Set + Cantilever Umbrella + Real 3D Person Standing Outside!
         { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
         { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'archviz_person', pos: [-1.4, 0.03, 8.2], rot: Math.PI * 0.85, scale: 1.0, s: 0 },
+        { id: 'archviz_person', pos: [-1.2, 0.03, 8.8], rot: Math.PI * 0.12, scale: 1.0, s: 0 },
         // L0 Guest Suite (User's Exact Dimanche Bed!) & Executive Study
         { id: 'dimanche_bed', pos: [-5.2, 0.09, -4.8], rot: 0, scale: 0.92, s: 0 },
         { id: 'metal_office_desk', pos: [5.2, 0.09, -4.5], rot: 0, scale: 1.0, s: 0, tag: 'ds_desk' },

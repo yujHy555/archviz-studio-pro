@@ -198,7 +198,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
       heightM: 3.6,
       material: 'arch_concrete',
       isExterior: true,
-      openings: [{ tStart: 0.45, tEnd: 0.58, sillM: 0.0, topM: 2.5, kind: 'door' }],
+      openings: [{ tStart: 0.72, tEnd: 0.84, sillM: 0.0, topM: 2.5, kind: 'door' }],
     },
     {
       id: 'int-spine-wall',
@@ -448,7 +448,7 @@ export const RESIDENTIAL_4BED_DOUBLE_BLUEPRINT: BlueprintDesign = {
       heightM: 3.4,
       material: 'arch_concrete',
       isExterior: true,
-      openings: [{ tStart: 0.28, tEnd: 0.42, sillM: 0.0, topM: 2.5, kind: 'door' }],
+      openings: [{ tStart: 0.72, tEnd: 0.84, sillM: 0.0, topM: 2.5, kind: 'door' }],
     },
     {
       id: 'ds0-spine',
