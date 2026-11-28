@@ -7,10 +7,22 @@ import {
   Color3,
   ShadowGenerator,
   VertexBuffer,
+  Vector3,
 } from '@babylonjs/core';
 import { BlueprintDesign, WallSegmentSpec } from './BlueprintSchema';
 import { AssetMaterialManager } from '../library/AssetMaterialManager';
-import { ExteriorFoliageSystem } from '../environment/ExteriorFoliageSystem';
+
+export interface InteractiveDoorHandle {
+  id: string;
+  label: string;
+  kind: 'hinged' | 'slider';
+  pivot: TransformNode;
+  closedValue: number;
+  openValue: number;
+  currentValue: number;
+  targetValue: number;
+  isOpen: boolean;
+}
 
 export interface GeneratedArchResult {
   root: TransformNode;
@@ -18,6 +30,7 @@ export interface GeneratedArchResult {
   storeyRoofMeshes: Map<number, Mesh[]>;
   bakeableMeshes: Mesh[];
   roofMeshes: Mesh[];
+  doors: InteractiveDoorHandle[];
   blueprint: BlueprintDesign;
 }
 
@@ -38,13 +51,13 @@ export class BlueprintGenerator {
   public storeyRoofMeshes = new Map<number, Mesh[]>();
   public bakeableMeshes: Mesh[] = [];
   public roofMeshes: Mesh[] = [];
+  public interactiveDoors: InteractiveDoorHandle[] = [];
   private activeDesign: BlueprintDesign | null = null;
 
   private glassMat: PBRMaterial;
   private mullionMat: PBRMaterial;
   private poolWaterMat: PBRMaterial;
   private poolBedMat: PBRMaterial;
-  private aaaLawnMat: PBRMaterial;
 
   private activeStorey: number | 'all' = 'all';
   private dollhouseActive = false;
@@ -77,8 +90,6 @@ export class BlueprintGenerator {
     this.poolBedMat.albedoColor = new Color3(0.05, 0.22, 0.3);
     this.poolBedMat.metallic = 0.02;
     this.poolBedMat.roughness = 0.5;
-
-    this.aaaLawnMat = ExteriorFoliageSystem.createSeamlessAaaLawnMaterial(scene);
   }
 
   public setShadowGenerator(sg: ShadowGenerator): void {
@@ -95,6 +106,7 @@ export class BlueprintGenerator {
     this.storeyRoofMeshes.clear();
     this.bakeableMeshes = [];
     this.roofMeshes = [];
+    this.interactiveDoors = [];
   }
 
   public static prepareMeshForBaking(mesh: Mesh, uvScaleX = 1, uvScaleY = 1): void {
@@ -154,15 +166,16 @@ export class BlueprintGenerator {
     const plinthNorthZ = fpCz + fpD * 0.5;
 
     // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO Z-FIGHTING!)
+    // Real Poly Haven (HDRI Haven) 2K Grass PBR Material (Diffuse + Normal + Roughness)
     const siteW = design.widthM + 42;
     const siteD = design.depthM + 44;
     const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
     siteBase.position.set(0, -0.35, 1.5); // Top strictly at Y = -0.20m
-    siteBase.material = this.aaaLawnMat;
+    siteBase.material = this.matMgr.getMaterial('exterior_lawn');
     siteBase.parent = root;
     siteBase.receiveShadows = true;
-    siteBase.metadata = { archType: 'exterior', label: 'Mown Estate Lawn', bakeable: false };
-    BlueprintGenerator.prepareMeshForBaking(siteBase, 1.0, 1.0);
+    siteBase.metadata = { archType: 'exterior', label: 'Estate Lawn (Poly Haven Grass PBR)', bakeable: false };
+    BlueprintGenerator.prepareMeshForBaking(siteBase, siteW / 3.2, siteD / 3.2);
 
     const stoneApron = MeshBuilder.CreateBox(
       'Exterior_Stone_Perimeter_Apron',
@@ -345,6 +358,7 @@ export class BlueprintGenerator {
       storeyRoofMeshes: this.storeyRoofMeshes,
       bakeableMeshes: this.bakeableMeshes,
       roofMeshes: this.roofMeshes,
+      doors: this.interactiveDoors,
       blueprint: design,
     };
   }
@@ -430,23 +444,72 @@ export class BlueprintGenerator {
       if (op.sillM > 0.04) spawnSolidSegment(opStart, opEnd, 0, op.sillM, `sill_${idx}`);
       if (opTop < safeWallH - 0.04) spawnSolidSegment(opStart, opEnd, opTop, safeWallH, `head_${idx}`);
 
-      // Inset glazing & mullions cleanly by 1cm from wall edges -> ZERO coplanar mullion Z-fighting!
+      // Inset glazing, mullions, AND Interactive Hinged/Sliding Doors cleanly -> ZERO Z-fighting!
       const opW = opEnd - opStart;
       const opH = opTop - op.sillM;
-      if (opW > 0.3 && opH > 0.3 && (op.kind === 'window' || op.kind === 'glass_slider')) {
-        const inset = 0.012;
-        const mDepth = wall.thicknessM * 0.5;
+      const inset = 0.012;
+      const mDepth = wall.thicknessM * 0.5;
 
-        const glass = MeshBuilder.CreateBox(
-          `Glazing_${wall.id}_${idx}`,
-          { width: Math.max(0.1, opW - 0.14), height: Math.max(0.1, opH - 0.14), depth: 0.025 },
-          this.scene
-        );
-        glass.position.set(opStart + opW * 0.5, op.sillM + opH * 0.5, 0);
-        glass.material = this.glassMat;
-        glass.parent = holder;
-        glass.isPickable = false;
+      if (opW > 0.3 && opH > 0.3 && op.kind === 'door') {
+        // Architectural Door Frame (charcoal aluminum jambs + header)
+        const jambL = MeshBuilder.CreateBox(`DoorJambL_${wall.id}_${idx}`, { width: 0.045, height: opH - inset, depth: wall.thicknessM * 0.92 }, this.scene);
+        jambL.position.set(opStart + 0.025, op.sillM + (opH - inset) * 0.5, 0);
+        jambL.material = this.mullionMat;
+        jambL.parent = holder;
 
+        const jambR = MeshBuilder.CreateBox(`DoorJambR_${wall.id}_${idx}`, { width: 0.045, height: opH - inset, depth: wall.thicknessM * 0.92 }, this.scene);
+        jambR.position.set(opEnd - 0.025, op.sillM + (opH - inset) * 0.5, 0);
+        jambR.material = this.mullionMat;
+        jambR.parent = holder;
+
+        const header = MeshBuilder.CreateBox(`DoorHead_${wall.id}_${idx}`, { width: opW - inset * 2, height: 0.05, depth: wall.thicknessM * 0.92 }, this.scene);
+        header.position.set(opStart + opW * 0.5, opTop - 0.032, 0);
+        header.material = this.mullionMat;
+        header.parent = holder;
+
+        // Interactive Hinged Architectural Oak Door Leaf + Brushed Bronze Lever Handles
+        const leafW = Math.max(0.45, opW - 0.1);
+        const leafH = Math.max(1.8, opH - 0.07);
+        const hingePivot = new TransformNode(`DoorHinge_${wall.id}_${idx}`, this.scene);
+        hingePivot.position.set(opStart + 0.05, op.sillM + 0.015, 0);
+        hingePivot.parent = holder;
+
+        const doorId = `door_${wall.id}_${idx}`;
+        const doorLabel = `L${storey} ${wall.isExterior ? 'Entrance' : 'Interior'} Door`;
+        const leaf = MeshBuilder.CreateBox(`DoorLeaf_${wall.id}_${idx}`, { width: leafW, height: leafH, depth: 0.046 }, this.scene);
+        leaf.position.set(leafW * 0.5, leafH * 0.5, 0);
+        leaf.material = this.matMgr.getMaterial('oak_floor');
+        leaf.parent = hingePivot;
+        leaf.receiveShadows = true;
+        leaf.metadata = { archType: 'door', doorId, storey, label: doorLabel };
+        BlueprintGenerator.prepareMeshForBaking(leaf, 0.8, 1.8);
+        this.shadowGen.addShadowCaster(leaf, false);
+
+        const bronzeMat = this.matMgr.getMaterial('brushed_bronze');
+        for (const side of [-1, 1]) {
+          const handle = MeshBuilder.CreateBox(
+            `DoorHandle_${wall.id}_${idx}_${side}`,
+            { width: 0.14, height: 0.025, depth: 0.038 },
+            this.scene
+          );
+          handle.position.set(leafW - 0.12, 1.02, side * 0.042);
+          handle.material = bronzeMat;
+          handle.parent = hingePivot;
+          handle.metadata = { archType: 'door', doorId, storey, label: doorLabel };
+        }
+
+        this.interactiveDoors.push({
+          id: doorId,
+          label: doorLabel,
+          kind: 'hinged',
+          pivot: hingePivot,
+          closedValue: 0,
+          openValue: Math.PI * 0.48,
+          currentValue: 0,
+          targetValue: 0,
+          isOpen: false,
+        });
+      } else if (opW > 0.3 && opH > 0.3 && (op.kind === 'window' || op.kind === 'glass_slider')) {
         const frameTop = MeshBuilder.CreateBox(`MullionTop_${wall.id}_${idx}`, { width: opW - inset * 2, height: 0.055, depth: mDepth }, this.scene);
         frameTop.position.set(opStart + opW * 0.5, opTop - 0.036, 0);
         frameTop.material = this.mullionMat;
@@ -457,20 +520,136 @@ export class BlueprintGenerator {
         frameBot.material = this.mullionMat;
         frameBot.parent = holder;
 
-        const panelCount = Math.max(1, Math.round(opW / 2.2));
-        for (let p = 0; p <= panelCount; p++) {
-          const frac = p / panelCount;
-          const mx = opStart + inset + 0.025 + frac * Math.max(0.05, opW - inset * 2 - 0.05);
-          const post = MeshBuilder.CreateBox(`MullionPost_${wall.id}_${idx}_${p}`, { width: 0.045, height: opH - 0.13, depth: mDepth }, this.scene);
-          post.position.set(mx, op.sillM + opH * 0.5, 0);
-          post.material = this.mullionMat;
-          post.parent = holder;
+        if (op.kind === 'glass_slider') {
+          // Two-panel architectural sliding glass terrace door: 1 fixed panel + 1 interactive sliding door panel!
+          const halfW = (opW - 0.12) * 0.5;
+          const paneH = Math.max(0.4, opH - 0.14);
+
+          const fixedGlass = MeshBuilder.CreateBox(
+            `GlazingFixed_${wall.id}_${idx}`,
+            { width: halfW, height: paneH, depth: 0.022 },
+            this.scene
+          );
+          fixedGlass.position.set(opStart + 0.06 + halfW * 0.5, op.sillM + opH * 0.5, -0.025);
+          fixedGlass.material = this.glassMat;
+          fixedGlass.parent = holder;
+          fixedGlass.isPickable = false;
+
+          const sliderId = `slider_${wall.id}_${idx}`;
+          const sliderLabel = `L${storey} Glass Sliding Door`;
+          const closedX = opStart + 0.06 + halfW * 1.5;
+          const openX = opStart + 0.06 + halfW * 0.56;
+
+          const sliderPivot = new TransformNode(`SliderPivot_${wall.id}_${idx}`, this.scene);
+          sliderPivot.position.set(closedX, op.sillM + opH * 0.5, 0.025);
+          sliderPivot.parent = holder;
+
+          const slideGlass = MeshBuilder.CreateBox(
+            `GlazingSlide_${wall.id}_${idx}`,
+            { width: halfW, height: paneH, depth: 0.022 },
+            this.scene
+          );
+          slideGlass.material = this.glassMat;
+          slideGlass.parent = sliderPivot;
+          slideGlass.metadata = { archType: 'door', doorId: sliderId, storey, label: sliderLabel };
+
+          const slideStileL = MeshBuilder.CreateBox(`SlideStileL_${wall.id}_${idx}`, { width: 0.045, height: paneH, depth: 0.048 }, this.scene);
+          slideStileL.position.set(-halfW * 0.5 + 0.022, 0, 0);
+          slideStileL.material = this.mullionMat;
+          slideStileL.parent = sliderPivot;
+          slideStileL.metadata = { archType: 'door', doorId: sliderId, storey, label: sliderLabel };
+
+          const slideStileR = MeshBuilder.CreateBox(`SlideStileR_${wall.id}_${idx}`, { width: 0.045, height: paneH, depth: 0.048 }, this.scene);
+          slideStileR.position.set(halfW * 0.5 - 0.022, 0, 0);
+          slideStileR.material = this.mullionMat;
+          slideStileR.parent = sliderPivot;
+          slideStileR.metadata = { archType: 'door', doorId: sliderId, storey, label: sliderLabel };
+
+          const pullHandle = MeshBuilder.CreateBox(`SlidePull_${wall.id}_${idx}`, { width: 0.026, height: 0.42, depth: 0.075 }, this.scene);
+          pullHandle.position.set(-halfW * 0.5 + 0.07, -paneH * 0.12, 0);
+          pullHandle.material = this.matMgr.getMaterial('brushed_bronze');
+          pullHandle.parent = sliderPivot;
+          pullHandle.metadata = { archType: 'door', doorId: sliderId, storey, label: sliderLabel };
+
+          this.interactiveDoors.push({
+            id: sliderId,
+            label: sliderLabel,
+            kind: 'slider',
+            pivot: sliderPivot,
+            closedValue: closedX,
+            openValue: openX,
+            currentValue: closedX,
+            targetValue: closedX,
+            isOpen: false,
+          });
+        } else {
+          const glass = MeshBuilder.CreateBox(
+            `Glazing_${wall.id}_${idx}`,
+            { width: Math.max(0.1, opW - 0.14), height: Math.max(0.1, opH - 0.14), depth: 0.025 },
+            this.scene
+          );
+          glass.position.set(opStart + opW * 0.5, op.sillM + opH * 0.5, 0);
+          glass.material = this.glassMat;
+          glass.parent = holder;
+          glass.isPickable = false;
+
+          const panelCount = Math.max(1, Math.round(opW / 2.2));
+          for (let p = 0; p <= panelCount; p++) {
+            const frac = p / panelCount;
+            const mx = opStart + inset + 0.025 + frac * Math.max(0.05, opW - inset * 2 - 0.05);
+            const post = MeshBuilder.CreateBox(`MullionPost_${wall.id}_${idx}_${p}`, { width: 0.045, height: opH - 0.13, depth: mDepth }, this.scene);
+            post.position.set(mx, op.sillM + opH * 0.5, 0);
+            post.material = this.mullionMat;
+            post.parent = holder;
+          }
         }
       }
       cursor = opEnd;
     });
 
     spawnSolidSegment(cursor, totalLen, 0, safeWallH, 'tail');
+  }
+
+  public updateInteractiveDoors(dt: number): void {
+    const k = 1 - Math.exp(-7.5 * dt);
+    for (const d of this.interactiveDoors) {
+      if (Math.abs(d.targetValue - d.currentValue) < 0.0005) continue;
+      d.currentValue += (d.targetValue - d.currentValue) * k;
+      if (d.kind === 'hinged') {
+        d.pivot.rotation.y = d.currentValue;
+      } else {
+        d.pivot.position.x = d.currentValue;
+      }
+    }
+  }
+
+  public getNearestDoor(worldPos: Vector3, maxDistM = 4.2): InteractiveDoorHandle | null {
+    let best: InteractiveDoorHandle | null = null;
+    let bestDist = maxDistM;
+    for (const d of this.interactiveDoors) {
+      const p = d.pivot.getAbsolutePosition();
+      // Prefer doors on the same storey (vertical diff < 2.2m)
+      if (Math.abs(p.y - worldPos.y) > 2.4) continue;
+      const dist = Vector3.Distance(worldPos, p);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  public toggleDoor(door: InteractiveDoorHandle): boolean {
+    door.isOpen = !door.isOpen;
+    door.targetValue = door.isOpen ? door.openValue : door.closedValue;
+    return door.isOpen;
+  }
+
+  public toggleDoorById(doorId: string): InteractiveDoorHandle | null {
+    const d = this.interactiveDoors.find((x) => x.id === doorId);
+    if (!d) return null;
+    this.toggleDoor(d);
+    return d;
   }
 
   public setActiveStorey(storey: number | 'all'): void {

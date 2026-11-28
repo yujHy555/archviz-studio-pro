@@ -257,8 +257,12 @@
           <button id="btnSelDelete" class="sel-btn danger">Delete</button>
         </div>
 
+        <div id="doorPromptPill" class="door-prompt-pill hidden">
+          🚪 Press <strong>[Z]</strong> to Open Door
+        </div>
+
         <div id="viewportToast" class="viewport-toast">
-          Select any object for Light-Blue Outline + Material Inspector • Ctrl+Z/Y Undo/Redo • Drag IES Lights into 3D!
+          LMB: Orbit • RMB / MMB / Shift+LMB: Pan • Wheel: Zoom • F: Frame &amp; Orbit Selected • Z: Open/Close Doors in Tour!
         </div>
 
         <div class="bottom-cam-bar">
@@ -279,6 +283,28 @@
             SELECTED OBJECT • MATERIAL &amp; TEXTURE
           </div>
           <div id="inspObjName" class="insp-obj-title">Mesh Name</div>
+
+          <!-- ACTUAL LIVE PBR TEXTURE MAP PREVIEWS (CLICK ANY SLOT TO REPLACE IMAGE!) -->
+          <div class="tex-slots-grid">
+            <label class="tex-slot-card" for="inspTexUploadDiffuse" title="Click to replace Diffuse / Albedo texture">
+              <div id="inspThumbDiffuse" class="tex-slot-preview"></div>
+              <div class="tex-slot-label">Diffuse</div>
+              <div id="inspNameDiffuse" class="tex-slot-name">None</div>
+              <input id="inspTexUploadDiffuse" type="file" accept="image/*" class="hidden" />
+            </label>
+            <label class="tex-slot-card" for="inspTexUploadNormal" title="Click to replace Normal / Bump map">
+              <div id="inspThumbNormal" class="tex-slot-preview"></div>
+              <div class="tex-slot-label">Normal</div>
+              <div id="inspNameNormal" class="tex-slot-name">None</div>
+              <input id="inspTexUploadNormal" type="file" accept="image/*" class="hidden" />
+            </label>
+            <label class="tex-slot-card" for="inspTexUploadRough" title="Click to replace Roughness / ARM map">
+              <div id="inspThumbRough" class="tex-slot-preview"></div>
+              <div class="tex-slot-label">Roughness</div>
+              <div id="inspNameRough" class="tex-slot-name">None</div>
+              <input id="inspTexUploadRough" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
 
           <div class="slider-group">
             <div class="slider-row">

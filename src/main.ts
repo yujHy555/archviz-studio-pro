@@ -80,8 +80,19 @@ class ArchvizStudioProApp {
     t: number;
     dur: number;
   } | null = null;
+  private orbitGlide: {
+    startTarget: Vector3;
+    endTarget: Vector3;
+    startRadius: number;
+    endRadius: number;
+    t: number;
+    dur: number;
+  } | null = null;
   private activeRoomStopIdx = -1;
   private treeWindTime = 0;
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private customPanning = false;
+  private lastPanPos = { x: 0, y: 0 };
 
   private gizmoMode: GizmoMode = 'select';
   private snapEnabled = true;
@@ -109,16 +120,25 @@ class ArchvizStudioProApp {
       new Vector3(0, 2.4, 0),
       this.scene
     );
-    this.orbitCam.attachControl(this.canvas, true);
-    this.orbitCam.lowerRadiusLimit = 2.5;
-    this.orbitCam.upperRadiusLimit = 95;
-    this.orbitCam.wheelDeltaPercentage = 0.065;
-    this.orbitCam.panningInertia = 0.55;
-    this.orbitCam.panningSensibility = 65; // Ultra-responsive RMB drag!
-    this.orbitCam.angularSensibilityX = 650;
-    this.orbitCam.angularSensibilityY = 650;
-    this.orbitCam.minZ = 0.28; // Tight near plane eliminates depth-buffer Z-fighting!
+    // Industry-standard 3D navigation: LMB = Orbit, RMB = Pan, Ctrl+LMB = Pan, Wheel = Zoom (+ MMB/Shift+LMB Pan below!)
+    this.orbitCam.attachControl(false, true, 2);
+    this.orbitCam.lowerRadiusLimit = 0.55;
+    this.orbitCam.upperRadiusLimit = 120;
+    this.orbitCam.lowerBetaLimit = 0.06;
+    this.orbitCam.upperBetaLimit = Math.PI * 0.495;
+    this.orbitCam.wheelDeltaPercentage = 0.045;
+    this.orbitCam.useNaturalPinchZoom = true;
+    this.orbitCam.inertia = 0.78;
+    this.orbitCam.panningInertia = 0.65;
+    this.orbitCam.panningSensibility = 65;
+    this.orbitCam.angularSensibilityX = 520;
+    this.orbitCam.angularSensibilityY = 520;
+    this.orbitCam.minZ = 0.14;
     this.orbitCam.maxZ = 1800;
+
+    // Prevent browser context menu on right-click pan & bind industry-standard MMB / Shift+LMB pan
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.bindIndustryMouseNavigation();
 
     this.walkCam = new FreeCamera('studioWalkCam', new Vector3(-6.4, 1.68, 1.0), this.scene);
     this.walkCam.speed = 0.25;
@@ -207,6 +227,39 @@ class ArchvizStudioProApp {
         this.syncBlueprintOverlayCanvas();
       }, 180);
     });
+  }
+
+  private bindIndustryMouseNavigation(): void {
+    // Support Blender/Maya/Unreal MMB drag pan & Shift+LMB drag pan alongside native LMB Orbit, RMB Pan & Wheel Zoom!
+    this.canvas.addEventListener('pointerdown', (e) => {
+      this.orbitGlide = null;
+      if (this.scene.activeCamera !== this.orbitCam) return;
+      if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+        e.preventDefault();
+        this.customPanning = true;
+        this.lastPanPos = { x: e.clientX, y: e.clientY };
+        this.canvas.setPointerCapture(e.pointerId);
+      }
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.customPanning || this.scene.activeCamera !== this.orbitCam) return;
+      const dx = e.clientX - this.lastPanPos.x;
+      const dy = e.clientY - this.lastPanPos.y;
+      this.lastPanPos = { x: e.clientX, y: e.clientY };
+
+      const speed = Math.max(0.0025, this.orbitCam.radius * 0.00145);
+      const forward = this.orbitCam.getTarget().subtract(this.orbitCam.position).normalize();
+      const right = Vector3.Cross(Vector3.Up(), forward).normalize();
+      const up = Vector3.Cross(forward, right).normalize();
+
+      const delta = right.scale(-dx * speed).add(up.scale(dy * speed));
+      this.orbitCam.target.addInPlace(delta);
+    });
+    const endPan = () => {
+      this.customPanning = false;
+    };
+    this.canvas.addEventListener('pointerup', endPan);
+    this.canvas.addEventListener('pointercancel', endPan);
   }
 
   private toast(msg: string): void {
@@ -568,6 +621,56 @@ class ArchvizStudioProApp {
     const nameEl = document.getElementById('inspObjName');
     if (nameEl) nameEl.textContent = this.getSelectedLabel();
 
+    // Show ACTUAL PBR Texture Map Previews (Diffuse / Normal / Roughness)
+    const renderTexSlot = (thumbId: string, labelId: string, tex: Texture | null | undefined, fallbackColor?: string) => {
+      const thumbEl = document.getElementById(thumbId);
+      const lblEl = document.getElementById(labelId);
+      if (!thumbEl || !lblEl) return;
+
+      if (tex && tex instanceof Texture) {
+        const url = tex.url || '';
+        const isRenderableUrl = /^(\/|https?:|data:|blob:)/i.test(url);
+        if (isRenderableUrl) {
+          thumbEl.style.backgroundImage = `url('${url}')`;
+          thumbEl.textContent = '';
+        } else {
+          thumbEl.style.backgroundImage = 'none';
+          thumbEl.style.backgroundColor = fallbackColor || '#263244';
+          thumbEl.textContent = 'GLB Map';
+        }
+        const rawName = (url && !url.startsWith('data:') && !url.startsWith('blob:') ? url.split('/').pop() : tex.name) || 'Texture';
+        const cleanName = rawName.replace(/\?.*$/, '').split(' ')[0];
+        const sz = tex.getSize();
+        lblEl.textContent = sz.width > 0 ? `${cleanName} (${sz.width}px)` : cleanName;
+        lblEl.title = rawName;
+      } else {
+        thumbEl.style.backgroundImage = 'none';
+        thumbEl.style.backgroundColor = fallbackColor || '#1e293b';
+        thumbEl.textContent = 'None';
+        lblEl.textContent = 'Click to add';
+        lblEl.title = 'No texture assigned';
+      }
+    };
+
+    renderTexSlot(
+      'inspThumbDiffuse',
+      'inspNameDiffuse',
+      mat.albedoTexture instanceof Texture ? mat.albedoTexture : null,
+      mat.albedoColor.toHexString()
+    );
+    renderTexSlot(
+      'inspThumbNormal',
+      'inspNameNormal',
+      mat.bumpTexture instanceof Texture ? mat.bumpTexture : null,
+      '#4f62a8'
+    );
+    renderTexSlot(
+      'inspThumbRough',
+      'inspNameRough',
+      mat.metallicTexture instanceof Texture ? mat.metallicTexture : null,
+      '#3b4252'
+    );
+
     const rough = mat.roughness ?? 0.5;
     const metal = mat.metallic ?? 0.05;
     const bump = mat.bumpTexture ? mat.bumpTexture.level : 0.8;
@@ -632,35 +735,79 @@ class ArchvizStudioProApp {
     }
   }
 
-  // ==================== CAMERA FRAME (F) & GIZMOS ====================
+  // ==================== CAMERA FRAME (F) — ORBIT AROUND SELECTED OBJECT PIVOT ====================
   public frameSelectionOrScene(): void {
     this.bpOverlay.frameSelection();
+    this.autoTourPlaying = false;
+    this.camGlide = null;
 
-    let center = new Vector3(0, (this.activeDesign.storeyCount * this.activeDesign.storeyHeightM) * 0.45, 0);
+    let center = new Vector3(0, this.activeDesign.storeyCount * this.activeDesign.storeyHeightM * 0.45, 0);
     let radius = Math.max(this.activeDesign.widthM, this.activeDesign.depthM) * 1.25 + this.activeDesign.storeyCount * 2.5;
+    let hasObject = false;
 
     if (this.selectedFurniture) {
       this.selectedFurniture.root.computeWorldMatrix(true);
       const b = this.selectedFurniture.root.getHierarchyBoundingVectors(true);
       center = Vector3.Center(b.min, b.max);
-      radius = Math.max(3.6, Vector3.Distance(b.min, b.max) * 1.45);
+      radius = Math.max(1.4, Vector3.Distance(b.min, b.max) * 1.45);
+      hasObject = true;
     } else if (this.selectedIesLight) {
       center = this.selectedIesLight.root.position.clone();
-      radius = 4.2;
+      radius = 2.8;
+      hasObject = true;
     } else if (this.selectedNode instanceof AbstractMesh) {
+      this.selectedNode.computeWorldMatrix(true);
       const bi = this.selectedNode.getBoundingInfo().boundingBox;
       center = bi.centerWorld.clone();
-      radius = Math.max(4.5, bi.extendSizeWorld.length() * 2.5);
+      radius = Math.max(1.8, bi.extendSizeWorld.length() * 2.3);
+      hasObject = true;
     }
 
-    if (this.scene.activeCamera === this.walkCam) {
-      this.walkCam.setTarget(center);
-    } else {
-      this.orbitCam.setTarget(center);
-      this.orbitCam.radius = radius;
-      if (this.navGizmo.isOrthographic()) this.navGizmo.applyCameraProjection();
+    // Always switch cleanly to Orbit camera so dragging LMB immediately rotates around the framed object's Point of Interest!
+    if (this.scene.activeCamera !== this.orbitCam) {
+      const prevPos = this.walkCam.position.clone();
+      this.switchToOrbit();
+      // Preserve approximate viewing angle from walkCam while setting pivot to object center
+      const offset = prevPos.subtract(center);
+      if (offset.length() > 0.2) {
+        this.orbitCam.setPosition(prevPos);
+      }
     }
-    this.toast(`Framed "${this.getSelectedLabel()}" (F)`);
+
+    this.orbitCam.lockedTarget = null;
+    this.orbitCam.targetScreenOffset.set(0, 0);
+    this.orbitCam.inertialAlphaOffset = 0;
+    this.orbitCam.inertialBetaOffset = 0;
+    this.orbitCam.inertialRadiusOffset = 0;
+    this.orbitCam.inertialPanningX = 0;
+    this.orbitCam.inertialPanningY = 0;
+
+    if (this.orbitCam.beta < 0.14 || this.orbitCam.beta > Math.PI * 0.48) {
+      this.orbitCam.beta = Math.PI * 0.36;
+    }
+
+    const clampedRadius = Math.max(this.orbitCam.lowerRadiusLimit || 0.55, Math.min(this.orbitCam.upperRadiusLimit || 120, radius));
+    this.orbitGlide = {
+      startTarget: this.orbitCam.target.clone(),
+      endTarget: center.clone(),
+      startRadius: this.orbitCam.radius,
+      endRadius: clampedRadius,
+      t: 0,
+      dur: 0.36,
+    };
+
+    if (this.navGizmo.isOrthographic()) {
+      this.orbitCam.target.copyFrom(center);
+      this.orbitCam.radius = clampedRadius;
+      this.orbitGlide = null;
+      this.navGizmo.applyCameraProjection();
+    }
+
+    this.toast(
+      hasObject
+        ? `Framed "${this.getSelectedLabel()}" (F) — Drag LMB to orbit around object pivot`
+        : `Framed "${this.activeDesign.name}" (F)`
+    );
   }
 
   private getSelectedLabel(): string {
@@ -1316,12 +1463,34 @@ class ArchvizStudioProApp {
 
   private bindViewportPointer(): void {
     this.scene.onPointerObservable.add((info) => {
-      if (info.type !== PointerEventTypes.POINTERDOWN || info.event.button !== 0) return;
+      if (info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
+        this.pointerDownPos = { x: this.scene.pointerX, y: this.scene.pointerY };
+        return;
+      }
+
+      if (info.type !== PointerEventTypes.POINTERUP || info.event.button !== 0) return;
+      if (!this.pointerDownPos) return;
+
+      // Ignore LMB orbit drags (> 5px movement) so orbiting NEVER deselects or loses your framed object!
+      const dx = this.scene.pointerX - this.pointerDownPos.x;
+      const dy = this.scene.pointerY - this.pointerDownPos.y;
+      this.pointerDownPos = null;
+      if (Math.hypot(dx, dy) > 5 || this.customPanning) return;
 
       const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
       if (!pick || !pick.hit || !pick.pickedPoint || !pick.pickedMesh) {
         this.clearSelection();
         return;
+      }
+
+      // Clicking a door directly in Walk/Tour mode opens/closes it immediately!
+      const doorId = pick.pickedMesh.metadata?.doorId as string | undefined;
+      if (doorId && this.scene.activeCamera === this.walkCam) {
+        const d = this.bpGen.toggleDoorById(doorId);
+        if (d) {
+          this.toast(`${d.isOpen ? 'Opened' : 'Closed'} ${d.label} ([Z])`);
+          return;
+        }
       }
 
       if (this.measureMode) {
@@ -1392,6 +1561,20 @@ class ArchvizStudioProApp {
       }
 
       const key = e.key.toLowerCase();
+      if (key === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Open / close nearest interactive door (works in Walk / Tour mode AND whenever near a door!)
+        const camPos =
+          this.scene.activeCamera === this.walkCam ? this.walkCam.position : this.orbitCam.target;
+        const nearest = this.bpGen.getNearestDoor(camPos, 5.5);
+        if (nearest) {
+          e.preventDefault();
+          const opened = this.bpGen.toggleDoor(nearest);
+          this.toast(`🚪 ${opened ? 'Opened' : 'Closed'} ${nearest.label} [Z]`);
+        } else {
+          this.toast('Walk closer to any interior or sliding glass door and press [Z] to open/close it');
+        }
+        return;
+      }
       if (key === 'f') {
         e.preventDefault();
         this.frameSelectionOrScene();
@@ -1476,6 +1659,34 @@ class ArchvizStudioProApp {
     // Dynamically scale Right-Mouse-Button pan speed to camera distance so RMB drag is ultra-responsive!
     if (this.scene.activeCamera === this.orbitCam) {
       this.orbitCam.panningSensibility = Math.max(14, 190 / Math.max(4, this.orbitCam.radius));
+    }
+
+    // Smooth orbit pivot framing animation when pressing [F] on a selected object!
+    if (this.orbitGlide && this.scene.activeCamera === this.orbitCam) {
+      this.orbitGlide.t += dt;
+      const u = Math.min(1, this.orbitGlide.t / this.orbitGlide.dur);
+      const ease = 1 - Math.pow(1 - u, 3);
+      this.orbitCam.target.copyFrom(Vector3.Lerp(this.orbitGlide.startTarget, this.orbitGlide.endTarget, ease));
+      this.orbitCam.radius =
+        this.orbitGlide.startRadius + (this.orbitGlide.endRadius - this.orbitGlide.startRadius) * ease;
+      if (u >= 1) this.orbitGlide = null;
+    }
+
+    // Smoothly animate all interactive hinged & sliding glass doors + update proximity prompt in Tour/Walk mode!
+    this.bpGen.updateInteractiveDoors(dt);
+    const doorPill = document.getElementById('doorPromptPill');
+    if (doorPill) {
+      if (this.scene.activeCamera === this.walkCam) {
+        const nearDoor = this.bpGen.getNearestDoor(this.walkCam.position, 4.4);
+        if (nearDoor) {
+          doorPill.classList.remove('hidden');
+          doorPill.innerHTML = `🚪 Press <strong>[Z]</strong> to ${nearDoor.isOpen ? 'Close' : 'Open'} ${nearDoor.label}`;
+        } else {
+          doorPill.classList.add('hidden');
+        }
+      } else {
+        doorPill.classList.add('hidden');
+      }
     }
 
     // Smooth camera glide when clicking Room Quick Links!
@@ -1738,15 +1949,53 @@ class ArchvizStudioProApp {
       const mat = this.getSelectedPrimaryMaterial();
       if (mat?.bumpTexture) mat.bumpTexture.level = v;
     });
+    // Custom PBR Texture Map Uploaders (Diffuse / Normal / Roughness) directly from Material Inspector!
+    const bindTexUpload = (inputId: string, slot: 'diffuse' | 'normal' | 'rough') => {
+      const inp = document.getElementById(inputId) as HTMLInputElement | null;
+      inp?.addEventListener('change', () => {
+        const f = inp.files?.[0];
+        const mat = this.getSelectedPrimaryMaterial();
+        if (!f || !mat) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = reader.result as string;
+          const tex = new Texture(dataUrl, this.scene);
+          tex.name = f.name;
+          tex.anisotropicFilteringLevel = 8;
+          const curScale = mat.albedoTexture instanceof Texture ? mat.albedoTexture.uScale : 1.0;
+          tex.uScale = curScale;
+          tex.vScale = curScale;
+          if (slot === 'diffuse') {
+            mat.albedoTexture = tex;
+            mat.albedoColor = Color3.White();
+          } else if (slot === 'normal') {
+            mat.bumpTexture = tex;
+            mat.bumpTexture.level = 0.85;
+          } else {
+            mat.metallicTexture = tex;
+            mat.useRoughnessFromMetallicTextureGreen = true;
+            mat.useRoughnessFromMetallicTextureAlpha = false;
+            mat.useMetallnessFromMetallicTextureBlue = false;
+          }
+          this.syncSelectedInspectors();
+          this.toast(`Loaded custom ${slot.toUpperCase()} texture "${f.name}"`);
+        };
+        reader.readAsDataURL(f);
+        inp.value = '';
+      });
+    };
+    bindTexUpload('inspTexUploadDiffuse', 'diffuse');
+    bindTexUpload('inspTexUploadNormal', 'normal');
+    bindTexUpload('inspTexUploadRough', 'rough');
+
     bindRange('slInspUv', 'valInspUv', (v) => `${v.toFixed(2)}×`, (v) => {
       const mat = this.getSelectedPrimaryMaterial();
-      if (mat?.albedoTexture instanceof Texture) {
-        mat.albedoTexture.uScale = v;
-        mat.albedoTexture.vScale = v;
-      }
-      if (mat?.bumpTexture instanceof Texture) {
-        mat.bumpTexture.uScale = v;
-        mat.bumpTexture.vScale = v;
+      if (!mat) return;
+      for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
+        if (t instanceof Texture) {
+          t.uScale = v;
+          t.vScale = v;
+        }
       }
     });
 
@@ -1978,11 +2227,13 @@ class ArchvizStudioProApp {
 
   private switchToOrbit(): void {
     this.autoTourPlaying = false;
+    this.camGlide = null;
     this.walkCam.detachControl();
     this.scene.activeCamera = this.orbitCam;
-    this.orbitCam.attachControl(this.canvas, true);
+    this.orbitCam.attachControl(false, true, 2);
     document.getElementById('btnCamOrbit')?.classList.add('active');
     document.getElementById('btnCamWalk')?.classList.remove('active');
+    document.getElementById('doorPromptPill')?.classList.add('hidden');
   }
 }
 
