@@ -3,7 +3,7 @@ export type ProjectCategory = 'residential' | 'corporate';
 export interface RoomSpec {
   id: string;
   name: string;
-  /** Center X, Z and Width, Depth in exact meters */
+  storey?: number; // 0 = Ground, 1 = L1, 2 = L2, 3 = L3
   x: number;
   z: number;
   w: number;
@@ -17,6 +17,7 @@ export interface RoomSpec {
 
 export interface WallSegmentSpec {
   id: string;
+  storey?: number;
   x1: number;
   z1: number;
   x2: number;
@@ -25,7 +26,6 @@ export interface WallSegmentSpec {
   heightM: number;
   material: string;
   isExterior: boolean;
-  /** Opening along wall: normalized start..end (0..1), sillHeightM, topHeightM, kind */
   openings?: Array<{
     tStart: number;
     tEnd: number;
@@ -43,34 +43,35 @@ export interface BlueprintDesign {
   totalAreaSqm: number;
   widthM: number;
   depthM: number;
+  storeyCount: number;
+  storeyHeightM: number;
   hasPool: boolean;
   rooms: RoomSpec[];
   walls: WallSegmentSpec[];
   tourStops: Array<{
     name: string;
+    storey?: number;
     pos: [number, number, number];
     look: [number, number, number];
   }>;
 }
 
-/**
- * Default Hero Example: Villa Verano — 3-Bedroom Luxury Contemporary Residence (252 m² + Pool Terrace)
- * Carefully engineered at 1:1 metric scale with clean lightmap-friendly room enclosures,
- * double-volume living pavilion, panoramic north glazing, and 3 distinct bedroom suites.
- */
 export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
   id: 'villa-verano-3bed',
   name: 'Villa Verano — 3 Bed Residence',
   category: 'residential',
-  subtitle: '3 Bed • 2.5 Bath • Double-Volume Living • 252 m²',
+  subtitle: '3 Bed • Single Storey • 252 m²',
   totalAreaSqm: 252,
   widthM: 18.0,
   depthM: 14.0,
+  storeyCount: 1,
+  storeyHeightM: 3.6,
   hasPool: true,
   rooms: [
     {
       id: 'great-room',
       name: 'Great Room & Lounge',
+      storey: 0,
       x: -2.0,
       z: 2.5,
       w: 10.0,
@@ -84,19 +85,20 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     {
       id: 'kitchen-dining',
       name: 'Open-Plan Kitchen & Dining',
+      storey: 0,
       x: 6.0,
       z: 2.5,
       w: 6.0,
       d: 7.0,
       floorMaterial: 'travertine_marble',
       ceilingHeightM: 3.4,
-      hasTimberSoffit: false,
       lightColor: [1.0, 0.93, 0.82],
       lightIntensity: 1.4,
     },
     {
       id: 'master-suite',
       name: 'Bedroom 1 — Master Suite',
+      storey: 0,
       x: -5.5,
       z: -4.0,
       w: 7.0,
@@ -109,6 +111,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     {
       id: 'bedroom-2',
       name: 'Bedroom 2 — Garden Suite',
+      storey: 0,
       x: 1.0,
       z: -4.0,
       w: 6.0,
@@ -120,7 +123,8 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
     {
       id: 'bedroom-3',
-      name: 'Bedroom 3 — Guest / Study',
+      name: 'Bedroom 3 — Executive Study',
+      storey: 0,
       x: 6.5,
       z: -4.0,
       w: 5.0,
@@ -132,9 +136,9 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
   ],
   walls: [
-    // Perimeter exterior walls (18m wide: -9..+9, 14m deep: -7..+7)
     {
       id: 'ext-north-glass',
+      storey: 0,
       x1: -9.0,
       z1: 6.0,
       x2: 9.0,
@@ -150,6 +154,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
     {
       id: 'ext-south',
+      storey: 0,
       x1: -9.0,
       z1: -7.0,
       x2: 9.0,
@@ -166,6 +171,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
     {
       id: 'ext-west',
+      storey: 0,
       x1: -9.0,
       z1: -7.0,
       x2: -9.0,
@@ -181,6 +187,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
     {
       id: 'ext-east',
+      storey: 0,
       x1: 9.0,
       z1: -7.0,
       x2: 9.0,
@@ -189,13 +196,11 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
       heightM: 3.6,
       material: 'arch_concrete',
       isExterior: true,
-      openings: [
-        { tStart: 0.45, tEnd: 0.58, sillM: 0.0, topM: 2.5, kind: 'door' }, // Main entry door
-      ],
+      openings: [{ tStart: 0.45, tEnd: 0.58, sillM: 0.0, topM: 2.5, kind: 'door' }],
     },
-    // Interior partition wall separating living wing (z > -1) from 3-bedroom private wing (z < -1)
     {
       id: 'int-spine-wall',
+      storey: 0,
       x1: -9.0,
       z1: -1.0,
       x2: 9.0,
@@ -205,14 +210,14 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
       material: 'stucco_plaster',
       isExterior: false,
       openings: [
-        { tStart: 0.24, tEnd: 0.32, sillM: 0.0, topM: 2.4, kind: 'door' }, // Master door
-        { tStart: 0.54, tEnd: 0.62, sillM: 0.0, topM: 2.4, kind: 'door' }, // Bed 2 door
-        { tStart: 0.78, tEnd: 0.86, sillM: 0.0, topM: 2.4, kind: 'door' }, // Bed 3 door
+        { tStart: 0.24, tEnd: 0.32, sillM: 0.0, topM: 2.4, kind: 'door' },
+        { tStart: 0.54, tEnd: 0.62, sillM: 0.0, topM: 2.4, kind: 'door' },
+        { tStart: 0.78, tEnd: 0.86, sillM: 0.0, topM: 2.4, kind: 'door' },
       ],
     },
-    // Interior walls between Bedroom 1, Bedroom 2, and Bedroom 3
     {
       id: 'int-bed1-bed2',
+      storey: 0,
       x1: -2.0,
       z1: -7.0,
       x2: -2.0,
@@ -224,6 +229,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
     {
       id: 'int-bed2-bed3',
+      storey: 0,
       x1: 4.0,
       z1: -7.0,
       x2: 4.0,
@@ -233,9 +239,9 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
       material: 'stucco_plaster',
       isExterior: false,
     },
-    // Feature architectural sandstone fireplace divider in Great Room
     {
       id: 'int-feature-fireplace',
+      storey: 0,
       x1: -4.2,
       z1: -0.8,
       x2: -0.8,
@@ -247,117 +253,485 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     },
   ],
   tourStops: [
-    { name: 'Great Room & Pool View', pos: [-5.8, 1.68, 0.8], look: [1.5, 1.6, 5.2] },
-    { name: 'Kitchen & Calacatta Island', pos: [1.8, 1.68, 3.6], look: [6.8, 1.4, 1.2] },
-    { name: 'Master Bedroom Suite', pos: [-7.5, 1.65, -2.5], look: [-4.5, 1.2, -5.6] },
-    { name: 'Bedroom 2 — Garden Suite', pos: [-0.8, 1.65, -2.4], look: [2.2, 1.2, -5.5] },
-    { name: 'Bedroom 3 — Executive Study', pos: [5.0, 1.65, -2.4], look: [7.6, 1.2, -5.5] },
-    { name: 'Infinity Pool Terrace', pos: [6.5, 1.72, 9.6], look: [-2.5, 1.8, 2.0] },
+    { name: 'Great Room & OLED Lounge', storey: 0, pos: [-5.8, 1.68, 0.8], look: [1.5, 1.6, 5.2] },
+    { name: 'Kitchen & Calacatta Island', storey: 0, pos: [1.8, 1.68, 3.6], look: [6.8, 1.4, 1.2] },
+    { name: 'Master Bedroom Suite', storey: 0, pos: [-7.5, 1.65, -2.5], look: [-4.5, 1.2, -5.6] },
+    { name: 'Infinity Pool Terrace', storey: 0, pos: [6.5, 1.72, 9.6], look: [-2.5, 1.8, 2.0] },
   ],
 };
 
 /**
- * Corporate Architecture Preset: Metropolis Plaza — Double-Height Lobby & Executive Suites (420 m²)
+ * NEW: Double-Storey 4-Bedroom Luxury Villa (390 m²)
+ * Ground Floor: Great Room, Kitchen/Dining, Guest Suite 4, Pool Terrace
+ * Level 1: Cantilevered Master Suite, Bedroom 2, Bedroom 3, Pyjama Lounge + Balcony
  */
-export const CORPORATE_LOBBY_BLUEPRINT: BlueprintDesign = {
-  id: 'metropolis-corporate-lobby',
-  name: 'Metropolis Plaza — Corporate Atrium',
-  category: 'corporate',
-  subtitle: 'Executive Lobby • Glass Curtain Wall • Boardrooms • 420 m²',
-  totalAreaSqm: 420,
-  widthM: 24.0,
-  depthM: 17.5,
-  hasPool: false,
+export const RESIDENTIAL_4BED_DOUBLE_BLUEPRINT: BlueprintDesign = {
+  id: 'steyn-4bed-double-storey',
+  name: 'The Horizon — 4 Bed Double-Storey',
+  category: 'residential',
+  subtitle: '4 Bed • 4.5 Bath • 2 Storeys • 390 m²',
+  totalAreaSqm: 390,
+  widthM: 18.0,
+  depthM: 14.0,
+  storeyCount: 2,
+  storeyHeightM: 3.55,
+  hasPool: true,
   rooms: [
+    // GROUND FLOOR (Storey 0)
     {
-      id: 'main-atrium',
-      name: 'Main Entrance Atrium',
-      x: -3.0,
-      z: 1.5,
-      w: 16.0,
-      d: 13.0,
+      id: 'gf-great-room',
+      name: 'L0 Great Room & Cinema',
+      storey: 0,
+      x: -2.5,
+      z: 2.2,
+      w: 11.0,
+      d: 7.4,
       floorMaterial: 'travertine_marble',
-      ceilingHeightM: 6.2,
+      ceilingHeightM: 3.4,
       hasTimberSoffit: true,
-      lightColor: [1.0, 0.95, 0.88],
-      lightIntensity: 1.7,
+      lightColor: [1.0, 0.9, 0.76],
+      lightIntensity: 1.5,
     },
     {
-      id: 'boardroom-wing',
-      name: 'Executive Boardroom & Reception',
-      x: 8.5,
-      z: 1.5,
-      w: 7.0,
-      d: 13.0,
-      floorMaterial: 'oak_floor',
-      ceilingHeightM: 3.6,
-      lightColor: [0.98, 0.94, 0.86],
+      id: 'gf-kitchen',
+      name: 'L0 Chef Kitchen & Dining',
+      storey: 0,
+      x: 6.0,
+      z: 2.2,
+      w: 6.0,
+      d: 7.4,
+      floorMaterial: 'travertine_marble',
+      ceilingHeightM: 3.4,
+      lightColor: [1.0, 0.94, 0.84],
       lightIntensity: 1.4,
+    },
+    {
+      id: 'gf-guest-bed4',
+      name: 'L0 Bedroom 4 (Guest Suite)',
+      storey: 0,
+      x: -5.2,
+      z: -4.2,
+      w: 7.6,
+      d: 5.4,
+      floorMaterial: 'oak_floor',
+      ceilingHeightM: 3.4,
+      lightColor: [1.0, 0.88, 0.74],
+      lightIntensity: 1.2,
+    },
+    {
+      id: 'gf-home-office',
+      name: 'L0 Executive Study & Foyer',
+      storey: 0,
+      x: 3.8,
+      z: -4.2,
+      w: 10.4,
+      d: 5.4,
+      floorMaterial: 'oak_floor',
+      ceilingHeightM: 3.4,
+      lightColor: [1.0, 0.92, 0.8],
+      lightIntensity: 1.25,
+    },
+    // UPPER LEVEL 1 (Storey 1)
+    {
+      id: 'l1-master',
+      name: 'L1 Master Suite & Balcony',
+      storey: 1,
+      x: -4.8,
+      z: 1.8,
+      w: 8.4,
+      d: 7.8,
+      floorMaterial: 'oak_floor',
+      ceilingHeightM: 3.4,
+      hasTimberSoffit: true,
+      lightColor: [1.0, 0.88, 0.72],
+      lightIntensity: 1.35,
+    },
+    {
+      id: 'l1-pyjama',
+      name: 'L1 Pyjama Lounge',
+      storey: 1,
+      x: 4.2,
+      z: 2.0,
+      w: 9.6,
+      d: 7.4,
+      floorMaterial: 'oak_floor',
+      ceilingHeightM: 3.4,
+      lightColor: [1.0, 0.91, 0.78],
+      lightIntensity: 1.25,
+    },
+    {
+      id: 'l1-bed2',
+      name: 'L1 Bedroom 2 Suite',
+      storey: 1,
+      x: -4.5,
+      z: -4.2,
+      w: 9.0,
+      d: 5.4,
+      floorMaterial: 'oak_floor',
+      ceilingHeightM: 3.4,
+      lightColor: [1.0, 0.89, 0.75],
+      lightIntensity: 1.15,
+    },
+    {
+      id: 'l1-bed3',
+      name: 'L1 Bedroom 3 Suite',
+      storey: 1,
+      x: 4.5,
+      z: -4.2,
+      w: 9.0,
+      d: 5.4,
+      floorMaterial: 'oak_floor',
+      ceilingHeightM: 3.4,
+      lightColor: [1.0, 0.9, 0.76],
+      lightIntensity: 1.15,
     },
   ],
   walls: [
+    // STOREY 0 WALLS
     {
-      id: 'corp-north-curtain',
-      x1: -11.0,
-      z1: 8.0,
-      x2: 12.0,
-      z2: 8.0,
-      thicknessM: 0.3,
-      heightM: 6.2,
-      material: 'arch_concrete',
+      id: 'ds0-north',
+      storey: 0,
+      x1: -9.0,
+      z1: 5.9,
+      x2: 9.0,
+      z2: 5.9,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'stucco_plaster',
       isExterior: true,
-      openings: [{ tStart: 0.06, tEnd: 0.94, sillM: 0.0, topM: 5.7, kind: 'glass_slider' }],
+      openings: [
+        { tStart: 0.06, tEnd: 0.58, sillM: 0.0, topM: 3.05, kind: 'glass_slider' },
+        { tStart: 0.65, tEnd: 0.93, sillM: 0.0, topM: 3.05, kind: 'glass_slider' },
+      ],
     },
     {
-      id: 'corp-south',
-      x1: -11.0,
-      z1: -5.0,
-      x2: 12.0,
-      z2: -5.0,
-      thicknessM: 0.35,
-      heightM: 6.2,
-      material: 'arch_concrete',
+      id: 'ds0-south',
+      storey: 0,
+      x1: -9.0,
+      z1: -6.9,
+      x2: 9.0,
+      z2: -6.9,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'sandstone_cladding',
       isExterior: true,
+      openings: [
+        { tStart: 0.14, tEnd: 0.34, sillM: 0.8, topM: 2.55, kind: 'window' },
+        { tStart: 0.62, tEnd: 0.84, sillM: 0.8, topM: 2.55, kind: 'window' },
+      ],
     },
     {
-      id: 'corp-west-curtain',
-      x1: -11.0,
-      z1: -5.0,
-      x2: -11.0,
-      z2: 8.0,
-      thicknessM: 0.3,
-      heightM: 6.2,
-      material: 'arch_concrete',
+      id: 'ds0-west',
+      storey: 0,
+      x1: -9.0,
+      z1: -6.9,
+      x2: -9.0,
+      z2: 5.9,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'sandstone_cladding',
       isExterior: true,
-      openings: [{ tStart: 0.1, tEnd: 0.9, sillM: 0.0, topM: 5.7, kind: 'glass_slider' }],
+      openings: [{ tStart: 0.52, tEnd: 0.88, sillM: 0.0, topM: 3.0, kind: 'window' }],
     },
     {
-      id: 'corp-east',
-      x1: 12.0,
-      z1: -5.0,
-      x2: 12.0,
-      z2: 8.0,
-      thicknessM: 0.35,
-      heightM: 6.2,
+      id: 'ds0-east',
+      storey: 0,
+      x1: 9.0,
+      z1: -6.9,
+      x2: 9.0,
+      z2: 5.9,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'arch_concrete',
+      isExterior: true,
+      openings: [{ tStart: 0.28, tEnd: 0.42, sillM: 0.0, topM: 2.5, kind: 'door' }],
+    },
+    {
+      id: 'ds0-spine',
+      storey: 0,
+      x1: -9.0,
+      z1: -1.5,
+      x2: 9.0,
+      z2: -1.5,
+      thicknessM: 0.22,
+      heightM: 3.4,
+      material: 'stucco_plaster',
+      isExterior: false,
+      openings: [
+        { tStart: 0.25, tEnd: 0.34, sillM: 0.0, topM: 2.4, kind: 'door' },
+        { tStart: 0.62, tEnd: 0.74, sillM: 0.0, topM: 2.4, kind: 'door' },
+      ],
+    },
+    {
+      id: 'ds0-guest-div',
+      storey: 0,
+      x1: -1.4,
+      z1: -6.9,
+      x2: -1.4,
+      z2: -1.5,
+      thicknessM: 0.2,
+      heightM: 3.4,
+      material: 'stucco_plaster',
+      isExterior: false,
+    },
+    // STOREY 1 WALLS
+    {
+      id: 'ds1-north',
+      storey: 1,
+      x1: -9.0,
+      z1: 5.7,
+      x2: 9.0,
+      z2: 5.7,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'stucco_plaster',
+      isExterior: true,
+      openings: [
+        { tStart: 0.06, tEnd: 0.44, sillM: 0.0, topM: 3.0, kind: 'glass_slider' },
+        { tStart: 0.54, tEnd: 0.92, sillM: 0.0, topM: 3.0, kind: 'glass_slider' },
+      ],
+    },
+    {
+      id: 'ds1-south',
+      storey: 1,
+      x1: -9.0,
+      z1: -6.9,
+      x2: 9.0,
+      z2: -6.9,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'stucco_plaster',
+      isExterior: true,
+      openings: [
+        { tStart: 0.16, tEnd: 0.36, sillM: 0.75, topM: 2.6, kind: 'window' },
+        { tStart: 0.64, tEnd: 0.84, sillM: 0.75, topM: 2.6, kind: 'window' },
+      ],
+    },
+    {
+      id: 'ds1-west',
+      storey: 1,
+      x1: -9.0,
+      z1: -6.9,
+      x2: -9.0,
+      z2: 5.7,
+      thicknessM: 0.28,
+      heightM: 3.4,
+      material: 'timber_slats',
+      isExterior: true,
+      openings: [{ tStart: 0.55, tEnd: 0.86, sillM: 0.3, topM: 2.8, kind: 'window' }],
+    },
+    {
+      id: 'ds1-east',
+      storey: 1,
+      x1: 9.0,
+      z1: -6.9,
+      x2: 9.0,
+      z2: 5.7,
+      thicknessM: 0.28,
+      heightM: 3.4,
       material: 'sandstone_cladding',
       isExterior: true,
     },
     {
-      id: 'corp-boardroom-divider',
-      x1: 5.0,
-      z1: -5.0,
-      x2: 5.0,
-      z2: 8.0,
-      thicknessM: 0.22,
-      heightM: 3.6,
+      id: 'ds1-spine',
+      storey: 1,
+      x1: -9.0,
+      z1: -1.5,
+      x2: 9.0,
+      z2: -1.5,
+      thicknessM: 0.2,
+      heightM: 3.4,
       material: 'stucco_plaster',
       isExterior: false,
-      openings: [{ tStart: 0.2, tEnd: 0.78, sillM: 0.0, topM: 3.1, kind: 'glass_slider' }],
+      openings: [
+        { tStart: 0.24, tEnd: 0.32, sillM: 0.0, topM: 2.4, kind: 'door' },
+        { tStart: 0.68, tEnd: 0.76, sillM: 0.0, topM: 2.4, kind: 'door' },
+      ],
+    },
+    {
+      id: 'ds1-mid-front',
+      storey: 1,
+      x1: -0.6,
+      z1: -1.5,
+      x2: -0.6,
+      z2: 5.7,
+      thicknessM: 0.2,
+      heightM: 3.4,
+      material: 'stucco_plaster',
+      isExterior: false,
+      openings: [{ tStart: 0.15, tEnd: 0.32, sillM: 0.0, topM: 2.4, kind: 'door' }],
+    },
+    {
+      id: 'ds1-mid-back',
+      storey: 1,
+      x1: 0.0,
+      z1: -6.9,
+      x2: 0.0,
+      z2: -1.5,
+      thicknessM: 0.2,
+      heightM: 3.4,
+      material: 'stucco_plaster',
+      isExterior: false,
     },
   ],
   tourStops: [
-    { name: 'Atrium Reception Vista', pos: [-8.5, 1.72, 5.2], look: [4.5, 2.2, -1.5] },
-    { name: 'Executive Boardroom', pos: [6.8, 1.7, 4.8], look: [9.5, 1.5, -2.5] },
-    { name: 'Curtain Wall Mezzanine', pos: [-6.5, 4.6, -2.8], look: [4.0, 2.2, 5.5] },
+    { name: 'L0 Great Room & Cinema', storey: 0, pos: [-6.4, 1.68, 1.0], look: [1.5, 1.6, 5.2] },
+    { name: 'L0 Kitchen & Pool Deck', storey: 0, pos: [2.2, 1.68, 3.8], look: [6.8, 1.4, 1.0] },
+    { name: 'L1 Master Suite Panorama', storey: 1, pos: [-7.2, 5.2, 0.2], look: [-3.5, 4.9, 5.8] },
+    { name: 'L1 Pyjama Lounge', storey: 1, pos: [1.2, 5.2, 1.2], look: [6.2, 4.9, 4.5] },
+    { name: 'Exterior Double-Storey Vista', storey: 0, pos: [11.0, 2.4, 15.5], look: [-1.0, 3.6, 1.5] },
   ],
 };
+
+/**
+ * NEW: Corporate 4-Storey Executive Headquarters (1,120 m²)
+ * Level 0: Grand Atrium & Reception
+ * Level 1: Tech & Design Studio Floor
+ * Level 2: Executive Boardrooms & LED Video Wall Suite
+ * Level 3: Penthouse C-Suite & Sky Lounge
+ */
+function buildCorporate4StoreyBlueprint(): BlueprintDesign {
+  const rooms: RoomSpec[] = [];
+  const walls: WallSegmentSpec[] = [];
+  const floorNames = [
+    ['L0 Grand Atrium Lobby', 'L0 Concierge & Lounge'],
+    ['L1 Collaborative Tech Studio', 'L1 Breakout Media Wing'],
+    ['L2 Executive Boardroom Suite', 'L2 Client Briefing Lounge'],
+    ['L3 C-Suite Penthouse Office', 'L3 Sky Bar & Executive Terrace'],
+  ];
+
+  for (let s = 0; s < 4; s++) {
+    rooms.push(
+      {
+        id: `c4-l${s}-west`,
+        name: floorNames[s][0],
+        storey: s,
+        x: -4.0,
+        z: 0.5,
+        w: 14.0,
+        d: 14.0,
+        floorMaterial: s === 0 ? 'travertine_marble' : 'oak_floor',
+        ceilingHeightM: 3.7,
+        hasTimberSoffit: s === 0 || s === 3,
+        lightColor: [0.98, 0.95, 0.9],
+        lightIntensity: 1.45,
+      },
+      {
+        id: `c4-l${s}-east`,
+        name: floorNames[s][1],
+        storey: s,
+        x: 7.0,
+        z: 0.5,
+        w: 8.0,
+        d: 14.0,
+        floorMaterial: s === 2 ? 'travertine_marble' : 'oak_floor',
+        ceilingHeightM: 3.7,
+        lightColor: [0.98, 0.94, 0.88],
+        lightIntensity: 1.35,
+      }
+    );
+
+    walls.push(
+      {
+        id: `c4-l${s}-north`,
+        storey: s,
+        x1: -11.0,
+        z1: 7.5,
+        x2: 11.0,
+        z2: 7.5,
+        thicknessM: 0.3,
+        heightM: 3.7,
+        material: 'arch_concrete',
+        isExterior: true,
+        openings: [{ tStart: 0.05, tEnd: 0.95, sillM: 0.0, topM: 3.35, kind: 'glass_slider' }],
+      },
+      {
+        id: `c4-l${s}-south`,
+        storey: s,
+        x1: -11.0,
+        z1: -6.5,
+        x2: 11.0,
+        z2: -6.5,
+        thicknessM: 0.32,
+        heightM: 3.7,
+        material: s % 2 === 0 ? 'arch_concrete' : 'sandstone_cladding',
+        isExterior: true,
+        openings: [
+          { tStart: 0.1, tEnd: 0.42, sillM: 0.6, topM: 3.1, kind: 'window' },
+          { tStart: 0.58, tEnd: 0.9, sillM: 0.6, topM: 3.1, kind: 'window' },
+        ],
+      },
+      {
+        id: `c4-l${s}-west`,
+        storey: s,
+        x1: -11.0,
+        z1: -6.5,
+        x2: -11.0,
+        z2: 7.5,
+        thicknessM: 0.3,
+        heightM: 3.7,
+        material: 'arch_concrete',
+        isExterior: true,
+        openings: [{ tStart: 0.08, tEnd: 0.92, sillM: 0.0, topM: 3.35, kind: 'glass_slider' }],
+      },
+      {
+        id: `c4-l${s}-east`,
+        storey: s,
+        x1: 11.0,
+        z1: -6.5,
+        x2: 11.0,
+        z2: 7.5,
+        thicknessM: 0.32,
+        heightM: 3.7,
+        material: 'sandstone_cladding',
+        isExterior: true,
+        openings:
+          s === 0
+            ? [{ tStart: 0.42, tEnd: 0.58, sillM: 0.0, topM: 3.0, kind: 'door' }]
+            : [{ tStart: 0.2, tEnd: 0.8, sillM: 0.5, topM: 3.1, kind: 'window' }],
+      },
+      {
+        id: `c4-l${s}-divider`,
+        storey: s,
+        x1: 3.0,
+        z1: -6.5,
+        x2: 3.0,
+        z2: 7.5,
+        thicknessM: 0.2,
+        heightM: 3.7,
+        material: 'stucco_plaster',
+        isExterior: false,
+        openings: [{ tStart: 0.18, tEnd: 0.82, sillM: 0.0, topM: 3.2, kind: 'glass_slider' }],
+      }
+    );
+  }
+
+  return {
+    id: 'metropolis-corporate-4storey',
+    name: 'Metropolis HQ — 4-Storey Tower',
+    category: 'corporate',
+    subtitle: '4 Storeys • Curtain Wall • Boardrooms & C-Suite • 1,232 m²',
+    totalAreaSqm: 1232,
+    widthM: 22.0,
+    depthM: 14.0,
+    storeyCount: 4,
+    storeyHeightM: 3.9,
+    hasPool: false,
+    rooms,
+    walls,
+    tourStops: [
+      { name: 'L0 Grand Atrium Lobby', storey: 0, pos: [-8.5, 1.72, 4.8], look: [3.5, 1.8, -1.0] },
+      { name: 'L1 Tech Studio Floor', storey: 1, pos: [-8.2, 5.6, 4.6], look: [1.0, 5.3, -1.5] },
+      { name: 'L2 Executive Boardroom', storey: 2, pos: [-7.5, 9.5, 4.5], look: [6.8, 9.2, 0.5] },
+      { name: 'L3 C-Suite Penthouse', storey: 3, pos: [-8.0, 13.4, 4.8], look: [4.5, 13.0, -1.0] },
+    ],
+  };
+}
+
+export const CORPORATE_4STOREY_TOWER_BLUEPRINT: BlueprintDesign = buildCorporate4StoreyBlueprint();
+
+export const BLUEPRINT_PRESETS: BlueprintDesign[] = [
+  RESIDENTIAL_3BED_BLUEPRINT,
+  RESIDENTIAL_4BED_DOUBLE_BLUEPRINT,
+  CORPORATE_4STOREY_TOWER_BLUEPRINT,
+];

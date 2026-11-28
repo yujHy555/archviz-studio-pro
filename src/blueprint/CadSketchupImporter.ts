@@ -100,6 +100,8 @@ export function parseDxfFloorplan(dxfText: string, fileName: string): BlueprintD
     totalAreaSqm: Math.round(widthM * depthM),
     widthM,
     depthM,
+    storeyCount: 1,
+    storeyHeightM: 3.5,
     hasPool: false,
     rooms: [
       {

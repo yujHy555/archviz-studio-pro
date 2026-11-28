@@ -12,20 +12,29 @@ import {
   GizmoManager,
   Node,
   AbstractMesh,
+  Mesh,
   TransformNode,
+  HighlightLayer,
+  PBRMaterial,
+  Texture,
 } from '@babylonjs/core';
 import {
   BlueprintDesign,
   RESIDENTIAL_3BED_BLUEPRINT,
-  CORPORATE_LOBBY_BLUEPRINT,
+  RESIDENTIAL_4BED_DOUBLE_BLUEPRINT,
+  CORPORATE_4STOREY_TOWER_BLUEPRINT,
+  BLUEPRINT_PRESETS,
 } from './blueprint/BlueprintSchema';
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
 import { parseDxfFloorplan } from './blueprint/CadSketchupImporter';
 import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMaterialManager';
-import { HdriSunRig, LightingPresetId } from './lighting/HdriSunRig';
+import { HdriSunRig, LightingPresetId, GiMethodId } from './lighting/HdriSunRig';
+import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
+import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
+import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
 
@@ -37,28 +46,34 @@ class ArchvizStudioProApp {
   private walkCam: FreeCamera;
 
   private sunRig: HdriSunRig;
+  private iesSystem: IesLightSystem;
+  private foliageSystem: ExteriorFoliageSystem;
   private matMgr: AssetMaterialManager;
   private bpGen: BlueprintGenerator;
   private bakingEngine: GuidedBakingEngine;
   private bpOverlay: BlueprintOverlayRenderer;
   private navGizmo: BlenderNavGizmo;
   private gizmoMgr: GizmoManager;
+  private highlightLayer: HighlightLayer;
+  private historyMgr: ProjectHistoryManager;
 
   private activeResult: GeneratedArchResult | null = null;
-  private activeDesign: BlueprintDesign = RESIDENTIAL_3BED_BLUEPRINT;
+  private activeDesign: BlueprintDesign = RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
+  private activeStorey: number | 'all' = 'all';
+  private explodedStoreys = false;
+
   private selectedFurniture: PlacedFurnitureItem | null = null;
+  private selectedIesLight: PlacedIesLight | null = null;
   private selectedNode: Node | null = null;
   private lockedMeshIds = new Set<number>();
+  private meshMaterialOverrides: Record<string, string> = {};
 
-  // Transform & Snap settings
   private gizmoMode: GizmoMode = 'select';
   private snapEnabled = true;
   private snapGridM = 0.25;
   private activeModelCategory = 'All';
 
-  // Interactive viewport state
-  private splitViewEnabled = true;
-  private splitPct = 44;
+  private splitPct = 42;
   private dollhouseActive = false;
   private measureMode = false;
   private measureStart: Vector3 | null = null;
@@ -73,19 +88,19 @@ class ArchvizStudioProApp {
 
     this.orbitCam = new ArcRotateCamera(
       'studioOrbitCam',
-      -Math.PI * 0.34,
+      -Math.PI * 0.32,
       Math.PI * 0.36,
-      24,
-      new Vector3(0, 1.8, 0),
+      28,
+      new Vector3(0, 2.4, 0),
       this.scene
     );
     this.orbitCam.attachControl(this.canvas, true);
     this.orbitCam.lowerRadiusLimit = 2.5;
-    this.orbitCam.upperRadiusLimit = 72;
+    this.orbitCam.upperRadiusLimit = 85;
     this.orbitCam.wheelDeltaPercentage = 0.06;
     this.orbitCam.minZ = 0.1;
 
-    this.walkCam = new FreeCamera('studioWalkCam', new Vector3(-5.8, 1.68, 0.8), this.scene);
+    this.walkCam = new FreeCamera('studioWalkCam', new Vector3(-6.4, 1.68, 1.0), this.scene);
     this.walkCam.speed = 0.25;
     this.walkCam.inertia = 0.72;
     this.walkCam.angularSensibility = 2600;
@@ -97,12 +112,22 @@ class ArchvizStudioProApp {
 
     this.scene.activeCamera = this.orbitCam;
 
+    // Light-Blue Silhouette Selection Outline Layer!
+    this.highlightLayer = new HighlightLayer('archvizBlueSelectionOutline', this.scene, {
+      blurHorizontalSize: 0.9,
+      blurVerticalSize: 0.9,
+    });
+
     this.sunRig = new HdriSunRig(this.scene);
     this.sunRig.initPostProcessing([this.orbitCam, this.walkCam]);
 
+    this.iesSystem = new IesLightSystem(this.scene);
+    this.foliageSystem = new ExteriorFoliageSystem(this.scene, this.sunRig.shadowGen);
     this.matMgr = new AssetMaterialManager(this.scene, this.sunRig.shadowGen);
     this.bpGen = new BlueprintGenerator(this.scene, this.sunRig.shadowGen, this.matMgr);
     this.bakingEngine = new GuidedBakingEngine(this.scene);
+    this.historyMgr = new ProjectHistoryManager();
+
     this.bpOverlay = new BlueprintOverlayRenderer(
       document.getElementById('blueprintCanvas') as HTMLCanvasElement
     );
@@ -111,20 +136,17 @@ class ArchvizStudioProApp {
       this.orbitCam
     );
 
-    // Industry-standard Babylon.js 3D Transform Gizmos (Move / Rotate / Scale) with Metric Snapping
     this.gizmoMgr = new GizmoManager(this.scene);
     this.gizmoMgr.usePointerToAttachGizmos = false;
     this.gizmoMgr.clearGizmoOnEmptyPointerEvent = false;
     this.setGizmoMode('select');
 
-    // Sync CAD interactive selection & dragging back to 3D viewport + Gizmo + Outliner!
-    this.bpOverlay.onSelectFurniture = (item) => {
-      this.selectFurnitureItem(item);
-    };
+    this.bpOverlay.onSelectFurniture = (item) => this.selectFurnitureItem(item);
     this.bpOverlay.onFurnitureMoved = (item) => {
       this.toast(
         `CAD Snapped "${item.name}" → X: ${item.root.position.x.toFixed(2)}m, Z: ${item.root.position.z.toFixed(2)}m`
       );
+      this.recordUndoState();
     };
     this.navGizmo.onSnapView = (view, isOrtho) => {
       this.switchToOrbit();
@@ -133,7 +155,7 @@ class ArchvizStudioProApp {
         btn.textContent = isOrtho ? 'Ortho' : 'Persp';
         btn.classList.toggle('active', isOrtho);
       }
-      this.toast(`Camera snapped to ${view.toUpperCase()} (${isOrtho ? 'Orthographic' : 'Perspective'})`);
+      this.toast(`Snapped to ${view.toUpperCase()} (${isOrtho ? 'Orthographic' : 'Perspective'})`);
     };
 
     this.bindSplitSlider();
@@ -171,33 +193,44 @@ class ArchvizStudioProApp {
     this.renderHdriLibraryUI();
     this.renderMaterialLibraryUI();
     this.renderModelLibraryUI();
-    await this.loadBlueprint(RESIDENTIAL_3BED_BLUEPRINT, true);
+    this.renderIesLibraryUI();
+    this.populateInspectorMaterialDropdown();
+
+    // Launch with the flagship Double-Storey 4-Bed Villa!
+    await this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
   }
 
-  private async loadBlueprint(design: BlueprintDesign, stageFurniture: boolean): Promise<void> {
+  private async loadBlueprint(
+    design: BlueprintDesign,
+    stageFurniture: boolean,
+    skipHistory = false
+  ): Promise<void> {
     this.activeDesign = design;
+    this.activeStorey = 'all';
+    this.explodedStoreys = false;
+    this.meshMaterialOverrides = {};
     this.clearSelection();
     this.bakingEngine.resetSteps();
+    this.iesSystem.clear();
 
     this.activeResult = this.bpGen.generate(design);
     this.sunRig.syncInteriorLightsForBlueprint(design);
     this.bpGen.setDollhouseMode(this.dollhouseActive);
+    this.foliageSystem.populateAroundFootprint(design.widthM, design.depthM, design.hasPool);
 
     const sub = document.getElementById('projectSubtitle');
     if (sub) sub.textContent = `Project: ${design.name} • ${design.subtitle}`;
 
     if (stageFurniture) {
-      if (design.category === 'residential') {
-        this.toast('Generating 3-Bed Villa with AAA Luxury Beds, Indoor Plants & Exterior PBR...');
-        await this.matMgr.stageDefault3BedFurniture();
-      } else {
-        this.toast('Generating Corporate Atrium with Executive Boardroom, Workstations & Planters...');
-        await this.matMgr.stageCorporateLobbyFurniture();
-      }
+      await this.matMgr.stageForBlueprint(design.id, design.storeyHeightM);
+      // Place 2 signature IES architectural lights by default so user immediately sees IES photometry!
+      this.iesSystem.spawnIesLight('ies_pendant_pool_45', new Vector3(6.0, 2.85, 1.4), 24, 2800, 62);
+      this.iesSystem.spawnIesLight('ies_wall_washer_35', new Vector3(-2.5, 3.1, 0.2), 20, 3100, 54);
     } else {
       this.matMgr.clearPlacedFurniture();
     }
 
+    this.renderStoreyControls();
     this.renderRoomQuickButtons();
     this.renderOutlinerTree();
     this.refreshGuidedBakingUI();
@@ -205,67 +238,341 @@ class ArchvizStudioProApp {
 
     this.switchToOrbit();
     this.frameSelectionOrScene();
-    this.toast(
-      `${design.name} ready • Press F to Frame • Q/W/E/R for 3D Gizmos • Click CAD objects to inspect & move!`
-    );
-  }
 
-  private syncBlueprintOverlayCanvas(): void {
-    const stage = document.getElementById('viewportStage');
-    const bpCanvas = document.getElementById('blueprintCanvas') as HTMLCanvasElement | null;
-    if (stage && bpCanvas) {
-      bpCanvas.style.width = `${stage.clientWidth}px`;
-      this.bpOverlay.snap = { enabled: this.snapEnabled, gridStepM: this.snapGridM };
-      this.bpOverlay.render(this.activeDesign, this.matMgr.placedModels);
+    if (!skipHistory) {
+      this.recordUndoState();
     }
   }
 
-  /**
-   * Industry-standard `F` to Frame in ALL views (3D Orbit, Orthographic, Walk, AND Technical CAD View)!
-   */
+  // ==================== PROJECT FILE SYSTEM & UNDO / REDO ====================
+  private captureProjectSnapshot(): ProjectSnapshot {
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      blueprintId: this.activeDesign.id,
+      activeStorey: this.activeStorey,
+      explodedStoreys: this.explodedStoreys,
+      hdriId: this.sunRig.activeHdriId,
+      timeHour: this.sunRig.timeHour,
+      giMethod: this.sunRig.giMethod,
+      furniture: this.matMgr.placedModels.map((f) => ({
+        modelId: f.modelId,
+        name: f.name,
+        pos: ProjectHistoryManager.vecToArr(f.root.position),
+        rot: ProjectHistoryManager.vecToArr(f.root.rotation),
+        scale: ProjectHistoryManager.vecToArr(f.root.scaling),
+        visible: f.visible,
+        locked: f.locked,
+      })),
+      iesLights: this.iesSystem.placedLights.map((l) => ({
+        profileId: l.profileId,
+        name: l.name,
+        pos: ProjectHistoryManager.vecToArr(l.root.position),
+        intensity: l.intensity,
+        kelvin: l.kelvin,
+        angleDeg: l.angleDeg,
+      })),
+      meshMaterialOverrides: { ...this.meshMaterialOverrides },
+    };
+  }
+
+  private recordUndoState(): void {
+    this.historyMgr.pushSnapshot(this.captureProjectSnapshot());
+    this.syncUndoRedoButtons();
+  }
+
+  private syncUndoRedoButtons(): void {
+    const u = document.getElementById('btnUndo') as HTMLButtonElement | null;
+    const r = document.getElementById('btnRedo') as HTMLButtonElement | null;
+    if (u) u.disabled = !this.historyMgr.canUndo();
+    if (r) r.disabled = !this.historyMgr.canRedo();
+  }
+
+  private async restoreSnapshot(snap: ProjectSnapshot): Promise<void> {
+    const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId) || RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
+    if (preset.id !== this.activeDesign.id) {
+      await this.loadBlueprint(preset, false, true);
+    }
+
+    this.matMgr.clearPlacedFurniture();
+    for (const f of snap.furniture) {
+      const s = Math.max(0, Math.floor(f.pos[1] / Math.max(1, this.activeDesign.storeyHeightM)));
+      const item = await this.matMgr.spawnLibraryModel(
+        f.modelId,
+        new Vector3(f.pos[0], f.pos[1], f.pos[2]),
+        f.rot[1],
+        f.scale[0],
+        s
+      );
+      if (item) {
+        item.root.position.set(f.pos[0], f.pos[1], f.pos[2]);
+        item.root.rotation.set(f.rot[0], f.rot[1], f.rot[2]);
+        item.root.scaling.set(f.scale[0], f.scale[1], f.scale[2]);
+        item.visible = f.visible;
+        item.locked = f.locked;
+        item.root.setEnabled(f.visible);
+      }
+    }
+
+    this.iesSystem.clear();
+    for (const l of snap.iesLights) {
+      this.iesSystem.spawnIesLight(l.profileId, new Vector3(l.pos[0], l.pos[1], l.pos[2]), l.intensity, l.kelvin, l.angleDeg);
+    }
+
+    // Restore material overrides
+    this.meshMaterialOverrides = { ...snap.meshMaterialOverrides };
+    if (this.activeResult) {
+      for (const m of this.activeResult.root.getChildMeshes()) {
+        const matId = this.meshMaterialOverrides[m.name];
+        if (matId) this.matMgr.applyMaterialToMesh(m, matId);
+      }
+    }
+
+    this.sunRig.timeHour = snap.timeHour;
+    this.sunRig.selectHdriById(snap.hdriId);
+    this.setActiveStorey(snap.activeStorey);
+    this.explodedStoreys = snap.explodedStoreys;
+    this.bpGen.setExplodedView(this.explodedStoreys);
+    this.renderOutlinerTree();
+    this.syncBlueprintOverlayCanvas();
+    this.syncUndoRedoButtons();
+  }
+
+  // ==================== LIGHT-BLUE SELECTION OUTLINE & INSPECTOR ====================
+  private applyLightBlueOutline(meshes: AbstractMesh[]): void {
+    this.highlightLayer.removeAllMeshes();
+    const skyBlue = Color3.FromHexString('#38bdf8');
+    for (const m of meshes) {
+      if (m instanceof Mesh) {
+        this.highlightLayer.addMesh(m, skyBlue);
+      }
+    }
+  }
+
+  private selectFurnitureItem(item: PlacedFurnitureItem | null): void {
+    this.selectedIesLight = null;
+    this.selectedFurniture = item;
+    this.selectedNode = item ? item.root : null;
+    this.bpOverlay.setSelectedUid(item ? item.uid : null);
+
+    if (item) {
+      this.applyLightBlueOutline(item.meshes);
+      if (!item.locked) {
+        if (this.gizmoMode === 'select') this.setGizmoMode('move');
+        else this.gizmoMgr.attachToNode(item.root);
+      } else {
+        this.gizmoMgr.attachToNode(null);
+      }
+    } else {
+      this.highlightLayer.removeAllMeshes();
+      this.gizmoMgr.attachToNode(null);
+    }
+
+    this.updateSelectionBar();
+    this.syncSelectedInspectors();
+    this.renderOutlinerTree();
+  }
+
+  private selectIesLight(light: PlacedIesLight | null): void {
+    this.selectedFurniture = null;
+    this.selectedIesLight = light;
+    this.selectedNode = light ? light.root : null;
+    this.bpOverlay.setSelectedUid(null);
+
+    if (light) {
+      this.applyLightBlueOutline(light.fixtureMeshes);
+      if (this.gizmoMode === 'select') this.setGizmoMode('move');
+      else this.gizmoMgr.attachToNode(light.root);
+    } else {
+      this.highlightLayer.removeAllMeshes();
+      this.gizmoMgr.attachToNode(null);
+    }
+
+    this.updateSelectionBar();
+    this.syncSelectedInspectors();
+    this.renderOutlinerTree();
+  }
+
+  private selectArchMesh(mesh: AbstractMesh | null): void {
+    this.selectedFurniture = null;
+    this.selectedIesLight = null;
+    this.selectedNode = mesh;
+    this.bpOverlay.setSelectedUid(null);
+
+    if (mesh) {
+      this.applyLightBlueOutline([mesh]);
+      if (!this.lockedMeshIds.has(mesh.uniqueId) && this.gizmoMode !== 'select') {
+        this.gizmoMgr.attachToNode(mesh);
+      } else {
+        this.gizmoMgr.attachToNode(null);
+      }
+    } else {
+      this.highlightLayer.removeAllMeshes();
+      this.gizmoMgr.attachToNode(null);
+    }
+
+    this.updateSelectionBar();
+    this.syncSelectedInspectors();
+    this.renderOutlinerTree();
+  }
+
+  private clearSelection(): void {
+    this.selectedFurniture = null;
+    this.selectedIesLight = null;
+    this.selectedNode = null;
+    this.gizmoMgr.attachToNode(null);
+    this.highlightLayer.removeAllMeshes();
+    this.bpOverlay.setSelectedUid(null);
+    this.updateSelectionBar();
+    this.syncSelectedInspectors();
+  }
+
+  private getSelectedPrimaryMaterial(): PBRMaterial | null {
+    if (this.selectedNode instanceof AbstractMesh && this.selectedNode.material instanceof PBRMaterial) {
+      return this.selectedNode.material;
+    }
+    if (this.selectedFurniture) {
+      for (const m of this.selectedFurniture.meshes) {
+        if (m.material instanceof PBRMaterial) return m.material;
+      }
+    }
+    return null;
+  }
+
+  private syncSelectedInspectors(): void {
+    const matCard = document.getElementById('selectedMaterialInspector');
+    const iesCard = document.getElementById('selectedIesInspector');
+
+    if (this.selectedIesLight) {
+      matCard?.classList.add('hidden');
+      iesCard?.classList.remove('hidden');
+      const l = this.selectedIesLight;
+      const nameEl = document.getElementById('inspIesName');
+      if (nameEl) nameEl.textContent = l.name;
+      (document.getElementById('slIesInt') as HTMLInputElement).value = String(l.intensity);
+      (document.getElementById('valIesInt') as HTMLElement).textContent = String(l.intensity);
+      (document.getElementById('slIesKelvin') as HTMLInputElement).value = String(l.kelvin);
+      (document.getElementById('valIesKelvin') as HTMLElement).textContent = `${l.kelvin}K`;
+      (document.getElementById('slIesAngle') as HTMLInputElement).value = String(l.angleDeg);
+      (document.getElementById('valIesAngle') as HTMLElement).textContent = `${l.angleDeg}°`;
+      return;
+    }
+
+    iesCard?.classList.add('hidden');
+    const mat = this.getSelectedPrimaryMaterial();
+    if (!mat) {
+      matCard?.classList.add('hidden');
+      return;
+    }
+
+    matCard?.classList.remove('hidden');
+    const nameEl = document.getElementById('inspObjName');
+    if (nameEl) nameEl.textContent = this.getSelectedLabel();
+
+    const rough = mat.roughness ?? 0.5;
+    const metal = mat.metallic ?? 0.05;
+    const bump = mat.bumpTexture ? mat.bumpTexture.level : 0.8;
+    const uvScale = mat.albedoTexture instanceof Texture ? mat.albedoTexture.uScale : 1.0;
+
+    (document.getElementById('slInspRough') as HTMLInputElement).value = String(rough);
+    (document.getElementById('valInspRough') as HTMLElement).textContent = rough.toFixed(2);
+    (document.getElementById('slInspMetal') as HTMLInputElement).value = String(metal);
+    (document.getElementById('valInspMetal') as HTMLElement).textContent = metal.toFixed(2);
+    (document.getElementById('slInspBump') as HTMLInputElement).value = String(bump);
+    (document.getElementById('valInspBump') as HTMLElement).textContent = bump.toFixed(2);
+    (document.getElementById('slInspUv') as HTMLInputElement).value = String(uvScale);
+    (document.getElementById('valInspUv') as HTMLElement).textContent = `${uvScale.toFixed(2)}×`;
+    (document.getElementById('inspAlbedoColor') as HTMLInputElement).value = mat.albedoColor.toHexString();
+  }
+
+  private populateInspectorMaterialDropdown(): void {
+    const sel = document.getElementById('inspMatSwap') as HTMLSelectElement | null;
+    if (!sel) return;
+    sel.innerHTML = '<option value="">— Swap PBR Material —</option>';
+    for (const m of this.matMgr.materials) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = `${m.name} (${m.category})`;
+      sel.appendChild(opt);
+    }
+  }
+
+  // ==================== MULTI-STOREY VISUALIZER (3D + CAD SYNC) ====================
+  private renderStoreyControls(): void {
+    const wrap = document.getElementById('storeyButtons');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+
+    const addBtn = (label: string, val: number | 'all') => {
+      const btn = document.createElement('button');
+      btn.className = `storey-btn ${this.activeStorey === val ? 'active' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => this.setActiveStorey(val));
+      wrap.appendChild(btn);
+    };
+
+    addBtn('All', 'all');
+    for (let s = this.activeDesign.storeyCount - 1; s >= 0; s--) {
+      addBtn(s === 0 ? 'L0 Gnd' : `Level ${s}`, s);
+    }
+  }
+
+  private setActiveStorey(storey: number | 'all'): void {
+    this.activeStorey = storey;
+    this.bpGen.setActiveStorey(storey);
+    this.bpOverlay.setActiveStorey(storey);
+    this.matMgr.syncFurnitureForStoreyFilter(storey, this.explodedStoreys, this.activeDesign.storeyHeightM);
+    this.renderStoreyControls();
+
+    if (storey !== 'all') {
+      const y = storey * this.activeDesign.storeyHeightM + 1.4;
+      this.orbitCam.setTarget(new Vector3(0, y, 0));
+      this.toast(`Storey Visualizer: Isolated Level ${storey} in both 3D & Technical CAD Views`);
+    } else {
+      this.toast('Storey Visualizer: Showing All Levels');
+    }
+  }
+
+  // ==================== CAMERA FRAME (F) & GIZMOS ====================
   public frameSelectionOrScene(): void {
-    // 1. Frame Technical CAD Viewport
     this.bpOverlay.frameSelection();
 
-    // 2. Compute world bounding center & radius of selected object (or entire building!)
-    let center = new Vector3(0, 1.8, 0);
-    let radius = Math.max(this.activeDesign.widthM, this.activeDesign.depthM) * 1.15;
+    let center = new Vector3(0, (this.activeDesign.storeyCount * this.activeDesign.storeyHeightM) * 0.45, 0);
+    let radius = Math.max(this.activeDesign.widthM, this.activeDesign.depthM) * 1.25 + this.activeDesign.storeyCount * 2.5;
 
     if (this.selectedFurniture) {
       this.selectedFurniture.root.computeWorldMatrix(true);
       const b = this.selectedFurniture.root.getHierarchyBoundingVectors(true);
       center = Vector3.Center(b.min, b.max);
       radius = Math.max(3.6, Vector3.Distance(b.min, b.max) * 1.45);
+    } else if (this.selectedIesLight) {
+      center = this.selectedIesLight.root.position.clone();
+      radius = 4.2;
     } else if (this.selectedNode instanceof AbstractMesh) {
       const bi = this.selectedNode.getBoundingInfo().boundingBox;
       center = bi.centerWorld.clone();
-      radius = Math.max(4.5, bi.extendSizeWorld.length() * 2.6);
+      radius = Math.max(4.5, bi.extendSizeWorld.length() * 2.5);
     }
 
     if (this.scene.activeCamera === this.walkCam) {
       this.walkCam.setTarget(center);
-      this.toast(`Framed "${this.getSelectedLabel()}" in Walkthrough Camera`);
     } else {
       this.orbitCam.setTarget(center);
       this.orbitCam.radius = radius;
-      if (this.navGizmo.isOrthographic()) {
-        this.navGizmo.applyCameraProjection();
-      }
-      this.toast(`Framed "${this.getSelectedLabel()}" (F) across 3D & CAD Views`);
+      if (this.navGizmo.isOrthographic()) this.navGizmo.applyCameraProjection();
     }
+    this.toast(`Framed "${this.getSelectedLabel()}" (F)`);
   }
 
   private getSelectedLabel(): string {
     if (this.selectedFurniture) return this.selectedFurniture.name;
+    if (this.selectedIesLight) return this.selectedIesLight.name;
     if (this.selectedNode instanceof AbstractMesh) {
       return (this.selectedNode.metadata?.label as string) || this.selectedNode.name;
     }
     return this.activeDesign.name;
   }
 
-  /**
-   * Configures Babylon.js Move / Rotate / Scale 3D Gizmos with live metric grid & angle snapping!
-   */
   private setGizmoMode(mode: GizmoMode): void {
     this.gizmoMode = mode;
     this.measureMode = false;
@@ -273,7 +580,6 @@ class ArchvizStudioProApp {
     this.gizmoMgr.positionGizmoEnabled = mode === 'move';
     this.gizmoMgr.rotationGizmoEnabled = mode === 'rotate';
     this.gizmoMgr.scaleGizmoEnabled = mode === 'scale';
-
     this.applySnapToGizmos();
 
     if (this.selectedNode && mode !== 'select') {
@@ -298,69 +604,34 @@ class ArchvizStudioProApp {
       posG.onDragEndObservable.clear();
       posG.onDragEndObservable.add(() => {
         if (this.selectedFurniture && this.snapEnabled) {
-          // Keep furniture cleanly snapped to metric grid & floor surface
           const p = this.selectedFurniture.root.position;
           p.x = Math.round(p.x / this.snapGridM) * this.snapGridM;
           p.z = Math.round(p.z / this.snapGridM) * this.snapGridM;
-          p.y = Math.max(0.08, p.y);
         }
         this.syncBlueprintOverlayCanvas();
+        this.recordUndoState();
       });
     }
     if (rotG) {
-      rotG.snapDistance = this.snapEnabled ? Math.PI / 12 : 0; // 15° snap
+      rotG.snapDistance = this.snapEnabled ? Math.PI / 12 : 0;
       rotG.onDragEndObservable.clear();
-      rotG.onDragEndObservable.add(() => this.syncBlueprintOverlayCanvas());
+      rotG.onDragEndObservable.add(() => {
+        this.syncBlueprintOverlayCanvas();
+        this.recordUndoState();
+      });
     }
     if (sclG) {
       sclG.snapDistance = this.snapEnabled ? 0.1 : 0;
       sclG.onDragEndObservable.clear();
-      sclG.onDragEndObservable.add(() => this.syncBlueprintOverlayCanvas());
+      sclG.onDragEndObservable.add(() => {
+        this.syncBlueprintOverlayCanvas();
+        this.recordUndoState();
+      });
     }
     this.bpOverlay.snap = { enabled: this.snapEnabled, gridStepM: this.snapGridM };
   }
 
-  private selectFurnitureItem(item: PlacedFurnitureItem | null): void {
-    this.selectedFurniture = item;
-    this.selectedNode = item ? item.root : null;
-    this.bpOverlay.setSelectedUid(item ? item.uid : null);
-
-    if (item && !item.locked) {
-      if (this.gizmoMode === 'select') {
-        this.setGizmoMode('move');
-      } else {
-        this.gizmoMgr.attachToNode(item.root);
-      }
-    } else {
-      this.gizmoMgr.attachToNode(null);
-    }
-
-    this.updateSelectionBar();
-    this.renderOutlinerTree();
-  }
-
-  private selectArchMesh(mesh: AbstractMesh | null): void {
-    this.selectedFurniture = null;
-    this.selectedNode = mesh;
-    this.bpOverlay.setSelectedUid(null);
-
-    if (mesh && !this.lockedMeshIds.has(mesh.uniqueId) && this.gizmoMode !== 'select') {
-      this.gizmoMgr.attachToNode(mesh);
-    } else {
-      this.gizmoMgr.attachToNode(null);
-    }
-    this.updateSelectionBar();
-    this.renderOutlinerTree();
-  }
-
-  private clearSelection(): void {
-    this.selectedFurniture = null;
-    this.selectedNode = null;
-    this.gizmoMgr.attachToNode(null);
-    this.bpOverlay.setSelectedUid(null);
-    this.updateSelectionBar();
-  }
-
+  // ==================== LIBRARY UI RENDERERS ====================
   private renderHdriLibraryUI(): void {
     const grid = document.getElementById('hdriGrid');
     if (!grid) return;
@@ -376,9 +647,46 @@ class ArchvizStudioProApp {
       card.addEventListener('click', () => {
         this.sunRig.selectHdriById(h.id);
         this.renderHdriLibraryUI();
-        this.toast(`Loaded 2K HDRI Haven Sky: ${h.name} (Sun Linked)`);
+        this.recordUndoState();
+        this.toast(`2K HDRI Haven Sky Active: ${h.name}`);
       });
       grid.appendChild(card);
+    }
+  }
+
+  private renderIesLibraryUI(): void {
+    const wrap = document.getElementById('iesLibraryGrid');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+
+    for (const spec of IES_LIGHT_LIBRARY) {
+      const card = document.createElement('div');
+      card.className = 'ies-card';
+      card.draggable = true;
+      card.innerHTML = `
+        <div class="ies-cone-icon"></div>
+        <div>
+          <div class="ies-info-title">${spec.name}</div>
+          <div class="ies-info-sub">${spec.defaultKelvin}K • ${spec.angleDeg}° • ${spec.description}</div>
+        </div>
+      `;
+      card.addEventListener('dragstart', (e) => {
+        e.dataTransfer?.setData(
+          'application/x-archviz',
+          JSON.stringify({ type: 'ies', id: spec.id, name: spec.name })
+        );
+      });
+      card.addEventListener('click', () => {
+        const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
+        const y = s * this.activeDesign.storeyHeightM + (spec.ringPattern === 'uplight' ? 0.2 : 2.95);
+        const placed = this.iesSystem.spawnIesLight(spec.id, new Vector3(0, y, 2.0));
+        if (placed) {
+          this.selectIesLight(placed);
+          this.recordUndoState();
+          this.toast(`Placed IES Luminaire "${spec.name}" — Move with [W] or tune Lumens/Kelvin on right!`);
+        }
+      });
+      wrap.appendChild(card);
     }
   }
 
@@ -391,16 +699,12 @@ class ArchvizStudioProApp {
       const card = document.createElement('div');
       card.className = 'asset-card';
       card.draggable = true;
-      const bgStyle = mat.diffuse
-        ? `background-image: url('${mat.diffuse}')`
-        : `background-color: ${mat.swatchColor}`;
+      const bgStyle = mat.diffuse ? `background-image: url('${mat.diffuse}')` : `background-color: ${mat.swatchColor}`;
       card.innerHTML = `
         <div class="asset-thumb" style="${bgStyle}">
           <span class="asset-cat">${mat.category}</span>
         </div>
-        <div class="asset-meta">
-          <div class="asset-title">${mat.name}</div>
-        </div>
+        <div class="asset-meta"><div class="asset-title">${mat.name}</div></div>
       `;
       card.addEventListener('dragstart', (e) => {
         e.dataTransfer?.setData(
@@ -408,13 +712,15 @@ class ArchvizStudioProApp {
           JSON.stringify({ type: 'material', id: mat.id, name: mat.name })
         );
       });
-      // Click convenience: apply to currently selected architectural mesh!
       card.addEventListener('click', () => {
         if (this.selectedNode instanceof AbstractMesh) {
           this.matMgr.applyMaterialToMesh(this.selectedNode, mat.id);
+          this.meshMaterialOverrides[this.selectedNode.name] = mat.id;
+          this.syncSelectedInspectors();
+          this.recordUndoState();
           this.toast(`Applied "${mat.name}" to ${this.getSelectedLabel()}`);
         } else {
-          this.toast(`Drag "${mat.name}" onto any 3D wall, floor, ceiling, or exterior surface!`);
+          this.toast(`Drag "${mat.name}" onto any 3D mesh or select a wall/floor first!`);
         }
       });
       grid.appendChild(card);
@@ -438,9 +744,7 @@ class ArchvizStudioProApp {
         <div class="asset-thumb" style="background-image: url('${m.thumb}'); background-color: #202938;">
           <span class="asset-cat">${m.category}</span>
         </div>
-        <div class="asset-meta">
-          <div class="asset-title">${m.name}</div>
-        </div>
+        <div class="asset-meta"><div class="asset-title">${m.name}</div></div>
       `;
       card.addEventListener('dragstart', (e) => {
         e.dataTransfer?.setData(
@@ -449,21 +753,20 @@ class ArchvizStudioProApp {
         );
       });
       card.addEventListener('click', async () => {
-        const spawned = await this.matMgr.spawnLibraryModel(m.id, new Vector3(0, 0.08, 2.2), 0);
+        const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
+        const y = s * this.activeDesign.storeyHeightM + 0.1;
+        const spawned = await this.matMgr.spawnLibraryModel(m.id, new Vector3(0, y, 2.2), 0, 1.0, s);
         if (spawned) {
           this.selectFurnitureItem(spawned);
           this.syncBlueprintOverlayCanvas();
-          this.toast(`Placed ${m.name} — Move with 3D Gizmo [W] or drag on CAD view!`);
+          this.recordUndoState();
+          this.toast(`Placed ${m.name} on Level ${s}`);
         }
       });
       grid.appendChild(card);
     }
   }
 
-  /**
-   * Industry-standard hierarchical Scene Outliner (works identically across Technical CAD & 3D Views)
-   * with search filter, click-to-select, Frame (🎯), Visibility (👁), and Lock (🔒) controls.
-   */
   private renderOutlinerTree(): void {
     const tree = document.getElementById('outlinerTree');
     if (!tree) return;
@@ -473,16 +776,9 @@ class ArchvizStudioProApp {
 
     tree.innerHTML = '';
 
-    const archMeshes = this.activeResult ? this.activeResult.root.getChildMeshes() : [];
-    const floors = archMeshes.filter((m) => m.metadata?.archType === 'floor');
-    const wallsAndShell = archMeshes.filter(
-      (m) => m.metadata?.archType === 'wall' || m.metadata?.archType === 'ceiling' || m.metadata?.archType === 'exterior' || m.metadata?.archType === 'joinery'
-    );
-
     const buildGroup = (
       title: string,
       entries: Array<{
-        id: string;
         label: string;
         selected: boolean;
         visible: boolean;
@@ -509,8 +805,8 @@ class ArchvizStudioProApp {
           <span class="outliner-label" title="${e.label}">${e.label}</span>
           <div class="outliner-actions">
             <button class="out-act-btn act-frame" title="Frame (F)">🎯</button>
-            <button class="out-act-btn act-vis ${e.visible ? '' : 'dim'}" title="Toggle Visibility">${e.visible ? '👁' : '◌'}</button>
-            <button class="out-act-btn act-lock ${e.locked ? '' : 'dim'}" title="Lock Transform">${e.locked ? '🔒' : '🔓'}</button>
+            <button class="out-act-btn act-vis ${e.visible ? '' : 'dim'}" title="Visibility">${e.visible ? '👁' : '◌'}</button>
+            <button class="out-act-btn act-lock ${e.locked ? '' : 'dim'}" title="Lock">${e.locked ? '🔒' : '🔓'}</button>
           </div>
         `;
         row.addEventListener('click', () => e.onSelect());
@@ -538,12 +834,31 @@ class ArchvizStudioProApp {
       tree.appendChild(grp);
     };
 
-    // 1. Furniture, Plants & Corporate Assets
+    // 1. Placed IES Photometric Lights
     buildGroup(
-      'Furniture, Plants & Corporate',
+      'IES Photometric Lights',
+      this.iesSystem.placedLights.map((l) => ({
+        label: `${l.name} (${l.kelvin}K)`,
+        selected: this.selectedIesLight?.uid === l.uid,
+        visible: l.light.isEnabled(),
+        locked: false,
+        onSelect: () => this.selectIesLight(l),
+        onFrame: () => this.frameSelectionOrScene(),
+        onToggleVis: () => {
+          const en = !l.light.isEnabled();
+          l.light.setEnabled(en);
+          l.root.setEnabled(en);
+          this.renderOutlinerTree();
+        },
+        onToggleLock: () => {},
+      }))
+    );
+
+    // 2. Furniture, Plants, Tech Screens & Corporate Assets
+    buildGroup(
+      'Furniture, Plants & Tech',
       this.matMgr.placedModels.map((item) => ({
-        id: item.uid,
-        label: `${item.name}`,
+        label: `[L${item.storey}] ${item.name}`,
         selected: this.selectedFurniture?.uid === item.uid,
         visible: item.visible,
         locked: item.locked,
@@ -557,19 +872,26 @@ class ArchvizStudioProApp {
         },
         onToggleLock: () => {
           item.locked = !item.locked;
-          if (item.locked && this.selectedFurniture?.uid === item.uid) {
-            this.gizmoMgr.attachToNode(null);
-          }
+          if (item.locked && this.selectedFurniture?.uid === item.uid) this.gizmoMgr.attachToNode(null);
           this.renderOutlinerTree();
         },
       }))
     );
 
-    // 2. Rooms & Floors
+    // 3. Architectural Floors, Walls & Exterior
+    const archMeshes = this.activeResult ? this.activeResult.root.getChildMeshes() : [];
+    const floors = archMeshes.filter((m) => m.metadata?.archType === 'floor');
+    const shell = archMeshes.filter(
+      (m) =>
+        m.metadata?.archType === 'wall' ||
+        m.metadata?.archType === 'ceiling' ||
+        m.metadata?.archType === 'exterior' ||
+        m.metadata?.archType === 'joinery'
+    );
+
     buildGroup(
-      'Rooms & Floor Slabs',
+      'Storey Floors & Slabs',
       floors.map((m) => ({
-        id: String(m.uniqueId),
         label: (m.metadata?.label as string) || m.name,
         selected: this.selectedNode === m,
         visible: m.isVisible,
@@ -588,11 +910,9 @@ class ArchvizStudioProApp {
       }))
     );
 
-    // 3. Architectural Shell, Joinery & Exterior PBR Site
     buildGroup(
       'Architectural Shell & Exterior',
-      wallsAndShell.slice(0, 42).map((m) => ({
-        id: String(m.uniqueId),
+      shell.slice(0, 48).map((m) => ({
         label: (m.metadata?.label as string) || m.name,
         selected: this.selectedNode === m,
         visible: m.isVisible,
@@ -638,7 +958,7 @@ class ArchvizStudioProApp {
     this.walkCam.setTarget(new Vector3(stop.look[0], stop.look[1], stop.look[2]));
     document.getElementById('btnCamWalk')?.classList.add('active');
     document.getElementById('btnCamOrbit')?.classList.remove('active');
-    this.toast(`Camera: ${stop.name} (WASD + Mouse Drag • F to Frame)`);
+    this.toast(`Camera: ${stop.name}`);
   }
 
   private refreshGuidedBakingUI(): void {
@@ -655,10 +975,10 @@ class ArchvizStudioProApp {
     if (titleEl) titleEl.textContent = next.title;
     if (descEl) descEl.textContent = next.detail;
     if (btnEl) {
-      btnEl.textContent = doneCount === 5 ? '✓ All Steps Complete — Export Again' : `▶ Complete Step ${next.step} Now`;
+      btnEl.textContent = doneCount === 5 ? '✓ Ready — Export Again' : `▶ Complete Step ${next.step} Now`;
     }
     if (giEl) {
-      giEl.textContent = this.bakingEngine.isBaked ? '2K HDRI + AAA Baked GI' : '2K HDRI + Sun Rig';
+      giEl.textContent = this.bakingEngine.isBaked ? 'Baked GI + SSAO2' : this.sunRig.giMethod.toUpperCase();
     }
 
     const list = document.getElementById('bakeStepsList');
@@ -668,10 +988,7 @@ class ArchvizStudioProApp {
       const div = document.createElement('div');
       div.className = `bake-step-item ${s.done ? 'done' : ''}`;
       div.innerHTML = `
-        <div class="bake-step-row">
-          <span>${s.title}</span>
-          <span>${s.done ? '✓' : '○'}</span>
-        </div>
+        <div class="bake-step-row"><span>${s.title}</span><span>${s.done ? '✓' : '○'}</span></div>
         <div class="bake-step-detail">${s.detail}</div>
       `;
       div.addEventListener('click', () => void this.executeBakingStep(s.step));
@@ -701,7 +1018,7 @@ class ArchvizStudioProApp {
       setTimeout(() => progWrap?.classList.add('hidden'), 1200);
       this.toast(msg);
     } else if (stepNum === 5) {
-      this.toast('Packaging 1:1 metric .GLB + Steyn City interactive manifest...');
+      this.toast('Exporting 1:1 metric .GLB + Steyn City manifest...');
       const msg = await this.bakingEngine.step5ExportForSteynCity(
         this.activeResult.root,
         this.matMgr.furnitureParent,
@@ -710,6 +1027,16 @@ class ArchvizStudioProApp {
       this.toast(msg);
     }
     this.refreshGuidedBakingUI();
+  }
+
+  private syncBlueprintOverlayCanvas(): void {
+    const stage = document.getElementById('viewportStage');
+    const bpCanvas = document.getElementById('blueprintCanvas') as HTMLCanvasElement | null;
+    if (stage && bpCanvas) {
+      bpCanvas.style.width = `${stage.clientWidth}px`;
+      this.bpOverlay.snap = { enabled: this.snapEnabled, gridStepM: this.snapGridM };
+      this.bpOverlay.render(this.activeDesign, this.matMgr.placedModels);
+    }
   }
 
   private bindSplitSlider(): void {
@@ -731,16 +1058,14 @@ class ArchvizStudioProApp {
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       const rect = stage.getBoundingClientRect();
-      const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      applyPct(pct);
+      applyPct(((e.clientX - rect.left) / rect.width) * 100);
     });
     window.addEventListener('pointerup', () => {
       dragging = false;
     });
   }
 
-  private setSplitView(enabled: boolean, pct = 44): void {
-    this.splitViewEnabled = enabled;
+  private setSplitView(enabled: boolean, pct = 42): void {
     const layer = document.getElementById('blueprintSplitLayer');
     const divider = document.getElementById('splitDivider');
     const navDock = document.getElementById('navGizmoDock');
@@ -773,11 +1098,9 @@ class ArchvizStudioProApp {
       const raw = e.dataTransfer?.getData('application/x-archviz');
       if (!raw) return;
 
-      const payload = JSON.parse(raw) as { type: 'material' | 'model'; id: string; name: string };
+      const payload = JSON.parse(raw) as { type: 'material' | 'model' | 'ies'; id: string; name: string };
       const rect = this.canvas.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      const pick = this.scene.pick(px, py);
+      const pick = this.scene.pick(e.clientX - rect.left, e.clientY - rect.top);
 
       if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {
         this.toast('Drop directly onto a 3D wall, floor, ceiling, or exterior surface!');
@@ -786,19 +1109,38 @@ class ArchvizStudioProApp {
 
       if (payload.type === 'material') {
         this.matMgr.applyMaterialToMesh(pick.pickedMesh, payload.id);
-        this.toast(`Applied PBR Material "${payload.name}" → ${pick.pickedMesh.metadata?.label || pick.pickedMesh.name}`);
+        this.meshMaterialOverrides[pick.pickedMesh.name] = payload.id;
+        this.selectArchMesh(pick.pickedMesh);
+        this.recordUndoState();
+        this.toast(`Applied PBR "${payload.name}" → ${pick.pickedMesh.metadata?.label || pick.pickedMesh.name}`);
       } else if (payload.type === 'model') {
         const pt = pick.pickedPoint.clone();
         if (this.snapEnabled) {
           pt.x = Math.round(pt.x / this.snapGridM) * this.snapGridM;
           pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
         }
-        this.toast(`Placing 3D Model "${payload.name}" at 1:1 metric scale...`);
-        const placed = await this.matMgr.spawnLibraryModel(payload.id, pt, 0);
+        const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+        const placed = await this.matMgr.spawnLibraryModel(payload.id, pt, 0, 1.0, s);
         if (placed) {
           this.selectFurnitureItem(placed);
           this.syncBlueprintOverlayCanvas();
-          this.toast(`Placed "${payload.name}" at (${pt.x.toFixed(2)}m, ${pt.z.toFixed(2)}m)`);
+          this.recordUndoState();
+          this.toast(`Placed "${payload.name}" on Level ${s}`);
+        }
+      } else if (payload.type === 'ies') {
+        const pt = pick.pickedPoint.clone();
+        // If dropped on floor, elevate pendant/downlight to ceiling height unless uplight!
+        const spec = IES_LIGHT_LIBRARY.find((x) => x.id === payload.id);
+        if (spec && spec.ringPattern !== 'uplight') {
+          pt.y += 2.6;
+        } else {
+          pt.y += 0.14;
+        }
+        const placed = this.iesSystem.spawnIesLight(payload.id, pt);
+        if (placed) {
+          this.selectIesLight(placed);
+          this.recordUndoState();
+          this.toast(`Dropped IES Light "${payload.name}" — tune Lumens, Kelvin & Beam Angle on the right!`);
         }
       }
     });
@@ -814,11 +1156,10 @@ class ArchvizStudioProApp {
         return;
       }
 
-      // 3D Metric Measure Tool
       if (this.measureMode) {
         if (!this.measureStart) {
           this.measureStart = pick.pickedPoint.clone();
-          this.toast('Measure: Click second 3D point to calculate exact metric distance...');
+          this.toast('Measure: Click second 3D point...');
         } else {
           const dist = Vector3.Distance(this.measureStart, pick.pickedPoint);
           if (this.measureLine) this.measureLine.dispose();
@@ -828,21 +1169,26 @@ class ArchvizStudioProApp {
             this.scene
           );
           this.measureLine.color = new Color3(0.22, 0.78, 1.0);
-          this.toast(`Measured Distance: ${dist.toFixed(2)} meters (1:1 Metric)`);
+          this.toast(`Measured Distance: ${dist.toFixed(2)} meters`);
           this.measureStart = null;
         }
         return;
       }
 
-      // 1. Check if user clicked a placed Furniture / Plant / Corporate asset
-      const uid = pick.pickedMesh.metadata?.furnitureUid as string | undefined;
-      if (uid) {
-        const item = this.matMgr.placedModels.find((f) => f.uid === uid) || null;
+      const iesUid = pick.pickedMesh.metadata?.iesUid as string | undefined;
+      if (iesUid) {
+        const l = this.iesSystem.placedLights.find((x) => x.uid === iesUid) || null;
+        this.selectIesLight(l);
+        return;
+      }
+
+      const furnUid = pick.pickedMesh.metadata?.furnitureUid as string | undefined;
+      if (furnUid) {
+        const item = this.matMgr.placedModels.find((f) => f.uid === furnUid) || null;
         this.selectFurnitureItem(item);
         return;
       }
 
-      // 2. Otherwise select the architectural mesh itself (walls, floors, islands, exterior — ALL transformable!)
       if (pick.pickedMesh.metadata?.archType) {
         this.selectArchMesh(pick.pickedMesh);
       } else {
@@ -855,6 +1201,18 @@ class ArchvizStudioProApp {
     window.addEventListener('keydown', (e) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) void this.performRedo();
+        else void this.performUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        void this.performRedo();
+        return;
+      }
 
       const key = e.key.toLowerCase();
       if (key === 'f') {
@@ -869,21 +1227,40 @@ class ArchvizStudioProApp {
       } else if (key === 'r' && this.scene.activeCamera !== this.walkCam) {
         this.setGizmoMode('scale');
       } else if (key === 'delete' || key === 'backspace') {
-        if (this.selectedFurniture) {
-          this.deleteSelectedFurniture();
-        }
+        this.deleteSelected();
       }
     });
   }
 
-  private deleteSelectedFurniture(): void {
-    if (!this.selectedFurniture) return;
-    for (const m of this.selectedFurniture.meshes) m.dispose();
-    this.selectedFurniture.root.dispose();
-    this.matMgr.placedModels = this.matMgr.placedModels.filter((x) => x !== this.selectedFurniture);
-    this.clearSelection();
-    this.syncBlueprintOverlayCanvas();
-    this.renderOutlinerTree();
+  private async performUndo(): Promise<void> {
+    const snap = this.historyMgr.undo();
+    if (!snap) return;
+    await this.restoreSnapshot(snap);
+    this.toast('Undo applied (Ctrl+Z)');
+  }
+
+  private async performRedo(): Promise<void> {
+    const snap = this.historyMgr.redo();
+    if (!snap) return;
+    await this.restoreSnapshot(snap);
+    this.toast('Redo applied (Ctrl+Y)');
+  }
+
+  private deleteSelected(): void {
+    if (this.selectedFurniture) {
+      for (const m of this.selectedFurniture.meshes) m.dispose();
+      this.selectedFurniture.root.dispose();
+      this.matMgr.placedModels = this.matMgr.placedModels.filter((x) => x !== this.selectedFurniture);
+      this.clearSelection();
+      this.syncBlueprintOverlayCanvas();
+      this.renderOutlinerTree();
+      this.recordUndoState();
+    } else if (this.selectedIesLight) {
+      this.iesSystem.removeLight(this.selectedIesLight.uid);
+      this.clearSelection();
+      this.renderOutlinerTree();
+      this.recordUndoState();
+    }
   }
 
   private updateSelectionBar(): void {
@@ -896,7 +1273,7 @@ class ArchvizStudioProApp {
     }
     bar?.classList.remove('hidden');
     if (nameEl) nameEl.textContent = this.getSelectedLabel();
-    if (delBtn) delBtn.classList.toggle('hidden', !this.selectedFurniture);
+    if (delBtn) delBtn.classList.toggle('hidden', !this.selectedFurniture && !this.selectedIesLight);
   }
 
   private tickLoop(): void {
@@ -924,6 +1301,29 @@ class ArchvizStudioProApp {
   }
 
   private bindUI(): void {
+    // Save / Open / Undo / Redo
+    document.getElementById('btnProjSave')?.addEventListener('click', () => {
+      const snap = this.captureProjectSnapshot();
+      this.historyMgr.downloadProjectFile(snap, this.activeDesign.id);
+      this.toast(`Saved Project "${this.activeDesign.id}.archvizproj.json"`);
+    });
+    const projOpen = document.getElementById('projOpenInput') as HTMLInputElement;
+    projOpen.addEventListener('change', async () => {
+      const f = projOpen.files?.[0];
+      if (!f) return;
+      try {
+        const snap = await this.historyMgr.parseProjectFile(f);
+        await this.restoreSnapshot(snap);
+        this.recordUndoState();
+        this.toast(`Loaded saved project "${f.name}"`);
+      } catch (err: any) {
+        this.toast(`Project Load Error: ${err?.message || 'Invalid file'}`);
+      }
+      projOpen.value = '';
+    });
+    document.getElementById('btnUndo')?.addEventListener('click', () => void this.performUndo());
+    document.getElementById('btnRedo')?.addEventListener('click', () => void this.performRedo());
+
     // Workflow mode tabs
     document.querySelectorAll<HTMLButtonElement>('.wf-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -934,26 +1334,22 @@ class ArchvizStudioProApp {
           this.setSplitView(true, 100);
           this.activateLeftTab('outliner');
         } else if (mode === 'split') {
-          this.setSplitView(true, 44);
+          this.setSplitView(true, 42);
         } else {
           this.setSplitView(false);
         }
-
-        if (mode === 'baking') this.activateLeftTab('baking');
+        if (mode === 'baking') this.activateLeftTab('ies');
         else if (mode === 'materials') this.activateLeftTab('materials');
         else if (mode === 'walkthrough') this.jumpToRoomStop(0);
       });
     });
 
-    // Left dock tabs
     document.querySelectorAll<HTMLButtonElement>('.dock-tab').forEach((btn) => {
       btn.addEventListener('click', () => this.activateLeftTab(btn.dataset.ltab || 'outliner'));
     });
 
-    // Outliner live filter
     document.getElementById('outlinerSearch')?.addEventListener('input', () => this.renderOutlinerTree());
 
-    // Model category filter pills (All | Living | Bedroom | Plants | Corporate)
     document.querySelectorAll<HTMLButtonElement>('.filter-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.filter-pill').forEach((b) => b.classList.remove('active'));
@@ -963,27 +1359,43 @@ class ArchvizStudioProApp {
       });
     });
 
-    // Blueprint presets & CAD / SketchUp importers
+    // 3 Architectural Project Presets (3-Bed, 4-Bed Double-Storey, Corporate 4-Storey)
+    const setProjChip = (activeId: string) => {
+      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) => {
+        document.getElementById(id)?.classList.toggle('active', id === activeId);
+      });
+    };
     document.getElementById('btnLoad3Bed')?.addEventListener('click', () => {
-      document.getElementById('btnLoad3Bed')?.classList.add('active');
-      document.getElementById('btnLoadCorporate')?.classList.remove('active');
+      setProjChip('btnLoad3Bed');
       void this.loadBlueprint(RESIDENTIAL_3BED_BLUEPRINT, true);
     });
-    document.getElementById('btnLoadCorporate')?.addEventListener('click', () => {
-      document.getElementById('btnLoadCorporate')?.classList.add('active');
-      document.getElementById('btnLoad3Bed')?.classList.remove('active');
-      void this.loadBlueprint(CORPORATE_LOBBY_BLUEPRINT, true);
+    document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
+      setProjChip('btnLoad4BedDouble');
+      void this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
+    });
+    document.getElementById('btnLoadCorp4')?.addEventListener('click', () => {
+      setProjChip('btnLoadCorp4');
+      void this.loadBlueprint(CORPORATE_4STOREY_TOWER_BLUEPRINT, true);
     });
 
+    // Exploded Axonometric Storey Button
+    document.getElementById('btnExplodeStoreys')?.addEventListener('click', () => {
+      this.explodedStoreys = !this.explodedStoreys;
+      document.getElementById('btnExplodeStoreys')?.classList.toggle('active', this.explodedStoreys);
+      this.bpGen.setExplodedView(this.explodedStoreys);
+      this.matMgr.syncFurnitureForStoreyFilter(this.activeStorey, this.explodedStoreys, this.activeDesign.storeyHeightM);
+      this.toast(this.explodedStoreys ? 'Exploded Multi-Storey Axonometric View ON' : 'Exploded View OFF');
+    });
+
+    // CAD DXF & Custom SketchUp/Chocofur
     const dxfInput = document.getElementById('dxfUploadInput') as HTMLInputElement;
     dxfInput.addEventListener('change', async () => {
       const f = dxfInput.files?.[0];
       if (!f) return;
       try {
-        const text = await f.text();
-        const cadDesign = parseDxfFloorplan(text, f.name);
+        const cadDesign = parseDxfFloorplan(await f.text(), f.name);
         await this.loadBlueprint(cadDesign, false);
-        this.toast(`CAD Floorplan "${f.name}" extruded to 3D (UV2 Bake-Ready)!`);
+        this.toast(`CAD Floorplan "${f.name}" extruded to 3D!`);
       } catch (err: any) {
         this.toast(`CAD DXF Error: ${err?.message || 'Invalid ASCII DXF'}`);
       }
@@ -995,62 +1407,56 @@ class ArchvizStudioProApp {
       const f = customInput.files?.[0];
       if (!f) return;
       try {
-        const placed = await this.matMgr.importCustomModelFile(f, new Vector3(0, 0.08, 2.5));
+        const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
+        const placed = await this.matMgr.importCustomModelFile(
+          f,
+          new Vector3(0, s * this.activeDesign.storeyHeightM + 0.1, 2.5),
+          s
+        );
         this.selectFurnitureItem(placed);
         this.syncBlueprintOverlayCanvas();
-        this.toast(`Imported SketchUp/Chocofur model "${f.name}" — ready to transform!`);
+        this.recordUndoState();
+        this.toast(`Imported "${f.name}" onto Level ${s}`);
       } catch {
-        this.toast(`Could not import ${f.name} — export as .GLB or .OBJ from SketchUp/Blender.`);
+        this.toast(`Could not import ${f.name} — export as .GLB or .OBJ.`);
       }
       customInput.value = '';
     });
 
-    // Transform Gizmo Buttons (Q / W / E / R)
+    // Transform Gizmo & Snap
     document.getElementById('btnGizmoSelect')?.addEventListener('click', () => this.setGizmoMode('select'));
     document.getElementById('btnGizmoMove')?.addEventListener('click', () => this.setGizmoMode('move'));
     document.getElementById('btnGizmoRotate')?.addEventListener('click', () => this.setGizmoMode('rotate'));
     document.getElementById('btnGizmoScale')?.addEventListener('click', () => this.setGizmoMode('scale'));
-
-    // Metric Snapping Controls
     document.getElementById('btnSnapToggle')?.addEventListener('click', () => {
       this.snapEnabled = !this.snapEnabled;
       const btn = document.getElementById('btnSnapToggle');
       if (btn) {
-        btn.textContent = this.snapEnabled ? '🧲 Snap: ON' : '🧲 Snap: OFF';
+        btn.textContent = this.snapEnabled ? '🧲 Snap' : '🧲 Off';
         btn.classList.toggle('active', this.snapEnabled);
       }
       this.applySnapToGizmos();
       this.syncBlueprintOverlayCanvas();
     });
-
     (document.getElementById('snapGridSelect') as HTMLSelectElement).addEventListener('change', (e) => {
       this.snapGridM = parseFloat((e.target as HTMLSelectElement).value);
       this.applySnapToGizmos();
       this.syncBlueprintOverlayCanvas();
-      this.toast(`Metric Grid Snapping set to ${this.snapGridM.toFixed(2)} m`);
     });
-
     document.getElementById('btnFrameSelection')?.addEventListener('click', () => this.frameSelectionOrScene());
 
-    // Measure & Dollhouse
     document.getElementById('btnToolMeasure')?.addEventListener('click', () => {
       this.measureMode = !this.measureMode;
       this.measureStart = null;
       document.getElementById('btnToolMeasure')?.classList.toggle('active', this.measureMode);
-      this.toast(this.measureMode ? '3D Metric Measure Active — Click 2 points in 3D' : 'Measure Tool Off');
     });
     document.getElementById('btnToolDollhouse')?.addEventListener('click', () => {
       this.dollhouseActive = !this.dollhouseActive;
       this.bpGen.setDollhouseMode(this.dollhouseActive);
       document.getElementById('btnToolDollhouse')?.classList.toggle('active', this.dollhouseActive);
-      if (this.dollhouseActive) {
-        this.switchToOrbit();
-        this.orbitCam.beta = 0.56;
-        this.orbitCam.radius = 25;
-      }
     });
 
-    // Orthographic Quick Snap & Projection Toggle
+    // Ortho & Projection
     document.querySelectorAll<HTMLButtonElement>('.ortho-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const snap = btn.dataset.snap as OrthoSnapView;
@@ -1065,13 +1471,142 @@ class ArchvizStudioProApp {
         btn.textContent = ortho ? 'Ortho' : 'Persp';
         btn.classList.toggle('active', ortho);
       }
-      this.toast(`Projection switched to ${ortho ? 'Orthographic CAD' : 'Perspective 3D'}`);
     });
 
-    // Guided Baking buttons
+    // Selected Material & Texture Inspector bindings
+    (document.getElementById('inspMatSwap') as HTMLSelectElement).addEventListener('change', (e) => {
+      const matId = (e.target as HTMLSelectElement).value;
+      if (!matId) return;
+      if (this.selectedNode instanceof AbstractMesh) {
+        this.matMgr.applyMaterialToMesh(this.selectedNode, matId);
+        this.meshMaterialOverrides[this.selectedNode.name] = matId;
+      } else if (this.selectedFurniture) {
+        for (const m of this.selectedFurniture.meshes) this.matMgr.applyMaterialToMesh(m, matId);
+      }
+      this.syncSelectedInspectors();
+      this.recordUndoState();
+      (e.target as HTMLSelectElement).value = '';
+    });
+
+    (document.getElementById('inspAlbedoColor') as HTMLInputElement).addEventListener('input', (e) => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (mat) mat.albedoColor = Color3.FromHexString((e.target as HTMLInputElement).value);
+    });
+
+    const bindRange = (id: string, valId: string, fmt: (v: number) => string, apply: (v: number) => void) => {
+      const el = document.getElementById(id) as HTMLInputElement;
+      const vEl = document.getElementById(valId);
+      el.addEventListener('input', () => {
+        const v = parseFloat(el.value);
+        if (vEl) vEl.textContent = fmt(v);
+        apply(v);
+      });
+    };
+
+    bindRange('slInspRough', 'valInspRough', (v) => v.toFixed(2), (v) => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (mat) mat.roughness = v;
+    });
+    bindRange('slInspMetal', 'valInspMetal', (v) => v.toFixed(2), (v) => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (mat) mat.metallic = v;
+    });
+    bindRange('slInspBump', 'valInspBump', (v) => v.toFixed(2), (v) => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (mat?.bumpTexture) mat.bumpTexture.level = v;
+    });
+    bindRange('slInspUv', 'valInspUv', (v) => `${v.toFixed(2)}×`, (v) => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (mat?.albedoTexture instanceof Texture) {
+        mat.albedoTexture.uScale = v;
+        mat.albedoTexture.vScale = v;
+      }
+      if (mat?.bumpTexture instanceof Texture) {
+        mat.bumpTexture.uScale = v;
+        mat.bumpTexture.vScale = v;
+      }
+    });
+
+    // Selected IES Light Inspector bindings
+    bindRange('slIesInt', 'valIesInt', (v) => String(Math.round(v)), (v) => {
+      if (this.selectedIesLight) {
+        this.iesSystem.updateLightParams(this.selectedIesLight.uid, v, this.selectedIesLight.kelvin, this.selectedIesLight.angleDeg);
+      }
+    });
+    bindRange('slIesKelvin', 'valIesKelvin', (v) => `${Math.round(v)}K`, (v) => {
+      if (this.selectedIesLight) {
+        this.iesSystem.updateLightParams(this.selectedIesLight.uid, this.selectedIesLight.intensity, v, this.selectedIesLight.angleDeg);
+      }
+    });
+    bindRange('slIesAngle', 'valIesAngle', (v) => `${Math.round(v)}°`, (v) => {
+      if (this.selectedIesLight) {
+        this.iesSystem.updateLightParams(this.selectedIesLight.uid, this.selectedIesLight.intensity, this.selectedIesLight.kelvin, v);
+      }
+    });
+
+    // Raytracing & GI Method Controls
+    (document.getElementById('selGiMethod') as HTMLSelectElement).addEventListener('change', (e) => {
+      const method = (e.target as HTMLSelectElement).value as GiMethodId;
+      const { enableBakedGi } = this.sunRig.setGiMethod(method);
+      (document.getElementById('togBakedGi') as HTMLInputElement).checked = enableBakedGi;
+      (document.getElementById('togSsao') as HTMLInputElement).checked = this.sunRig.ssaoEnabled;
+      (document.getElementById('togSsr') as HTMLInputElement).checked = this.sunRig.ssrEnabled;
+      if (this.activeResult) {
+        this.bakingEngine.setBakedGiVisible(enableBakedGi, this.activeResult.bakeableMeshes);
+      }
+      this.refreshGuidedBakingUI();
+      this.toast(`Raytracing / GI Method switched to ${method.toUpperCase()}`);
+    });
+
+    (document.getElementById('togBakedGi') as HTMLInputElement).addEventListener('change', (e) => {
+      if (this.activeResult) {
+        this.bakingEngine.setBakedGiVisible((e.target as HTMLInputElement).checked, this.activeResult.bakeableMeshes);
+      }
+    });
+    (document.getElementById('togSsao') as HTMLInputElement).addEventListener('change', (e) => {
+      this.sunRig.setSsaoEnabled((e.target as HTMLInputElement).checked);
+    });
+    (document.getElementById('togSsr') as HTMLInputElement).addEventListener('change', (e) => {
+      this.sunRig.setSsrEnabled((e.target as HTMLInputElement).checked);
+    });
+    (document.getElementById('togDof') as HTMLInputElement).addEventListener('change', (e) => {
+      this.sunRig.setDepthOfField((e.target as HTMLInputElement).checked);
+    });
+
+    bindRange('slSsaoStr', 'valSsaoStr', (v) => v.toFixed(2), (v) => {
+      this.sunRig.updateSsaoParams(v, this.sunRig.ssaoRadius);
+    });
+    bindRange('slSsrStr', 'valSsrStr', (v) => v.toFixed(2), (v) => {
+      this.sunRig.setSsrStrength(v);
+    });
+
+    // Industry-Standard AAA Shadow Settings
+    (document.getElementById('togShadows') as HTMLInputElement).addEventListener('change', (e) => {
+      this.sunRig.setSoftShadows((e.target as HTMLInputElement).checked);
+    });
+    (document.getElementById('togPcss') as HTMLInputElement).addEventListener('change', (e) => {
+      this.sunRig.rebuildShadows(this.sunRig.shadowResolution, (e.target as HTMLInputElement).checked);
+    });
+    (document.getElementById('selShadowRes') as HTMLSelectElement).addEventListener('change', (e) => {
+      const res = parseInt((e.target as HTMLSelectElement).value, 10);
+      this.sunRig.rebuildShadows(res, this.sunRig.shadowPcssEnabled);
+      this.toast(`Shadow Map Resolution set to ${res}×${res} px`);
+    });
+    bindRange('slShadowDark', 'valShadowDark', (v) => `${Math.round((1 - v) * 100)}%`, (v) => {
+      this.sunRig.setShadowDarkness(v);
+    });
+
+    // Exterior Foliage & Wind System
+    (document.getElementById('togFoliage') as HTMLInputElement).addEventListener('change', (e) => {
+      this.foliageSystem.setVisible((e.target as HTMLInputElement).checked);
+    });
+    bindRange('slWindSpd', 'valWindSpd', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.foliageSystem.windSpeed = v;
+    });
+
+    // Guided Baking & Export
     document.getElementById('btnGuidedNextAction')?.addEventListener('click', () => {
-      const next = this.bakingEngine.getNextRecommendedStep();
-      void this.executeBakingStep(next.step);
+      void this.executeBakingStep(this.bakingEngine.getNextRecommendedStep().step);
     });
     const runFullBake = async () => {
       this.activateLeftTab('baking');
@@ -1079,11 +1614,7 @@ class ArchvizStudioProApp {
     };
     document.getElementById('btnRunFullAutoBake')?.addEventListener('click', () => void runFullBake());
     document.getElementById('btnAutoBakeAll')?.addEventListener('click', () => void runFullBake());
-
-    // Export for Steyn City Estates
-    document.getElementById('btnExportSteynCity')?.addEventListener('click', () => {
-      void this.executeBakingStep(5);
-    });
+    document.getElementById('btnExportSteynCity')?.addEventListener('click', () => void this.executeBakingStep(5));
 
     // Selection Quick Bar
     document.getElementById('btnSelFocus')?.addEventListener('click', () => this.frameSelectionOrScene());
@@ -1092,6 +1623,7 @@ class ArchvizStudioProApp {
       if (target) {
         target.rotation.y -= Math.PI / 12;
         this.syncBlueprintOverlayCanvas();
+        this.recordUndoState();
       }
     });
     document.getElementById('btnSelRotR')?.addEventListener('click', () => {
@@ -1099,17 +1631,24 @@ class ArchvizStudioProApp {
       if (target) {
         target.rotation.y += Math.PI / 12;
         this.syncBlueprintOverlayCanvas();
+        this.recordUndoState();
       }
     });
     document.getElementById('btnSelScaleUp')?.addEventListener('click', () => {
       const target = this.selectedFurniture ? this.selectedFurniture.root : (this.selectedNode as TransformNode | null);
-      if (target) target.scaling.scaleInPlace(1.1);
+      if (target) {
+        target.scaling.scaleInPlace(1.1);
+        this.recordUndoState();
+      }
     });
     document.getElementById('btnSelScaleDown')?.addEventListener('click', () => {
       const target = this.selectedFurniture ? this.selectedFurniture.root : (this.selectedNode as TransformNode | null);
-      if (target) target.scaling.scaleInPlace(0.9);
+      if (target) {
+        target.scaling.scaleInPlace(0.9);
+        this.recordUndoState();
+      }
     });
-    document.getElementById('btnSelDelete')?.addEventListener('click', () => this.deleteSelectedFurniture());
+    document.getElementById('btnSelDelete')?.addEventListener('click', () => this.deleteSelected());
 
     // Bottom Camera Controls
     document.getElementById('btnCamOrbit')?.addEventListener('click', () => this.switchToOrbit());
@@ -1129,17 +1668,14 @@ class ArchvizStudioProApp {
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';
     });
 
-    // Right Panel: Sun Compass & Lighting
+    // Sun Compass & Exposure
     const updateDialVisual = (hour: number) => {
       const h = Math.floor(hour);
       const m = Math.round((hour - h) * 60);
       const tEl = document.getElementById('sunDialTime');
       if (tEl) tEl.textContent = `${String(h).padStart(2, '0')}:${String(m === 60 ? 0 : m).padStart(2, '0')}`;
       const arm = document.getElementById('sunDialArm');
-      if (arm) {
-        const deg = ((hour - 6) / 14.5) * 260 - 130;
-        arm.style.transform = `rotate(${deg}deg)`;
-      }
+      if (arm) arm.style.transform = `rotate(${((hour - 6) / 14.5) * 260 - 130}deg)`;
     };
 
     document.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
@@ -1160,16 +1696,6 @@ class ArchvizStudioProApp {
       this.sunRig.updateSunAndHdri();
     });
 
-    const bindRange = (id: string, valId: string, fmt: (v: number) => string, apply: (v: number) => void) => {
-      const el = document.getElementById(id) as HTMLInputElement;
-      const vEl = document.getElementById(valId);
-      el.addEventListener('input', () => {
-        const v = parseFloat(el.value);
-        if (vEl) vEl.textContent = fmt(v);
-        apply(v);
-      });
-    };
-
     bindRange('slSunInt', 'valSunInt', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.sunRig.sunIntensityScale = v;
       this.sunRig.updateSunAndHdri();
@@ -1178,16 +1704,8 @@ class ArchvizStudioProApp {
       this.sunRig.skyExposure = v;
       this.sunRig.updateSunAndHdri();
     });
-    bindRange('slColorTemp', 'valColorTemp', (v) => `${Math.round(v)}K`, (v) => {
-      this.sunRig.colorTempK = v;
-      this.sunRig.updateSunAndHdri();
-    });
     bindRange('slLumens', 'valLumens', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.sunRig.interiorLumensScale = v;
-      this.sunRig.updateSunAndHdri();
-    });
-    bindRange('slBounce', 'valBounce', (v) => `${v.toFixed(2)}×`, (v) => {
-      this.sunRig.indirectBounce = v;
       this.sunRig.updateSunAndHdri();
     });
     bindRange('slLens', 'valLens', (v) => `${Math.round(v)} mm`, (v) => {
@@ -1198,28 +1716,13 @@ class ArchvizStudioProApp {
     bindRange('slExp', 'valExp', (v) => `${v.toFixed(2)} EV`, (v) => {
       this.sunRig.setExposureEV(v);
     });
-
-    (document.getElementById('togBakedGi') as HTMLInputElement).addEventListener('change', (e) => {
-      if (this.activeResult) {
-        this.bakingEngine.setBakedGiVisible(
-          (e.target as HTMLInputElement).checked,
-          this.activeResult.bakeableMeshes
-        );
-      }
-    });
-    (document.getElementById('togShadows') as HTMLInputElement).addEventListener('change', (e) => {
-      this.sunRig.setSoftShadows((e.target as HTMLInputElement).checked);
-    });
-    (document.getElementById('togDof') as HTMLInputElement).addEventListener('change', (e) => {
-      this.sunRig.setDepthOfField((e.target as HTMLInputElement).checked);
-    });
   }
 
   private activateLeftTab(tabName: string): void {
     document.querySelectorAll('.dock-tab').forEach((b) => {
       b.classList.toggle('active', (b as HTMLElement).dataset.ltab === tabName);
     });
-    ['outliner', 'materials', 'models', 'baking'].forEach((id) => {
+    ['outliner', 'materials', 'models', 'ies', 'baking'].forEach((id) => {
       document.getElementById(`ltab-${id}`)?.classList.toggle('hidden', id !== tabName);
     });
   }

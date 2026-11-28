@@ -1088,3 +1088,150 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* PROJECT FILE SYSTEM, 5 TABS, STOREY VISUALIZER, IES LIST & MATERIAL INSPECTOR */
+.file-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.file-actions button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.dock-tabs.five-tabs {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.dock-tabs.five-tabs .dock-tab {
+  font-size: 9.5px;
+  padding: 6px 2px;
+}
+
+.storey-dock {
+  position: absolute;
+  bottom: 58px;
+  right: 12px;
+  z-index: 15;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  backdrop-filter: blur(10px);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 78px;
+}
+
+.storey-head {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  text-align: center;
+}
+
+.storey-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.storey-btn,
+.storey-explode-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: #cbd5e1;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.storey-btn.active,
+.storey-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: var(--cyan);
+  color: #fff;
+}
+
+.storey-explode-btn.active {
+  background: rgba(212, 176, 106, 0.28);
+  border-color: var(--gold);
+  color: #fef08a;
+}
+
+.ies-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ies-card {
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: 0.15s ease;
+}
+
+.ies-card:hover {
+  border-color: var(--gold);
+  background: rgba(212, 176, 106, 0.1);
+}
+
+.ies-cone-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background: radial-gradient(circle at 50% 25%, #fde68a 0%, rgba(251, 191, 36, 0.28) 55%, #0f172a 100%);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  flex-shrink: 0;
+}
+
+.ies-info-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.ies-info-sub {
+  font-size: 9.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.inspector-card {
+  background: linear-gradient(160deg, rgba(56, 189, 248, 0.12), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.insp-obj-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.color-swatch {
+  width: 34px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}

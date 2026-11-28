@@ -24,6 +24,7 @@ export class BlueprintOverlayRenderer {
   private lastDesign: BlueprintDesign | null = null;
   private lastFurniture: PlacedFurnitureItem[] = [];
   private selectedUid: string | null = null;
+  public activeStorey: number | 'all' = 'all';
   private pxPerM = 20;
   private originX = 300;
   private originY = 250;
@@ -46,6 +47,11 @@ export class BlueprintOverlayRenderer {
     if (!ctx) throw new Error('2D context unavailable for BlueprintOverlayRenderer');
     this.ctx = ctx;
     this.bindPointerEvents();
+  }
+
+  public setActiveStorey(storey: number | 'all'): void {
+    this.activeStorey = storey;
+    if (this.lastDesign) this.render(this.lastDesign, this.lastFurniture);
   }
 
   public setSelectedUid(uid: string | null): void {
@@ -114,12 +120,14 @@ export class BlueprintOverlayRenderer {
 
       if (e.button !== 0) return;
 
-      // Hit-test furniture symbols in CAD view
+      // Hit-test furniture symbols on the active CAD storey
+      const cadStorey = this.activeStorey === 'all' ? 0 : this.activeStorey;
       const { x: mx, z: mz } = this.screenToMetric(sx, sy);
       let hit: PlacedFurnitureItem | null = null;
-      let bestDist = 1.15; // 1.15m generous CAD pick radius
+      let bestDist = 1.15;
       for (const item of this.lastFurniture) {
         if (!item.visible) continue;
+        if (this.activeStorey !== 'all' && item.storey !== cadStorey) continue;
         const d = Math.hypot(item.root.position.x - mx, item.root.position.z - mz);
         if (d < bestDist) {
           bestDist = d;
@@ -235,8 +243,10 @@ export class BlueprintOverlayRenderer {
       ctx.stroke();
     }
 
-    // Room fills & technical metric area callouts
+    // Room fills & technical metric area callouts (filtered cleanly to active CAD storey!)
+    const displayStorey = this.activeStorey === 'all' ? 0 : this.activeStorey;
     for (const room of design.rooms) {
+      if ((room.storey ?? 0) !== displayStorey) continue;
       const [rx, ry] = toPx(room.x - room.w * 0.5, room.z + room.d * 0.5);
       const rw = room.w * this.pxPerM;
       const rh = room.d * this.pxPerM;
@@ -273,8 +283,9 @@ export class BlueprintOverlayRenderer {
       ctx.fillText('INFINITY LAP POOL • 10.6 m × 3.0 m', px + 5.3 * this.pxPerM, py + 1.5 * this.pxPerM + 4);
     }
 
-    // Structural Walls & Glazing Openings
+    // Structural Walls & Glazing Openings for active CAD storey
     for (const wall of design.walls) {
+      if ((wall.storey ?? 0) !== displayStorey) continue;
       const [x1, y1] = toPx(wall.x1, wall.z1);
       const [x2, y2] = toPx(wall.x2, wall.z2);
 
@@ -324,9 +335,9 @@ export class BlueprintOverlayRenderer {
       ctx.fillText(`X:${this.dragGuideX.toFixed(2)}m  Z:${this.dragGuideZ.toFixed(2)}m`, gx + 15, gy - 12);
     }
 
-    // Interactive Placed Furniture CAD Blocks (click to select, drag to move!)
+    // Interactive Placed Furniture CAD Blocks for active CAD storey
     for (const item of furniture) {
-      if (!item.visible) continue;
+      if (!item.visible || item.storey !== displayStorey) continue;
       const [fx, fy] = toPx(item.root.position.x, item.root.position.z);
       const isSel = item.uid === this.selectedUid;
       const bw = Math.max(14, 1.4 * this.pxPerM);
@@ -380,7 +391,11 @@ export class BlueprintOverlayRenderer {
     ctx.fillStyle = '#e0f4ff';
     ctx.textAlign = 'left';
     ctx.font = '700 10.5px Inter, sans-serif';
-    ctx.fillText(`INTERACTIVE CAD: ${design.name.toUpperCase()}`, 24, h - 85);
+    ctx.fillText(
+      `CAD FLOORPLAN [LEVEL ${displayStorey}]: ${design.name.toUpperCase()}`,
+      24,
+      h - 85
+    );
     ctx.fillStyle = '#79c6ff';
     ctx.font = '500 9.5px Inter, sans-serif';
     ctx.fillText(

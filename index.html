@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>Archviz Studio Pro — Blueprint to AAA Baked Real-Time Walkthrough</title>
+    <title>Archviz Studio Pro — Next-Gen Blueprint, Raytraced GI &amp; Steyn City Builder</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -34,16 +34,27 @@
         <div class="brand-titles">
           <div class="brand-name">Archviz Studio Pro</div>
           <div id="projectSubtitle" class="brand-sub">
-            Project: Villa Verano — 3 Bed Residence • 252 m² • UV2 Bake-Ready
+            Project: The Horizon — 4 Bed Double-Storey • 390 m² • UV2 Bake-Ready
           </div>
         </div>
       </div>
 
+      <!-- PROJECT FILE SYSTEM & UNDO/REDO -->
+      <div class="file-actions">
+        <button id="btnProjSave" class="chip-btn" title="Save Project (.archvizproj.json)">💾 Save</button>
+        <label class="chip-btn file-chip" for="projOpenInput" title="Open Saved Project">
+          📂 Open
+          <input id="projOpenInput" type="file" accept=".json,.archvizproj.json" class="hidden" />
+        </label>
+        <button id="btnUndo" class="chip-btn" title="Undo (Ctrl+Z)" disabled>↶</button>
+        <button id="btnRedo" class="chip-btn" title="Redo (Ctrl+Y)" disabled>↷</button>
+      </div>
+
       <nav class="workflow-tabs">
         <button class="wf-tab" data-mode="blueprint">Technical CAD</button>
-        <button class="wf-tab" data-mode="materials">Materials &amp; Models</button>
-        <button class="wf-tab" data-mode="baking">HDRI &amp; Bake</button>
-        <button class="wf-tab" data-mode="walkthrough">3D Walkthrough</button>
+        <button class="wf-tab" data-mode="materials">Materials</button>
+        <button class="wf-tab" data-mode="baking">IES &amp; Bake</button>
+        <button class="wf-tab" data-mode="walkthrough">3D View</button>
         <button class="wf-tab active" data-mode="split">[Split View]</button>
       </nav>
 
@@ -52,7 +63,7 @@
           <span class="dot-live"></span>
           <span id="fpsReadout">60 FPS</span>
           <span class="sep">•</span>
-          <span id="giStatusLabel">2K HDRI + Sun Rig</span>
+          <span id="giStatusLabel">Hybrid RTGI</span>
         </div>
         <button id="btnExportSteynCity" class="btn-primary-blue">
           Export for Steyn City
@@ -63,50 +74,49 @@
     <!-- SECONDARY BLUEPRINT + TRANSFORM GIZMO + SNAPPING TOOLBAR -->
     <div class="sub-toolbar">
       <div class="sub-group">
-        <span class="sub-label">BLUEPRINT:</span>
-        <button id="btnLoad3Bed" class="chip-btn active">3-Bed Villa</button>
-        <button id="btnLoadCorporate" class="chip-btn">Corporate Atrium</button>
+        <span class="sub-label">PROJECTS:</span>
+        <button id="btnLoad3Bed" class="chip-btn">3-Bed Villa</button>
+        <button id="btnLoad4BedDouble" class="chip-btn active">4-Bed 2-Storey</button>
+        <button id="btnLoadCorp4" class="chip-btn">Corporate 4-Storey</button>
         <label class="chip-btn file-chip" for="dxfUploadInput">
           + CAD (.DXF)
           <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
         </label>
         <label class="chip-btn file-chip" for="customModelUploadInput">
-          + SketchUp / Chocofur (.GLB/.OBJ)
+          + SketchUp/Chocofur
           <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj" class="hidden" />
         </label>
       </div>
 
-      <!-- INDUSTRY-STANDARD TRANSFORM GIZMOS & METRIC SNAP SYSTEM -->
       <div class="sub-group">
-        <span class="sub-label">TRANSFORM:</span>
+        <span class="sub-label">GIZMO:</span>
         <button id="btnGizmoSelect" class="chip-btn active" title="Select Only (Q)">Select [Q]</button>
         <button id="btnGizmoMove" class="chip-btn" title="Move Gizmo (W)">Move [W]</button>
         <button id="btnGizmoRotate" class="chip-btn" title="Rotate Gizmo (E)">Rotate [E]</button>
         <button id="btnGizmoScale" class="chip-btn" title="Scale Gizmo (R)">Scale [R]</button>
-        <button id="btnToolMeasure" class="chip-btn" title="Click 2 points to measure in meters">Measure</button>
+        <button id="btnToolMeasure" class="chip-btn" title="3D Metric Measure">Measure</button>
       </div>
 
       <div class="sub-group">
         <button id="btnSnapToggle" class="chip-btn active" title="Toggle Metric Grid & Angle Snapping">
-          🧲 Snap: ON
+          🧲 Snap
         </button>
         <select id="snapGridSelect" class="mini-select" title="Metric Grid Snap Increment">
-          <option value="0.1">0.10 m</option>
-          <option value="0.25" selected>0.25 m</option>
-          <option value="0.5">0.50 m</option>
-          <option value="1.0">1.00 m</option>
+          <option value="0.1">0.10m</option>
+          <option value="0.25" selected>0.25m</option>
+          <option value="0.5">0.50m</option>
+          <option value="1.0">1.00m</option>
         </select>
-        <button id="btnFrameSelection" class="chip-btn" title="Frame Selected / Scene (F)">🎯 Frame [F]</button>
-        <button id="btnToolDollhouse" class="chip-btn" title="Hide ceilings for 3D cutaway">Dollhouse</button>
+        <button id="btnFrameSelection" class="chip-btn" title="Frame Selected / Scene (F)">🎯 [F]</button>
+        <button id="btnToolDollhouse" class="chip-btn" title="Cutaway Roofs">Dollhouse</button>
         <button id="btnRunFullAutoBake" class="chip-btn accent-gold">⚡ Auto-Bake</button>
       </div>
     </div>
 
     <!-- MAIN STUDIO WORKSPACE (3-COLUMN IDE LAYOUT) -->
     <main class="studio-workspace">
-      <!-- LEFT STUDIO DOCK: GUIDED WORKFLOW + OUTLINER + MATERIALS + MODELS + BAKE -->
+      <!-- LEFT STUDIO DOCK: GUIDED WORKFLOW + OUTLINER + MATERIALS + MODELS + IES LIGHTS + BAKE -->
       <aside class="left-dock">
-        <!-- GUIDED NEXT-STEP ASSISTANT -->
         <div class="guided-card">
           <div class="guided-head">
             <span class="guided-kicker">GUIDED NEXT STEP</span>
@@ -114,7 +124,7 @@
           </div>
           <div id="guidedNextTitle" class="guided-title">1. Blueprint &amp; Metric Audit</div>
           <div id="guidedNextDesc" class="guided-desc">
-            Verify 1:1 metric walls, openings, and clean bake topology.
+            Verify 1:1 metric storeys, openings, and clean UV2 topology.
           </div>
           <div id="bakeProgressWrap" class="bake-progress hidden">
             <div id="bakeProgressText" class="bake-progress-text">Baking GI...</div>
@@ -125,49 +135,59 @@
           </button>
         </div>
 
-        <!-- 4 INDUSTRY-STANDARD STUDIO TABS -->
-        <div class="dock-tabs four-tabs">
+        <!-- 5 INDUSTRY-STANDARD STUDIO TABS -->
+        <div class="dock-tabs five-tabs">
           <button class="dock-tab active" data-ltab="outliner">Outliner</button>
           <button class="dock-tab" data-ltab="materials">Materials</button>
-          <button class="dock-tab" data-ltab="models">3D Models</button>
+          <button class="dock-tab" data-ltab="models">Models</button>
+          <button class="dock-tab" data-ltab="ies">IES Lights</button>
           <button class="dock-tab" data-ltab="baking">Bake</button>
         </div>
 
-        <!-- TAB 1: INDUSTRY-STANDARD CAD & 3D SCENE OUTLINER -->
+        <!-- TAB 1: OUTLINER -->
         <div id="ltab-outliner" class="dock-pane">
           <input
             id="outlinerSearch"
             type="text"
             class="outliner-search"
-            placeholder="Filter layers, rooms, walls, furniture..."
+            placeholder="Filter storeys, rooms, furniture, IES lights..."
           />
           <div id="outlinerTree" class="outliner-tree"></div>
         </div>
 
-        <!-- TAB 2: DRAG-AND-DROP PBR MATERIAL LIBRARY (INTERIOR + EXTERIOR) -->
+        <!-- TAB 2: PBR MATERIAL LIBRARY -->
         <div id="ltab-materials" class="dock-pane hidden">
           <div class="pane-hint">
-            Drag any PBR material directly onto interior walls, floors, ceilings, OR exterior lawn, stone &amp; deck.
+            Drag any PBR material onto walls, floors, ceilings, or exterior stone &amp; deck.
           </div>
           <div id="materialGrid" class="asset-grid"></div>
         </div>
 
-        <!-- TAB 3: DRAG-AND-DROP 3D MODEL LIBRARY (RESIDENTIAL, PLANTS, CORPORATE) -->
+        <!-- TAB 3: 3D MODEL LIBRARY -->
         <div id="ltab-models" class="dock-pane hidden">
           <div class="filter-pills" id="modelCategoryFilters">
             <button class="filter-pill active" data-cat="All">All</button>
             <button class="filter-pill" data-cat="Living">Living</button>
             <button class="filter-pill" data-cat="Bedroom">Bedroom</button>
             <button class="filter-pill" data-cat="Plants">Plants</button>
+            <button class="filter-pill" data-cat="Tech">Screens</button>
             <button class="filter-pill" data-cat="Corporate">Corporate</button>
           </div>
           <div id="modelGrid" class="asset-grid"></div>
         </div>
 
-        <!-- TAB 4: COMPLETE 5-STEP GUIDED BAKING PIPELINE -->
+        <!-- TAB 4: INDUSTRY-STANDARD IES PHOTOMETRIC LIGHT LIBRARY -->
+        <div id="ltab-ies" class="dock-pane hidden">
+          <div class="pane-hint">
+            Drag any IES architectural luminaire into the 3D viewport (or click to spawn) for real photometric beam patterns.
+          </div>
+          <div id="iesLibraryGrid" class="ies-list"></div>
+        </div>
+
+        <!-- TAB 5: GUIDED BAKING PIPELINE -->
         <div id="ltab-baking" class="dock-pane hidden">
           <div class="pane-hint">
-            Follow each automated step for photorealistic UV2 lightmaps, reflections &amp; Steyn City export.
+            Automated UV2 lightmap baking + Steyn City Estates `.GLB` export.
           </div>
           <div id="bakeStepsList" class="bake-steps-list"></div>
           <button id="btnAutoBakeAll" class="btn-primary-blue full-w" style="margin-top: 8px">
@@ -176,52 +196,55 @@
         </div>
       </aside>
 
-      <!-- CENTER VIEWPORT: INTERACTIVE CAD VIEW + BABYLON.JS 3D ENGINE + BLENDER NAV GIZMO -->
+      <!-- CENTER VIEWPORT: INTERACTIVE CAD + 3D AAA ENGINE + STOREY VISUALIZER + NAV GIZMO -->
       <section class="viewport-stage" id="viewportStage">
         <canvas id="renderCanvas"></canvas>
 
-        <!-- INTERACTIVE SPLIT-VIEW / FULL TECHNICAL CAD LAYER -->
-        <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 44%">
+        <!-- INTERACTIVE TECHNICAL CAD LAYER -->
+        <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 42%">
           <canvas id="blueprintCanvas"></canvas>
           <div class="vp-badge vp-badge-left">
-            VIEWPORT 01 • INTERACTIVE CAD BLUEPRINT (CLICK/DRAG OBJECTS • SCROLL ZOOM • F FRAME)
+            VIEWPORT 01 • INTERACTIVE CAD (SYNCED TO ACTIVE STOREY)
           </div>
         </div>
 
-        <!-- DRAGGABLE SPLIT-VIEW DIVIDER HANDLE -->
-        <div id="splitDivider" class="split-divider" style="left: 44%">
-          <div class="split-knob" title="Drag left/right to compare Technical CAD vs AAA 3D">
-            ◀ ▶
-          </div>
+        <div id="splitDivider" class="split-divider" style="left: 42%">
+          <div class="split-knob" title="Drag left/right to sweep CAD vs AAA Render">◀ ▶</div>
         </div>
 
         <div class="vp-badge vp-badge-right">
-          VIEWPORT 02 • BABYLON.JS AAA 2K HDRI + BAKED GI ENGINE
+          VIEWPORT 02 • BABYLON.JS AAA PCSS SHADOWS + RTGI + IES ENGINE
         </div>
 
-        <!-- BLENDER-STYLE 3D NAVIGATION GIZMO + ORTHOGRAPHIC SNAP CONTROLS -->
-        <div id="navGizmoDock" class="nav-gizmo-dock">
-          <canvas id="blenderNavGizmo" width="104" height="104" title="Click any axis to snap Orthographic view"></canvas>
-          <div class="ortho-quick-row">
-            <button class="ortho-btn" data-snap="top" title="Top Orthographic">Top</button>
-            <button class="ortho-btn" data-snap="front" title="Front Orthographic">Frt</button>
-            <button class="ortho-btn" data-snap="right" title="Right Orthographic">Rgt</button>
-            <button class="ortho-btn" data-snap="iso" title="3D Isometric">Iso</button>
-          </div>
-          <button id="btnToggleOrtho" class="ortho-proj-btn" title="Toggle Perspective / Orthographic (Numpad 5)">
-            Persp
+        <!-- MULTI-STOREY INTERACTIVE FLOOR VISUALIZER (SYNCED TO BOTH 3D & CAD!) -->
+        <div id="storeyVisualizerDock" class="storey-dock">
+          <div class="storey-head">STOREYS</div>
+          <div id="storeyButtons" class="storey-btns"></div>
+          <button id="btnExplodeStoreys" class="storey-explode-btn" title="Exploded Axonometric Multi-Storey View">
+            ⧉ Explode
           </button>
         </div>
 
-        <!-- DRAG-AND-DROP TARGET INDICATOR -->
-        <div id="dropIndicator" class="drop-indicator hidden">
-          Release to apply onto 3D surface
+        <!-- BLENDER-STYLE 3D NAVIGATION GIZMO -->
+        <div id="navGizmoDock" class="nav-gizmo-dock">
+          <canvas id="blenderNavGizmo" width="104" height="104" title="Click any axis to snap Orthographic view"></canvas>
+          <div class="ortho-quick-row">
+            <button class="ortho-btn" data-snap="top">Top</button>
+            <button class="ortho-btn" data-snap="front">Frt</button>
+            <button class="ortho-btn" data-snap="right">Rgt</button>
+            <button class="ortho-btn" data-snap="iso">Iso</button>
+          </div>
+          <button id="btnToggleOrtho" class="ortho-proj-btn">Persp</button>
         </div>
 
-        <!-- FLOATING SELECTED OBJECT TRANSFORM BAR -->
+        <div id="dropIndicator" class="drop-indicator hidden">
+          Release to drop into 3D scene
+        </div>
+
+        <!-- FLOATING SELECTED OBJECT QUICK BAR -->
         <div id="selectionBar" class="selection-bar hidden">
-          <span id="selectedItemName" class="sel-name">Selected Object</span>
-          <button id="btnSelFocus" class="sel-btn" title="Frame Object (F)">🎯 F</button>
+          <span id="selectedItemName" class="sel-name">Selected</span>
+          <button id="btnSelFocus" class="sel-btn" title="Frame (F)">🎯 F</button>
           <button id="btnSelRotL" class="sel-btn">↺ 15°</button>
           <button id="btnSelRotR" class="sel-btn">↻ 15°</button>
           <button id="btnSelScaleUp" class="sel-btn">+10%</button>
@@ -229,12 +252,10 @@
           <button id="btnSelDelete" class="sel-btn danger">Delete</button>
         </div>
 
-        <!-- FLOATING TOAST / MEASURE READOUT -->
         <div id="viewportToast" class="viewport-toast">
-          Q/W/E/R: Select/Move/Rotate/Scale Gizmos • F: Frame in all views • Drag objects in CAD or 3D with metric snap!
+          Select any object for Light-Blue Outline + Material Inspector • Ctrl+Z/Y Undo/Redo • Drag IES Lights into 3D!
         </div>
 
-        <!-- BOTTOM WALKTHROUGH & ROOM CAMERA TIMELINE -->
         <div class="bottom-cam-bar">
           <div class="cam-controls">
             <button id="btnTourPlayPause" class="cam-btn primary">▶ Auto Tour</button>
@@ -245,62 +266,207 @@
         </div>
       </section>
 
-      <!-- RIGHT STUDIO DOCK: 2K HDRI LIBRARY + SUN-LINKED LIGHTING & CAMERA -->
+      <!-- RIGHT STUDIO DOCK: MATERIAL/IES INSPECTOR + RAYTRACING/GI + SHADOWS + WIND + HDRI -->
       <aside class="right-dock">
+        <!-- DYNAMIC SELECTED OBJECT MATERIAL & TEXTURE INSPECTOR -->
+        <div id="selectedMaterialInspector" class="inspector-card hidden">
+          <div class="section-heading" style="color: #7dd3fc">
+            SELECTED OBJECT • MATERIAL &amp; TEXTURE
+          </div>
+          <div id="inspObjName" class="insp-obj-title">Mesh Name</div>
+
+          <div class="slider-group">
+            <div class="slider-row">
+              <span>Quick Swap PBR</span>
+            </div>
+            <select id="inspMatSwap" class="mini-select full-w"></select>
+
+            <div class="slider-row">
+              <span>Albedo Tint</span>
+              <input id="inspAlbedoColor" type="color" value="#ffffff" class="color-swatch" />
+            </div>
+
+            <div class="slider-row">
+              <span>Roughness</span>
+              <span id="valInspRough" class="slider-val">0.50</span>
+            </div>
+            <input id="slInspRough" type="range" min="0.02" max="1.0" step="0.02" value="0.5" class="studio-range" />
+
+            <div class="slider-row">
+              <span>Metallic</span>
+              <span id="valInspMetal" class="slider-val">0.05</span>
+            </div>
+            <input id="slInspMetal" type="range" min="0.0" max="1.0" step="0.02" value="0.05" class="studio-range" />
+
+            <div class="slider-row">
+              <span>Normal / Bump Depth</span>
+              <span id="valInspBump" class="slider-val">0.80</span>
+            </div>
+            <input id="slInspBump" type="range" min="0.0" max="2.5" step="0.05" value="0.8" class="studio-range" />
+
+            <div class="slider-row">
+              <span>Texture UV Scale</span>
+              <span id="valInspUv" class="slider-val">1.0×</span>
+            </div>
+            <input id="slInspUv" type="range" min="0.25" max="4.0" step="0.05" value="1.0" class="studio-range" />
+          </div>
+        </div>
+
+        <!-- DYNAMIC SELECTED IES LIGHT INSPECTOR -->
+        <div id="selectedIesInspector" class="inspector-card hidden">
+          <div class="section-heading" style="color: #fbbf24">SELECTED IES PHOTOMETRIC LIGHT</div>
+          <div id="inspIesName" class="insp-obj-title">Gallery Pin Spot</div>
+          <div class="slider-group">
+            <div class="slider-row">
+              <span>Lumens (Intensity)</span>
+              <span id="valIesInt" class="slider-val">20</span>
+            </div>
+            <input id="slIesInt" type="range" min="2" max="60" step="1" value="20" class="studio-range" />
+
+            <div class="slider-row">
+              <span>Kelvin Color Temp</span>
+              <span id="valIesKelvin" class="slider-val">3000K</span>
+            </div>
+            <input id="slIesKelvin" type="range" min="2200" max="6500" step="100" value="3000" class="studio-range" />
+
+            <div class="slider-row">
+              <span>IES Beam Angle</span>
+              <span id="valIesAngle" class="slider-val">45°</span>
+            </div>
+            <input id="slIesAngle" type="range" min="15" max="115" step="2" value="45" class="studio-range" />
+          </div>
+        </div>
+
+        <!-- RAYTRACING & GLOBAL ILLUMINATION ENGINE -->
+        <div class="section-heading">RAYTRACING &amp; GI METHODS</div>
+        <select id="selGiMethod" class="mini-select full-w" style="margin-bottom: 8px">
+          <option value="hybrid_rtgi" selected>Hybrid RTGI + Baked UV2 + SSAO2</option>
+          <option value="baked_ssao">Baked UV2 Lightmaps + SSAO2</option>
+          <option value="realtime_ibl">Real-Time 2K HDRI IBL + SSAO2</option>
+          <option value="direct_only">Direct Sun Only (No GI)</option>
+        </select>
+
+        <div class="toggle-list" style="margin-bottom: 8px">
+          <label class="toggle-item">
+            <span>Baked UV2 GI Lightmaps</span>
+            <input id="togBakedGi" type="checkbox" checked />
+          </label>
+          <label class="toggle-item">
+            <span>SSAO2 Contact Occlusion</span>
+            <input id="togSsao" type="checkbox" checked />
+          </label>
+          <label class="toggle-item">
+            <span>SSR Raytraced Reflections</span>
+            <input id="togSsr" type="checkbox" />
+          </label>
+          <label class="toggle-item">
+            <span>Cinematic Depth of Field</span>
+            <input id="togDof" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>SSAO2 Strength</span>
+            <span id="valSsaoStr" class="slider-val">1.15</span>
+          </div>
+          <input id="slSsaoStr" type="range" min="0.2" max="2.5" step="0.05" value="1.15" class="studio-range" />
+
+          <div class="slider-row">
+            <span>SSR Reflection Strength</span>
+            <span id="valSsrStr" class="slider-val">0.75</span>
+          </div>
+          <input id="slSsrStr" type="range" min="0.1" max="1.6" step="0.05" value="0.75" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- INDUSTRY-STANDARD AAA SHADOW SETTINGS -->
+        <div class="section-heading">AAA SHADOW ENGINE</div>
+        <div class="toggle-list" style="margin-bottom: 6px">
+          <label class="toggle-item">
+            <span>Real-Time Sun Shadows</span>
+            <input id="togShadows" type="checkbox" checked />
+          </label>
+          <label class="toggle-item">
+            <span>PCSS Contact Hardening</span>
+            <input id="togPcss" type="checkbox" checked />
+          </label>
+        </div>
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Shadow Resolution</span>
+            <select id="selShadowRes" class="mini-select">
+              <option value="1024">1024 px</option>
+              <option value="2048" selected>2048 px (AAA)</option>
+              <option value="4096">4096 px (Ultra)</option>
+            </select>
+          </div>
+          <div class="slider-row">
+            <span>Shadow Darkness</span>
+            <span id="valShadowDark" class="slider-val">78%</span>
+          </div>
+          <input id="slShadowDark" type="range" min="0.0" max="0.75" step="0.02" value="0.22" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- EXTERIOR FOLIAGE & WIND SYSTEM -->
+        <div class="section-heading">EXTERIOR FOLIAGE &amp; WIND (LOD)</div>
+        <div class="toggle-list" style="margin-bottom: 6px">
+          <label class="toggle-item">
+            <span>AAA Trees, Bushes &amp; Flowers</span>
+            <input id="togFoliage" type="checkbox" checked />
+          </label>
+        </div>
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Wind Speed</span>
+            <span id="valWindSpd" class="slider-val">0.65×</span>
+          </div>
+          <input id="slWindSpd" type="range" min="0.0" max="2.5" step="0.05" value="0.65" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- 2K HDRI LIBRARY & SUN RIG -->
         <div class="section-heading">2K HDRI HAVEN SKY LIBRARY</div>
         <div id="hdriGrid" class="hdri-grid"></div>
 
         <div class="divider"></div>
 
-        <div class="section-heading">SUN-LINKED LIGHTING RIG</div>
+        <div class="section-heading">SUN COMPASS &amp; EXPOSURE</div>
         <div class="preset-grid">
-          <button class="preset-btn active" data-preset="daylight">Daylight (14:30)</button>
+          <button class="preset-btn active" data-preset="daylight">Daylight</button>
           <button class="preset-btn" data-preset="golden">Golden Hour</button>
           <button class="preset-btn" data-preset="overcast">Studio Soft</button>
-          <button class="preset-btn" data-preset="night">Twilight / Night</button>
+          <button class="preset-btn" data-preset="night">Twilight</button>
         </div>
 
-        <!-- CIRCULAR SUN COMPASS DIAL -->
         <div class="sun-dial-wrap">
           <div class="sun-dial" id="sunDialVisual">
             <span class="dial-dir dir-n">N</span>
             <span class="dial-dir dir-e">E</span>
             <span class="dial-dir dir-s">S</span>
             <span class="dial-dir dir-w">W</span>
-            <div id="sunDialArm" class="sun-dial-arm">
-              <div class="sun-dial-dot"></div>
-            </div>
+            <div id="sunDialArm" class="sun-dial-arm"><div class="sun-dial-dot"></div></div>
             <div id="sunDialTime" class="sun-dial-time">14:30</div>
           </div>
-          <input
-            id="timeOfDaySlider"
-            type="range"
-            min="6.5"
-            max="20.5"
-            step="0.25"
-            value="14.5"
-            class="studio-range"
-          />
+          <input id="timeOfDaySlider" type="range" min="6.5" max="20.5" step="0.25" value="14.5" class="studio-range" />
         </div>
 
         <div class="slider-group">
           <div class="slider-row">
             <span>Sun Intensity</span>
-            <span id="valSunInt" class="slider-val">105%</span>
+            <span id="valSunInt" class="slider-val">115%</span>
           </div>
-          <input id="slSunInt" type="range" min="0.1" max="2.0" step="0.05" value="1.05" class="studio-range" />
+          <input id="slSunInt" type="range" min="0.1" max="2.2" step="0.05" value="1.15" class="studio-range" />
 
           <div class="slider-row">
-            <span>HDRI Sky Exposure</span>
-            <span id="valSkyExp" class="slider-val">1.15 EV</span>
+            <span>HDRI Exposure</span>
+            <span id="valSkyExp" class="slider-val">1.05 EV</span>
           </div>
-          <input id="slSkyExp" type="range" min="0.2" max="2.2" step="0.05" value="1.15" class="studio-range" />
-
-          <div class="slider-row">
-            <span>Color Temperature</span>
-            <span id="valColorTemp" class="slider-val">5400K</span>
-          </div>
-          <input id="slColorTemp" type="range" min="3200" max="6500" step="100" value="5400" class="studio-range" />
+          <input id="slSkyExp" type="range" min="0.2" max="2.2" step="0.05" value="1.05" class="studio-range" />
 
           <div class="slider-row">
             <span>Interior Lumens</span>
@@ -309,44 +475,16 @@
           <input id="slLumens" type="range" min="0.2" max="2.6" step="0.1" value="1.0" class="studio-range" />
 
           <div class="slider-row">
-            <span>Indirect GI Bounce</span>
-            <span id="valBounce" class="slider-val">1.15×</span>
-          </div>
-          <input id="slBounce" type="range" min="0.4" max="2.2" step="0.05" value="1.15" class="studio-range" />
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="toggle-list">
-          <label class="toggle-item">
-            <span>Baked GI Lightmaps</span>
-            <input id="togBakedGi" type="checkbox" checked />
-          </label>
-          <label class="toggle-item">
-            <span>Soft Sun Shadows (2K PCF)</span>
-            <input id="togShadows" type="checkbox" checked />
-          </label>
-          <label class="toggle-item">
-            <span>Cinematic Depth of Field</span>
-            <input id="togDof" type="checkbox" />
-          </label>
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="section-heading">CAMERA &amp; LENS</div>
-        <div class="slider-group">
-          <div class="slider-row">
-            <span>Focal Length (FOV)</span>
+            <span>Camera Lens</span>
             <span id="valLens" class="slider-val">26 mm</span>
           </div>
           <input id="slLens" type="range" min="18" max="50" step="1" value="26" class="studio-range" />
 
           <div class="slider-row">
-            <span>ACES Filmic Exposure</span>
-            <span id="valExp" class="slider-val">1.08 EV</span>
+            <span>ACES Filmic EV</span>
+            <span id="valExp" class="slider-val">1.06 EV</span>
           </div>
-          <input id="slExp" type="range" min="0.6" max="1.8" step="0.04" value="1.08" class="studio-range" />
+          <input id="slExp" type="range" min="0.6" max="1.8" step="0.04" value="1.06" class="studio-range" />
         </div>
       </aside>
     </main>

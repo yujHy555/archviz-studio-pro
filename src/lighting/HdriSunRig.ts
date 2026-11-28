@@ -9,12 +9,15 @@ import {
   Color3,
   Color4,
   DefaultRenderingPipeline,
+  SSAO2RenderingPipeline,
+  SSRRenderingPipeline,
   Camera,
   Mesh,
 } from '@babylonjs/core';
 import { BlueprintDesign } from '../blueprint/BlueprintSchema';
 
 export type LightingPresetId = 'daylight' | 'golden' | 'overcast' | 'night';
+export type GiMethodId = 'hybrid_rtgi' | 'baked_ssao' | 'realtime_ibl' | 'direct_only';
 
 export interface HdriLibraryItem {
   id: string;
@@ -26,9 +29,11 @@ export interface HdriLibraryItem {
 }
 
 /**
- * Advanced Babylon.js 2K HDRI Library + Sun-Linked Physically-Based Lighting Rig.
- * Loads free 2K HDRI Haven skies, links sky rotation to the DirectionalLight sun,
- * drives 2048px PCF soft shadows, Kelvin color temperature, interior lumens, and ACES Filmic post-processing.
+ * Next-Gen Babylon.js Lighting, Shadows, Raytracing & GI Engine:
+ * - Free 2K HDRI Haven Sky Library linked to physical sun direction
+ * - Crisp AAA Shadows (PCSS Contact-Hardening + PCF Soft Shadows, tight auto-bounded frustum, 1K/2K/4K)
+ * - Real-Time SSAO2 (Screen-Space Ambient Occlusion) + SSR (Screen-Space Reflections) + ACES Filmic Pipeline
+ * - Exposed GI Method Selector & Raytracing/GI sliders + toggles
  */
 export class HdriSunRig {
   private scene: Scene;
@@ -37,43 +42,88 @@ export class HdriSunRig {
   public shadowGen: ShadowGenerator;
   public interiorLights: PointLight[] = [];
   public pipeline: DefaultRenderingPipeline | null = null;
+  public ssaoPipeline: SSAO2RenderingPipeline | null = null;
+  public ssrPipeline: SSRRenderingPipeline | null = null;
 
   public hdriLibrary: HdriLibraryItem[] = [];
   public activeHdriId = 'jhb_partly_cloudy_2k';
   private hdriCache = new Map<string, HDRCubeTexture>();
   private activeHdri: HDRCubeTexture | null = null;
   private skyboxMesh: Mesh | null = null;
+  private activeCameras: Camera[] = [];
 
-  // Rig state
+  // Lighting & Shadow Parameters
   public timeHour = 14.5;
-  public sunIntensityScale = 1.05;
-  public skyExposure = 1.15;
-  public colorTempK = 5400;
+  public sunIntensityScale = 1.15;
+  public skyExposure = 1.05;
+  public colorTempK = 5300;
   public interiorLumensScale = 1.0;
-  public indirectBounce = 1.15;
+  public indirectBounce = 1.1;
+
+  // Shadow & Raytracing / GI State
+  public giMethod: GiMethodId = 'hybrid_rtgi';
+  public shadowResolution = 2048;
+  public shadowPcssEnabled = true;
+  public shadowDarkness = 0.22; // Lower = darker crisp architectural shadows (0.0..0.8)
+  public shadowBias = 0.00045;
+  public ssaoEnabled = true;
+  public ssaoStrength = 1.15;
+  public ssaoRadius = 1.6;
+  public ssrEnabled = false;
+  public ssrStrength = 0.75;
 
   constructor(scene: Scene) {
     this.scene = scene;
     scene.clearColor = new Color4(0.08, 0.1, 0.13, 1);
 
-    this.sunLight = new DirectionalLight('archSunLight', new Vector3(-0.5, -0.7, -0.45), scene);
-    this.sunLight.position = new Vector3(24, 34, 22);
-    this.sunLight.intensity = 3.2;
-    this.sunLight.shadowMinZ = 2;
-    this.sunLight.shadowMaxZ = 140;
+    this.sunLight = new DirectionalLight('archSunLight', new Vector3(-0.55, -0.68, -0.48), scene);
+    this.sunLight.position = new Vector3(26, 32, 22);
+    this.sunLight.intensity = 3.6;
+    this.sunLight.shadowMinZ = 1;
+    this.sunLight.shadowMaxZ = 110;
+    this.sunLight.autoCalcShadowZBounds = true;
+    this.sunLight.shadowOrthoScale = 0.18;
 
     this.hemiLight = new HemisphericLight('archHemiFill', new Vector3(0, 1, 0), scene);
-    this.hemiLight.intensity = 0.55;
+    this.hemiLight.intensity = 0.48;
     this.hemiLight.diffuse = new Color3(0.92, 0.95, 1.0);
-    this.hemiLight.groundColor = new Color3(0.32, 0.29, 0.24);
+    this.hemiLight.groundColor = new Color3(0.28, 0.25, 0.21);
 
-    this.shadowGen = new ShadowGenerator(2048, this.sunLight);
-    this.shadowGen.usePercentageCloserFiltering = true;
-    this.shadowGen.filteringQuality = ShadowGenerator.QUALITY_HIGH;
-    this.shadowGen.bias = 0.0004;
-    this.shadowGen.normalBias = 0.012;
-
+    this.shadowGen = this.createShadowGenerator(this.shadowResolution);
     this.updateSunAndHdri();
+  }
+
+  private createShadowGenerator(res: number): ShadowGenerator {
+    const sg = new ShadowGenerator(res, this.sunLight);
+    sg.useContactHardeningShadow = this.shadowPcssEnabled;
+    sg.usePercentageCloserFiltering = !this.shadowPcssEnabled;
+    sg.filteringQuality = ShadowGenerator.QUALITY_HIGH;
+    sg.contactHardeningLightSizeUVRatio = 0.045;
+    sg.bias = this.shadowBias;
+    sg.normalBias = 0.015;
+    sg.setDarkness(this.shadowDarkness);
+    return sg;
+  }
+
+  public rebuildShadows(resolution: number, usePcss: boolean): void {
+    const casters = this.shadowGen.getShadowMap()?.renderList?.slice() || [];
+    this.shadowResolution = resolution;
+    this.shadowPcssEnabled = usePcss;
+    this.shadowGen.dispose();
+    this.shadowGen = this.createShadowGenerator(resolution);
+    for (const m of casters) {
+      this.shadowGen.addShadowCaster(m, false);
+    }
+  }
+
+  public setShadowDarkness(darkness: number): void {
+    this.shadowDarkness = darkness;
+    this.shadowGen.setDarkness(darkness);
+  }
+
+  public setShadowBias(bias: number): void {
+    this.shadowBias = bias;
+    this.shadowGen.bias = bias;
   }
 
   public async loadHdriLibrary(): Promise<HdriLibraryItem[]> {
@@ -83,16 +133,7 @@ export class HdriSunRig {
         this.hdriLibrary = (await resp.json()) as HdriLibraryItem[];
       }
     } catch {
-      this.hdriLibrary = [
-        {
-          id: 'johannesburg_day',
-          sourceId: 'kloofendal_48d_partly_cloudy_puresky',
-          name: 'Johannesburg Sky',
-          mood: 'Daylight',
-          url: '/assets/hdri/johannesburg_day.hdr',
-          thumb: '',
-        },
-      ];
+      this.hdriLibrary = [];
     }
 
     if (this.hdriLibrary.length > 0) {
@@ -130,23 +171,122 @@ export class HdriSunRig {
   }
 
   public initPostProcessing(cameras: Camera[]): void {
-    if (this.pipeline) {
-      this.pipeline.dispose();
-    }
+    this.activeCameras = cameras;
+    if (this.pipeline) this.pipeline.dispose();
+
     this.pipeline = new DefaultRenderingPipeline('archvizAAAPipeline', true, this.scene, cameras);
     this.pipeline.samples = 4;
     this.pipeline.fxaaEnabled = true;
     this.pipeline.imageProcessingEnabled = true;
     this.pipeline.imageProcessing.toneMappingEnabled = true;
     this.pipeline.imageProcessing.toneMappingType = 1; // ACES Filmic
-    this.pipeline.imageProcessing.exposure = 1.08;
-    this.pipeline.imageProcessing.contrast = 1.12;
+    this.pipeline.imageProcessing.exposure = 1.06;
+    this.pipeline.imageProcessing.contrast = 1.15;
 
     this.pipeline.bloomEnabled = true;
-    this.pipeline.bloomThreshold = 0.86;
-    this.pipeline.bloomWeight = 0.24;
+    this.pipeline.bloomThreshold = 0.88;
+    this.pipeline.bloomWeight = 0.22;
     this.pipeline.bloomKernel = 48;
     this.pipeline.bloomScale = 0.5;
+
+    this.setSsaoEnabled(this.ssaoEnabled);
+  }
+
+  /** Real-time WebGL2 SSAO2 Screen-Space Ambient Occlusion for crisp AAA interior contact shadows! */
+  public setSsaoEnabled(enabled: boolean): void {
+    this.ssaoEnabled = enabled;
+    if (this.ssaoPipeline) {
+      this.ssaoPipeline.dispose();
+      this.ssaoPipeline = null;
+    }
+    if (!enabled || this.activeCameras.length === 0) return;
+
+    try {
+      const ssao = new SSAO2RenderingPipeline(
+        'archvizSSAO2',
+        this.scene,
+        { ssaoRatio: 0.5, blurRatio: 1.0 },
+        this.activeCameras,
+        false
+      );
+      ssao.radius = this.ssaoRadius;
+      ssao.totalStrength = this.ssaoStrength;
+      ssao.samples = 16;
+      ssao.maxZ = 140;
+      ssao.expensiveBlur = true;
+      this.ssaoPipeline = ssao;
+    } catch (err) {
+      console.warn('[HdriSunRig] SSAO2 unavailable on this GPU:', err);
+    }
+  }
+
+  public updateSsaoParams(strength: number, radius: number): void {
+    this.ssaoStrength = strength;
+    this.ssaoRadius = radius;
+    if (this.ssaoPipeline) {
+      this.ssaoPipeline.totalStrength = strength;
+      this.ssaoPipeline.radius = radius;
+    }
+  }
+
+  /** Real-time Screen-Space Raytraced Reflections (SSR) for polished marble, glass & infinity pool! */
+  public setSsrEnabled(enabled: boolean): void {
+    this.ssrEnabled = enabled;
+    if (this.ssrPipeline) {
+      this.ssrPipeline.dispose();
+      this.ssrPipeline = null;
+    }
+    if (!enabled || this.activeCameras.length === 0) return;
+
+    try {
+      const ssr = new SSRRenderingPipeline('archvizSSR', this.scene, this.activeCameras, false);
+      ssr.strength = this.ssrStrength;
+      ssr.reflectionSpecularFalloffExponent = 1.6;
+      ssr.maxSteps = 48;
+      ssr.step = 0.6;
+      ssr.roughnessFactor = 0.18;
+      ssr.blurDispersionStrength = 0.03;
+      this.ssrPipeline = ssr;
+    } catch (err) {
+      console.warn('[HdriSunRig] SSR unavailable on this GPU:', err);
+    }
+  }
+
+  public setSsrStrength(strength: number): void {
+    this.ssrStrength = strength;
+    if (this.ssrPipeline) {
+      this.ssrPipeline.strength = strength;
+    }
+  }
+
+  public setGiMethod(method: GiMethodId): { enableBakedGi: boolean } {
+    this.giMethod = method;
+    if (method === 'hybrid_rtgi') {
+      this.setSsaoEnabled(true);
+      this.setSsrEnabled(true);
+      this.indirectBounce = 1.2;
+      this.updateSunAndHdri();
+      return { enableBakedGi: true };
+    } else if (method === 'baked_ssao') {
+      this.setSsaoEnabled(true);
+      this.setSsrEnabled(false);
+      this.indirectBounce = 1.1;
+      this.updateSunAndHdri();
+      return { enableBakedGi: true };
+    } else if (method === 'realtime_ibl') {
+      this.setSsaoEnabled(true);
+      this.setSsrEnabled(false);
+      this.indirectBounce = 1.0;
+      this.updateSunAndHdri();
+      return { enableBakedGi: false };
+    } else {
+      // Direct Sun Only
+      this.setSsaoEnabled(false);
+      this.setSsrEnabled(false);
+      this.indirectBounce = 0.45;
+      this.updateSunAndHdri();
+      return { enableBakedGi: false };
+    }
   }
 
   public syncInteriorLightsForBlueprint(design: BlueprintDesign): void {
@@ -154,15 +294,17 @@ export class HdriSunRig {
     this.interiorLights = [];
 
     for (const room of design.rooms) {
+      const s = room.storey ?? 0;
+      const baseY = s * design.storeyHeightM;
       const pl = new PointLight(
         `RoomLight_${room.id}`,
-        new Vector3(room.x, Math.max(2.6, room.ceilingHeightM - 0.55), room.z),
+        new Vector3(room.x, baseY + Math.max(2.5, room.ceilingHeightM - 0.55), room.z),
         this.scene
       );
       const col = room.lightColor || [1.0, 0.9, 0.76];
       pl.diffuse = new Color3(col[0], col[1], col[2]);
       pl.intensity = (room.lightIntensity ?? 1.2) * this.interiorLumensScale;
-      pl.range = Math.max(room.w, room.d) * 1.65;
+      pl.range = Math.max(room.w, room.d) * 1.55;
       pl.metadata = { baseIntensity: room.lightIntensity ?? 1.2 };
       this.interiorLights.push(pl);
     }
@@ -171,29 +313,29 @@ export class HdriSunRig {
   public applyPreset(preset: LightingPresetId): void {
     if (preset === 'daylight') {
       this.timeHour = 14.5;
-      this.sunIntensityScale = 1.05;
-      this.skyExposure = 1.15;
+      this.sunIntensityScale = 1.15;
+      this.skyExposure = 1.05;
       this.colorTempK = 5400;
       this.interiorLumensScale = 0.85;
       this.selectHdriById('jhb_partly_cloudy_2k');
     } else if (preset === 'golden') {
       this.timeHour = 17.25;
-      this.sunIntensityScale = 0.95;
-      this.skyExposure = 1.05;
-      this.colorTempK = 3800;
+      this.sunIntensityScale = 1.1;
+      this.skyExposure = 1.0;
+      this.colorTempK = 3700;
       this.interiorLumensScale = 1.45;
       this.selectHdriById('highveld_sunset_2k');
     } else if (preset === 'overcast') {
       this.timeHour = 12.0;
-      this.sunIntensityScale = 0.35;
-      this.skyExposure = 1.25;
+      this.sunIntensityScale = 0.45;
+      this.skyExposure = 1.2;
       this.colorTempK = 6200;
       this.interiorLumensScale = 1.15;
       this.selectHdriById('archviz_studio_2k');
     } else {
       this.timeHour = 20.0;
-      this.sunIntensityScale = 0.08;
-      this.skyExposure = 0.35;
+      this.sunIntensityScale = 0.1;
+      this.skyExposure = 0.32;
       this.colorTempK = 3200;
       this.interiorLumensScale = 2.15;
       this.selectHdriById('blue_hour_dusk_2k');
@@ -204,7 +346,7 @@ export class HdriSunRig {
   public updateSunAndHdri(): void {
     const isNight = this.timeHour >= 18.75 || this.timeHour <= 5.5;
     const progress = Math.max(0, Math.min(1, (this.timeHour - 6.0) / 12.5));
-    const elevRad = isNight ? 0.25 : Math.max(0.1, Math.sin(progress * Math.PI) * 1.12);
+    const elevRad = isNight ? 0.25 : Math.max(0.14, Math.sin(progress * Math.PI) * 1.08);
     const azimRad = (1 - progress) * Math.PI;
 
     const sunFromOrigin = new Vector3(
@@ -213,7 +355,7 @@ export class HdriSunRig {
       Math.cos(elevRad) * Math.sin(azimRad)
     ).normalize();
 
-    this.sunLight.position = sunFromOrigin.scale(42);
+    this.sunLight.position = sunFromOrigin.scale(38);
     this.sunLight.direction = sunFromOrigin.scale(-1);
 
     if (this.activeHdri) {
@@ -227,9 +369,9 @@ export class HdriSunRig {
       kNorm
     );
 
-    const dayFactor = isNight ? 0.08 : 0.45 + Math.sin(progress * Math.PI) * 0.9;
-    this.sunLight.intensity = 2.8 * dayFactor * this.sunIntensityScale;
-    this.hemiLight.intensity = (0.3 + dayFactor * 0.35) * this.indirectBounce;
+    const dayFactor = isNight ? 0.08 : 0.5 + Math.sin(progress * Math.PI) * 0.95;
+    this.sunLight.intensity = 3.2 * dayFactor * this.sunIntensityScale;
+    this.hemiLight.intensity = (0.26 + dayFactor * 0.28) * this.indirectBounce;
     this.scene.environmentIntensity = this.skyExposure;
 
     for (const l of this.interiorLights) {
