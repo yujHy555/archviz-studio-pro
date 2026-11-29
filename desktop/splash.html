@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Archviz Studio Pro</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #070b12;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        color: #f1f5f9;
+      }
+      .splash-wrap {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+        background: #070b12;
+      }
+      .splash-img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center;
+        filter: saturate(1.06) contrast(1.04);
+      }
+      .splash-scrim {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          to top,
+          rgba(7, 11, 18, 0.94) 0%,
+          rgba(7, 11, 18, 0.52) 26%,
+          rgba(7, 11, 18, 0.08) 60%,
+          rgba(7, 11, 18, 0.25) 100%
+        );
+      }
+      .splash-footer {
+        position: absolute;
+        left: 24px;
+        right: 24px;
+        bottom: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .splash-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .splash-brand {
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: #f8fafc;
+        text-shadow: 0 2px 14px rgba(0, 0, 0, 0.8);
+      }
+      .splash-brand span {
+        color: #38bdf8;
+        font-weight: 600;
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-left: 8px;
+        padding: 2px 7px;
+        border-radius: 4px;
+        background: rgba(56, 189, 248, 0.16);
+        border: 1px solid rgba(56, 189, 248, 0.4);
+      }
+      .splash-status {
+        font-size: 11.5px;
+        color: #cbd5e1;
+        letter-spacing: 0.03em;
+      }
+      .splash-bar-track {
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.22);
+        overflow: hidden;
+      }
+      .splash-bar-fill {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #0ea5e9, #38bdf8, #fbbf24);
+        animation: splashSlide 1.35s ease-in-out infinite;
+      }
+      @keyframes splashSlide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(260%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="splash-wrap">
+      <img class="splash-img" src="./splash.jpg" alt="Archviz Studio Pro" />
+      <div class="splash-scrim"></div>
+      <div class="splash-footer">
+        <div class="splash-row">
+          <div class="splash-brand">Archviz Studio Pro <span>Standalone GPU Edition</span></div>
+          <div class="splash-status">Initializing Direct3D11 GPU • UE5 PBR Engine • Blender Bridge...</div>
+        </div>
+        <div class="splash-bar-track"><div class="splash-bar-fill"></div></div>
+      </div>
+    </div>
+  </body>
+</html>

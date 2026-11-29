@@ -41,6 +41,7 @@ const MIME_TYPES = {
 };
 
 let mainWindow = null;
+let splashWindow = null;
 let localServer = null;
 let activePort = 5182;
 let latestBlenderEvent = null;
@@ -59,13 +60,32 @@ function resolveBlenderImportDir() {
   return dir;
 }
 
+function resolveCustomModelsDir() {
+  const dir = path.join(app.getPath('documents'), 'Archviz Studio Pro', 'Custom Models');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function resolveRendersDir() {
+  const dir = path.join(app.getPath('documents'), 'Archviz Studio Pro', 'Renders');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function resolveProjectsDir() {
+  const dir = path.join(app.getPath('documents'), 'Archviz Studio Pro', 'Projects');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 /**
  * Starts the built-in high-speed local NVMe asset server + Production Blender Live Bridge.
- * Serves dist/ directly from local disk and accepts live .GLB pushes from the Blender add-on!
+ * Serves dist/, local Custom Models folder, and live Blender .GLB pushes directly on port 5182!
  */
 function startLocalStudioServer() {
   const distDir = resolveDistDir();
   const importDir = resolveBlenderImportDir();
+  const customModelsDir = resolveCustomModelsDir();
 
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -181,7 +201,26 @@ function startLocalStudioServer() {
         }
       }
 
-      // 3. Static high-speed local dist/ file serving
+      // 3. Serve Local Custom Models folder (Documents/Archviz Studio Pro/Custom Models)
+      if (pathname.startsWith('/assets/custom_models/')) {
+        const rel = pathname.slice('/assets/custom_models/'.length).replace(/^\/+/, '');
+        const filePath = path.normalize(path.join(customModelsDir, rel));
+        if (filePath.startsWith(customModelsDir) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          const ext = path.extname(filePath).toLowerCase();
+          const mime = MIME_TYPES[ext] || 'application/octet-stream';
+          const stat = fs.statSync(filePath);
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Content-Length': stat.size,
+            'Cache-Control': 'no-cache',
+            'Access-Control-Allow-Origin': '*',
+          });
+          fs.createReadStream(filePath).pipe(res);
+          return;
+        }
+      }
+
+      // 4. Static high-speed local dist/ file serving
       const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
       const fullPath = path.normalize(path.join(distDir, relPath));
       if (!fullPath.startsWith(distDir)) {
@@ -233,21 +272,60 @@ function startLocalStudioServer() {
   });
 }
 
+function sendMenuAction(action) {
+  mainWindow?.webContents.send('archviz:menu-action', action);
+}
+
 function buildAppMenu() {
   const template = [
     {
       label: 'File',
       submenu: [
         {
-          label: 'Reload Studio',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => mainWindow?.reload(),
+          label: 'Open Project (.archviz)...',
+          accelerator: 'CmdOrCtrl+O',
+          click: () => sendMenuAction('open-project'),
+        },
+        {
+          label: 'Save Project',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => sendMenuAction('save-project'),
+        },
+        {
+          label: 'Save Project As...',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => sendMenuAction('save-project-as'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Capture 4K Cinema Still (3840×2160 PNG)',
+          accelerator: 'CmdOrCtrl+Shift+P',
+          click: () => sendMenuAction('capture-4k'),
+        },
+        {
+          label: 'Record 60fps Cinema Walkthrough Video',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => sendMenuAction('record-walkthrough'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Open Custom Models Folder',
+          click: () => shell.openPath(resolveCustomModelsDir()),
+        },
+        {
+          label: 'Open Renders Folder',
+          click: () => shell.openPath(resolveRendersDir()),
         },
         {
           label: 'Open Blender Imports Folder',
           click: () => shell.openPath(resolveBlenderImportDir()),
         },
         { type: 'separator' },
+        {
+          label: 'Reload Studio',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => mainWindow?.reload(),
+        },
         {
           label: 'Quit Archviz Studio Pro',
           accelerator: 'Alt+F4',
@@ -284,18 +362,21 @@ function buildAppMenu() {
           click: async () => {
             const gpu = await app.getGPUInfo('basic');
             const gpus = Array.isArray(gpu?.gpuDevice)
-              ? gpu.gpuDevice.map((d) => `Vendor 0x${(d.vendorId || 0).toString(16)} / Device 0x${(d.deviceId || 0).toString(16)}`).join('\n')
+              ? gpu.gpuDevice
+                  .map((d) => `Vendor 0x${(d.vendorId || 0).toString(16)} / Device 0x${(d.deviceId || 0).toString(16)}`)
+                  .join('\n')
               : 'Hardware Accelerated';
             dialog.showMessageBox(mainWindow, {
               type: 'info',
               title: 'Archviz Studio Pro — Desktop GPU & Bridge',
-              message: 'Archviz Studio Pro Standalone Desktop Engine',
+              message: 'Archviz Studio Pro Standalone Desktop Engine (UE5-Grade PBR)',
               detail: [
                 `Local Studio URL: http://127.0.0.1:${activePort}`,
                 `Blender Live Bridge: http://127.0.0.1:${activePort}/api/blender-bridge/ping`,
                 `Graphics Acceleration: Direct3D11 (High-Performance Discrete GPU)`,
                 `Detected GPU Devices:\n${gpus}`,
-                `Blender Imports Folder:\n${resolveBlenderImportDir()}`,
+                `Custom Models Folder:\n${resolveCustomModelsDir()}`,
+                `Renders Folder:\n${resolveRendersDir()}`,
               ].join('\n\n'),
             });
           },
@@ -306,7 +387,32 @@ function buildAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function createSplashWindow() {
+  const splashPath = path.join(__dirname, 'splash.html');
+  if (!fs.existsSync(splashPath)) return;
+  const iconPath = path.join(__dirname, 'icon.png');
+  splashWindow = new BrowserWindow({
+    width: 840,
+    height: 472,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    backgroundColor: '#00000000',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  splashWindow.loadFile(splashPath);
+}
+
 async function createMainWindow() {
+  createSplashWindow();
+  const splashStart = Date.now();
   const port = await startLocalStudioServer();
 
   const iconPath = path.join(__dirname, 'icon.png');
@@ -332,8 +438,23 @@ async function createMainWindow() {
   buildAppMenu();
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.maximize();
-    mainWindow.show();
+    const elapsed = Date.now() - splashStart;
+    const minSplashMs = 1500; // Let user enjoy the crisp Archviz splash briefly while GPU warms up
+    const reveal = () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.maximize();
+        mainWindow.show();
+      }
+      if (splashWindow && !splashWindow.isDestroyed()) {
+        splashWindow.close();
+        splashWindow = null;
+      }
+    };
+    if (elapsed < minSplashMs) {
+      setTimeout(reveal, minSplashMs - elapsed);
+    } else {
+      reveal();
+    }
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -348,6 +469,7 @@ async function createMainWindow() {
   await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
 }
 
+// ==================== IPC HANDLERS ====================
 ipcMain.handle('archviz:get-gpu-info', async () => {
   try {
     const info = await app.getGPUInfo('basic');
@@ -361,11 +483,98 @@ ipcMain.handle('archviz:get-bridge-info', () => ({
   port: activePort,
   url: `http://127.0.0.1:${activePort}`,
   importsDir: resolveBlenderImportDir(),
+  customModelsDir: resolveCustomModelsDir(),
+  rendersDir: resolveRendersDir(),
 }));
 
 ipcMain.handle('archviz:open-imports-folder', () => {
   shell.openPath(resolveBlenderImportDir());
   return true;
+});
+
+ipcMain.handle('archviz:open-custom-models-folder', () => {
+  shell.openPath(resolveCustomModelsDir());
+  return true;
+});
+
+ipcMain.handle('archviz:list-custom-models', () => {
+  const dir = resolveCustomModelsDir();
+  const out = [];
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isFile()) continue;
+      const ext = path.extname(ent.name).toLowerCase();
+      if (ext === '.glb' || ext === '.gltf' || ext === '.obj') {
+        const base = ent.name.slice(0, -ext.length);
+        out.push({
+          id: `local_${base.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+          name: base.replace(/[_-]+/g, ' '),
+          rootUrl: '/assets/custom_models/',
+          fileName: ent.name,
+        });
+      }
+    }
+  } catch {
+    // ignore read errors
+  }
+  return out;
+});
+
+ipcMain.handle('archviz:save-project', async (_ev, opts = {}) => {
+  const { json, suggestedName = 'Archviz_Project.archviz', existingPath = null } = opts;
+  let filePath = existingPath;
+  if (!filePath) {
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save Archviz Studio Pro Project',
+      defaultPath: path.join(resolveProjectsDir(), suggestedName),
+      filters: [
+        { name: 'Archviz Studio Pro Project', extensions: ['archviz', 'json'] },
+      ],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    filePath = res.filePath;
+  }
+  fs.writeFileSync(filePath, json, 'utf-8');
+  return { canceled: false, filePath };
+});
+
+ipcMain.handle('archviz:open-project', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Open Archviz Studio Pro Project',
+    defaultPath: resolveProjectsDir(),
+    properties: ['openFile'],
+    filters: [
+      { name: 'Archviz Studio Pro Project', extensions: ['archviz', 'json'] },
+    ],
+  });
+  if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+    return { canceled: true };
+  }
+  const filePath = res.filePaths[0];
+  const json = fs.readFileSync(filePath, 'utf-8');
+  return { canceled: false, filePath, json };
+});
+
+ipcMain.handle('archviz:save-binary-file', async (_ev, opts = {}) => {
+  const { base64, defaultName = 'Render_4K.png', filters = [{ name: 'PNG Image', extensions: ['png'] }] } = opts;
+  const res = await dialog.showSaveDialog(mainWindow, {
+    title: `Save ${defaultName}`,
+    defaultPath: path.join(resolveRendersDir(), defaultName),
+    filters,
+  });
+  if (res.canceled || !res.filePath) return { canceled: true };
+  const cleanB64 = base64.includes(',') ? base64.split(',')[1] : base64;
+  fs.writeFileSync(res.filePath, Buffer.from(cleanB64, 'base64'));
+  return { canceled: false, filePath: res.filePath };
+});
+
+ipcMain.handle('archviz:reveal-file', (_ev, filePath) => {
+  if (filePath && fs.existsSync(filePath)) {
+    shell.showItemInFolder(filePath);
+    return true;
+  }
+  return false;
 });
 
 // Single-instance lock so double-clicking the desktop icon focuses the running studio

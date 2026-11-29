@@ -63,8 +63,14 @@
           <span class="dot-live"></span>
           <span id="fpsReadout">60 FPS</span>
           <span class="sep">•</span>
-          <span id="giStatusLabel">Direct Sun + 2K HDRI</span>
+          <span id="giStatusLabel">UE5 PBR + 2K HDRI</span>
         </div>
+        <button id="btnCapture4K" class="chip-btn accent-cyan" title="Render 3840×2160 4K Cinema Still PNG (Ctrl+Shift+P)">
+          📸 4K Still
+        </button>
+        <button id="btnRecordTour" class="chip-btn" title="Record 60fps Cinema Walkthrough Video (Ctrl+Shift+R)">
+          🎥 Record Tour
+        </button>
         <button id="btnExportSteynCity" class="btn-primary-blue">
           Export for Steyn City
         </button>
@@ -235,6 +241,16 @@
                 style="margin-bottom: 0; flex: 1"
                 placeholder="Search App Model Library (bed, sofa, stove, curtain, TV, umbrella, tree...)"
               />
+              <button
+                id="btnOpenLocalModelsDir"
+                class="chip-btn hidden"
+                title="Open Documents/Archviz Studio Pro/Custom Models — drop .GLB files here!"
+              >
+                📂 Folder
+              </button>
+              <button id="btnRefreshLocalModels" class="chip-btn hidden" title="Scan Local Custom Models folder">
+                ↻
+              </button>
             </div>
             <div class="wh-cat-row" id="cadModelCatRow">
               <button class="wh-cat-btn active" data-cadcat="All">All</button>
@@ -314,6 +330,16 @@
         <!-- LIVE 3D SURFACE PLACEMENT HUD -->
         <div id="placementHudPill" class="placement-hud-pill hidden">
           📍 Placing on Surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel
+        </div>
+
+        <!-- UE5 INTERACTIVE WALKTHROUGH HUD BAR (SHOWN IN TOUR / WALK MODE!) -->
+        <div id="walkthroughInteractiveBar" class="walkthrough-bar hidden">
+          <span id="wtRoomBadge" class="wt-room-badge">🏠 Interior Walkthrough</span>
+          <button id="btnWtDoor" class="wt-btn" title="Open/Close Nearest Door (Z)">🚪 [Z] Door</button>
+          <button id="btnWtLights" class="wt-btn active" title="Toggle Interior Room Lights (L)">💡 [L] Lights: ON</button>
+          <button id="btnWtTime" class="wt-btn" title="Cycle Daylight / Golden Hour / Twilight (T)">☀ [T] Sun</button>
+          <button id="btnWtCapture4K" class="wt-btn accent" title="Capture 4K Cinema Still PNG (C)">📸 [C] 4K</button>
+          <button id="btnWtRecord" class="wt-btn" title="Record 60fps Cinema Walkthrough Video">🎥 Record</button>
         </div>
 
         <!-- LARGE INTERACTIVE TOUR MODE FLOORPLAN MINIMAP (CLICK ANY POI OR FLOOR SPOT TO GO THERE!) -->
@@ -440,6 +466,25 @@
             <input id="slIesAngle" type="range" min="15" max="115" step="2" value="45" class="studio-range" />
           </div>
         </div>
+
+        <!-- UE5 CINEMA LOOK & ARCHITECTURAL LENS -->
+        <div class="section-heading">UE5 CINEMA LOOK &amp; LENS</div>
+        <select id="selCinemaLook" class="mini-select full-w" style="margin-bottom: 6px">
+          <option value="ue5_showroom" selected>UE5 Daylight Showroom (ACES + Sharpen)</option>
+          <option value="magazine_bright">Architectural Magazine (High-Key Crisp)</option>
+          <option value="golden_luxury">Golden Hour Luxury (Warm Cinema)</option>
+          <option value="twilight_lumen">Moody Twilight Interior (Blue Hour + Lamps)</option>
+        </select>
+        <div class="slider-row" style="margin-bottom: 10px">
+          <span>Architectural Lens</span>
+          <select id="selCameraLens" class="mini-select">
+            <option value="24" selected>24mm Wide Archviz</option>
+            <option value="35">35mm Cinema Standard</option>
+            <option value="50">50mm Interior Detail</option>
+          </select>
+        </div>
+
+        <div class="divider"></div>
 
         <!-- RAYTRACING & GLOBAL ILLUMINATION ENGINE (OFF BY DEFAULT) -->
         <div class="section-heading">RAYTRACING &amp; GI METHODS</div>

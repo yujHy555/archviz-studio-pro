@@ -11,6 +11,7 @@ import {
   DefaultRenderingPipeline,
   SSAO2RenderingPipeline,
   SSRRenderingPipeline,
+  ColorCurves,
   Camera,
   Mesh,
   AbstractMesh,
@@ -24,6 +25,7 @@ import { BlueprintDesign } from '../blueprint/BlueprintSchema';
 export type LightingPresetId = 'daylight' | 'golden' | 'overcast' | 'night';
 export type GiMethodId = 'hybrid_rtgi' | 'baked_ssao' | 'realtime_ibl' | 'direct_only';
 export type ViewportShadingMode = 'rendered' | 'material' | 'clay' | 'wireframe';
+export type CinemaLookId = 'ue5_showroom' | 'magazine_bright' | 'golden_luxury' | 'twilight_lumen';
 
 export interface HdriLibraryItem {
   id: string;
@@ -69,6 +71,8 @@ export class HdriSunRig {
   public exposureEv = 1.06;
   public dofEnabled = false;
   public shadowsEnabled = true;
+  public interiorLightsOn = true;
+  public cinemaLook: CinemaLookId = 'ue5_showroom';
 
   // Shadow & Raytracing / GI State (GI & Raytracing OFF by default for instant crisp performance!)
   public giMethod: GiMethodId = 'direct_only';
@@ -454,7 +458,7 @@ export class HdriSunRig {
       }
     }
 
-    // 3. Final Tone-Mapping, Bloom, FXAA & Optional Depth of Field
+    // 3. Final UE5-Grade ACES Filmic Tone-Mapping, Micro-Sharpen, Lens Optics, Bloom, FXAA & Optional DoF
     try {
       this.pipeline = new DefaultRenderingPipeline('archvizAAAPipeline', true, this.scene, this.activeCameras);
       // Avoid MSAA FBO conflicts when GeometryBuffer post-processes (SSAO2/SSR) are active — FXAA stays crisp!
@@ -464,13 +468,25 @@ export class HdriSunRig {
       this.pipeline.imageProcessing.toneMappingEnabled = true;
       this.pipeline.imageProcessing.toneMappingType = 1; // ACES Filmic
       this.pipeline.imageProcessing.exposure = this.exposureEv;
-      this.pipeline.imageProcessing.contrast = 1.15;
+      this.pipeline.imageProcessing.contrast = 1.16;
+
+      // UE5-style micro-sharpen makes 2K PBR oak/marble/stucco/glass edges razor crisp!
+      this.pipeline.sharpenEnabled = true;
+      this.pipeline.sharpen.edgeAmount = 0.26;
+      this.pipeline.sharpen.colorAmount = 1.0;
+
+      // Subtle architectural lens chromatic aberration & cinematic vignette
+      this.pipeline.chromaticAberrationEnabled = true;
+      this.pipeline.chromaticAberration.aberrationAmount = 1.4;
+      this.pipeline.chromaticAberration.radialIntensity = 0.72;
 
       this.pipeline.bloomEnabled = true;
-      this.pipeline.bloomThreshold = 0.88;
-      this.pipeline.bloomWeight = 0.22;
-      this.pipeline.bloomKernel = 48;
+      this.pipeline.bloomThreshold = 0.86;
+      this.pipeline.bloomWeight = 0.24;
+      this.pipeline.bloomKernel = 56;
       this.pipeline.bloomScale = 0.5;
+
+      this.applyCinemaLookToPipeline();
 
       if (this.dofEnabled) {
         this.pipeline.depthOfFieldEnabled = true;
@@ -481,6 +497,98 @@ export class HdriSunRig {
     } catch (err) {
       console.warn('[HdriSunRig] DefaultRenderingPipeline fallback:', err);
     }
+  }
+
+  /** Applies UE5 Archviz Cinema Color Grading & Lens Profile cleanly to the active rendering pipeline. */
+  public setCinemaLook(look: CinemaLookId): void {
+    this.cinemaLook = look;
+    if (look === 'ue5_showroom') {
+      this.exposureEv = 1.08;
+      this.applyPreset('daylight');
+    } else if (look === 'magazine_bright') {
+      this.exposureEv = 1.2;
+      this.applyPreset('daylight');
+    } else if (look === 'golden_luxury') {
+      this.exposureEv = 1.04;
+      this.applyPreset('golden');
+    } else if (look === 'twilight_lumen') {
+      this.exposureEv = 1.12;
+      this.applyPreset('night');
+    }
+    this.applyCinemaLookToPipeline();
+  }
+
+  private applyCinemaLookToPipeline(): void {
+    if (!this.pipeline) return;
+    const ip = this.pipeline.imageProcessing;
+    const curves = new ColorCurves();
+
+    if (this.cinemaLook === 'ue5_showroom') {
+      ip.exposure = this.exposureEv;
+      ip.contrast = 1.16;
+      ip.vignetteEnabled = true;
+      ip.vignetteWeight = 1.35;
+      ip.vignetteStretch = 0.45;
+      ip.vignetteColor = new Color4(0.03, 0.04, 0.06, 0);
+      curves.globalSaturation = 6;
+      curves.highlightsHue = 38;
+      curves.highlightsDensity = 12;
+      curves.shadowsHue = 215;
+      curves.shadowsDensity = 10;
+      this.pipeline.bloomWeight = 0.24;
+      this.pipeline.sharpen.edgeAmount = 0.28;
+    } else if (this.cinemaLook === 'magazine_bright') {
+      ip.exposure = this.exposureEv;
+      ip.contrast = 1.09;
+      ip.vignetteEnabled = true;
+      ip.vignetteWeight = 0.75;
+      ip.vignetteStretch = 0.5;
+      ip.vignetteColor = new Color4(0.05, 0.06, 0.08, 0);
+      curves.globalSaturation = 3;
+      curves.highlightsDensity = 6;
+      curves.shadowsDensity = 4;
+      this.pipeline.bloomWeight = 0.18;
+      this.pipeline.sharpen.edgeAmount = 0.32;
+    } else if (this.cinemaLook === 'golden_luxury') {
+      ip.exposure = this.exposureEv;
+      ip.contrast = 1.22;
+      ip.vignetteEnabled = true;
+      ip.vignetteWeight = 1.65;
+      ip.vignetteStretch = 0.42;
+      ip.vignetteColor = new Color4(0.05, 0.03, 0.02, 0);
+      curves.globalSaturation = 12;
+      curves.highlightsHue = 32;
+      curves.highlightsDensity = 24;
+      curves.shadowsHue = 220;
+      curves.shadowsDensity = 16;
+      this.pipeline.bloomWeight = 0.34;
+      this.pipeline.sharpen.edgeAmount = 0.24;
+    } else {
+      // Twilight Lumen Interior Showcase
+      ip.exposure = this.exposureEv;
+      ip.contrast = 1.24;
+      ip.vignetteEnabled = true;
+      ip.vignetteWeight = 1.8;
+      ip.vignetteStretch = 0.45;
+      ip.vignetteColor = new Color4(0.02, 0.04, 0.09, 0);
+      curves.globalSaturation = 10;
+      curves.highlightsHue = 34;
+      curves.highlightsDensity = 28;
+      curves.shadowsHue = 225;
+      curves.shadowsDensity = 26;
+      this.pipeline.bloomWeight = 0.38;
+      this.pipeline.sharpen.edgeAmount = 0.26;
+    }
+
+    ip.colorCurvesEnabled = true;
+    ip.colorCurves = curves;
+  }
+
+  /** Interactive smart-home light switch ([L] in Walkthrough / Tour mode!) */
+  public toggleInteriorLights(): boolean {
+    this.interiorLightsOn = !this.interiorLightsOn;
+    this.updateSunAndHdri();
+    return this.interiorLightsOn;
   }
 
   /** Real-time WebGL2 SSAO2 Screen-Space Ambient Occlusion for crisp AAA interior contact shadows! */
@@ -643,11 +751,11 @@ export class HdriSunRig {
       light.shadowOrthoScale = 0.14;
       light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
 
-      const sg = new ShadowGenerator(1024, light);
+      const sg = new ShadowGenerator(1536, light);
       sg.usePercentageCloserFiltering = true;
-      sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-      sg.bias = 0.00055;
-      sg.normalBias = 0.014;
+      sg.filteringQuality = ShadowGenerator.QUALITY_HIGH;
+      sg.bias = 0.0005;
+      sg.normalBias = 0.013;
       sg.transparencyShadow = true;
       sg.enableSoftTransparentShadow = true;
       sg.setDarkness(Math.min(0.22, this.shadowDarkness));
@@ -789,12 +897,13 @@ export class HdriSunRig {
     this.hemiLight.intensity = (0.22 + dayFactor * 0.22) * this.indirectBounce;
     this.scene.environmentIntensity = this.skyExposure;
 
+    const intMult = this.interiorLightsOn ? this.interiorLumensScale : 0.14;
     for (const l of this.interiorLights) {
       const base = (l.metadata?.baseIntensity as number) ?? 0.5;
-      l.intensity = base * this.interiorLumensScale;
+      l.intensity = base * intMult;
     }
     for (const rig of this.interiorShadowRigs) {
-      rig.light.intensity = 1.45 * this.interiorLumensScale;
+      rig.light.intensity = (this.interiorLightsOn ? 1.45 : 0.35) * this.interiorLumensScale;
     }
   }
 

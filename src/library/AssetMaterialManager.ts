@@ -303,7 +303,7 @@ export class AssetMaterialManager {
 
     if (spec.diffuse) {
       const diff = new Texture(spec.diffuse, this.scene);
-      diff.anisotropicFilteringLevel = 8;
+      diff.anisotropicFilteringLevel = 16;
       mat.albedoTexture = diff;
       mat.albedoColor = Color3.White();
     } else {
@@ -312,17 +312,32 @@ export class AssetMaterialManager {
 
     if (spec.normal) {
       const norm = new Texture(spec.normal, this.scene);
-      norm.anisotropicFilteringLevel = 8;
+      norm.anisotropicFilteringLevel = 16;
       mat.bumpTexture = norm;
-      mat.bumpTexture.level = 0.78;
+      mat.bumpTexture.level = 0.85;
     }
 
     if (spec.roughness) {
       const rough = new Texture(spec.roughness, this.scene);
+      rough.anisotropicFilteringLevel = 16;
       mat.metallicTexture = rough;
       mat.useRoughnessFromMetallicTextureGreen = true;
       mat.useRoughnessFromMetallicTextureAlpha = false;
       mat.useMetallnessFromMetallicTextureBlue = false;
+    }
+
+    // UE5-grade physical ClearCoat on polished stone & satin oak floors for realistic window/lamp sheen!
+    if (spec.id === 'marble_floor') {
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.42;
+      mat.clearCoat.roughness = 0.08;
+      mat.clearCoat.indexOfRefraction = 1.5;
+      mat.environmentIntensity = 1.12;
+    } else if (spec.id === 'oak_floor') {
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.16;
+      mat.clearCoat.roughness = 0.24;
+      mat.environmentIntensity = 0.96;
     }
 
     this.matCache.set(spec.id, mat);
@@ -1146,6 +1161,26 @@ export class AssetMaterialManager {
     }
 
     return out;
+  }
+
+  public registerLocalCustomModels(
+    entries: Array<{ id: string; name: string; rootUrl: string; fileName: string }>
+  ): number {
+    let added = 0;
+    for (const e of entries) {
+      if (this.models.some((m) => m.id === e.id)) continue;
+      this.models.unshift({
+        id: e.id,
+        name: e.name,
+        category: 'Imported',
+        rootUrl: e.rootUrl,
+        fileName: e.fileName,
+        thumb: '/assets/textures/arch_concrete/diffuse.jpg',
+        defaultScale: 1.0,
+      });
+      added++;
+    }
+    return added;
   }
 
   public registerRemoteBlenderModel(url: string, name: string): ModelLibraryItem {

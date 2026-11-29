@@ -18,6 +18,7 @@ import {
   PBRMaterial,
   Material,
   Texture,
+  Tools,
 } from '@babylonjs/core';
 import {
   BlueprintDesign,
@@ -29,7 +30,7 @@ import {
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
 import { parseDxfFloorplan } from './blueprint/CadSketchupImporter';
 import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMaterialManager';
-import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode } from './lighting/HdriSunRig';
+import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode, CinemaLookId } from './lighting/HdriSunRig';
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { DynamicSkyCloudsSystem, CloudPresetId } from './environment/DynamicSkyCloudsSystem';
@@ -41,6 +42,27 @@ import { TourMinimap } from './viewport/TourMinimap';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
+
+interface ArchvizDesktopBridge {
+  isDesktop?: boolean;
+  platform?: string;
+  getGpuInfo?: () => Promise<{ ok: boolean; bridgeUrl?: string }>;
+  openCustomModelsFolder?: () => Promise<boolean>;
+  listCustomModels?: () => Promise<Array<{ id: string; name: string; rootUrl: string; fileName: string }>>;
+  saveProjectFile?: (opts: {
+    json: string;
+    suggestedName: string;
+    existingPath?: string | null;
+  }) => Promise<{ canceled: boolean; filePath?: string }>;
+  openProjectFile?: () => Promise<{ canceled: boolean; filePath?: string; json?: string }>;
+  saveBinaryFile?: (opts: {
+    base64: string;
+    defaultName: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }) => Promise<{ canceled: boolean; filePath?: string }>;
+  revealInExplorer?: (filePath: string) => Promise<boolean>;
+  onMenuAction?: (cb: (action: string) => void) => void;
+}
 
 class ArchvizStudioProApp {
   private engine: Engine;
@@ -124,6 +146,15 @@ class ArchvizStudioProApp {
   private measureLine: LinesMesh | null = null;
   private autoTourPlaying = false;
   private tourTime = 0;
+  private activeProjectFilePath: string | null = null;
+  private isRecordingTour = false;
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordedChunks: Blob[] = [];
+  private timeCycleIndex = 0;
+
+  private getDesktopBridge(): ArchvizDesktopBridge | undefined {
+    return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
+  }
 
   constructor() {
     this.canvas = document.getElementById('renderCanvas') as HTMLCanvasElement;
@@ -341,14 +372,248 @@ class ArchvizStudioProApp {
 
   private async bootStudio(): Promise<void> {
     await Promise.all([this.matMgr.loadManifest(), this.sunRig.loadHdriLibrary()]);
+    await this.syncLocalCustomModels(false);
     this.renderHdriLibraryUI();
     this.renderMaterialLibraryUI();
     this.renderModelLibraryUI();
     this.renderIesLibraryUI();
     this.populateInspectorMaterialDropdown();
 
+    const desk = this.getDesktopBridge();
+    if (desk?.isDesktop) {
+      document.getElementById('btnOpenLocalModelsDir')?.classList.remove('hidden');
+      document.getElementById('btnRefreshLocalModels')?.classList.remove('hidden');
+      desk.onMenuAction?.((action) => {
+        if (action === 'save-project') void this.saveProjectNative(false);
+        else if (action === 'save-project-as') void this.saveProjectNative(true);
+        else if (action === 'open-project') void this.openProjectNative();
+        else if (action === 'capture-4k') void this.capture4KCinemaStill();
+        else if (action === 'record-walkthrough') void this.toggleCinemaWalkthroughRecording();
+      });
+    }
+
     // Launch with the flagship Double-Storey 4-Bed Villa!
     await this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
+  }
+
+  private async syncLocalCustomModels(notify = true): Promise<void> {
+    const desk = this.getDesktopBridge();
+    if (!desk?.listCustomModels) return;
+    try {
+      const files = await desk.listCustomModels();
+      const added = this.matMgr.registerLocalCustomModels(files);
+      if (added > 0) this.renderModelLibraryUI();
+      if (notify) {
+        this.toast(
+          files.length > 0
+            ? `📂 Found ${files.length} custom 3D model(s) in Documents/Archviz Studio Pro/Custom Models`
+            : 'Drop any .GLB/.GLTF/.OBJ models into Documents/Archviz Studio Pro/Custom Models & click ↻'
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async saveProjectNative(forceDialog = false): Promise<void> {
+    const snap = this.captureProjectSnapshot();
+    const json = JSON.stringify(snap, null, 2);
+    const desk = this.getDesktopBridge();
+    if (desk?.saveProjectFile) {
+      const res = await desk.saveProjectFile({
+        json,
+        suggestedName: `${this.activeDesign.id}.archviz`,
+        existingPath: forceDialog ? null : this.activeProjectFilePath,
+      });
+      if (!res.canceled && res.filePath) {
+        this.activeProjectFilePath = res.filePath;
+        this.toast(`💾 Saved Project → ${res.filePath}`);
+      }
+      return;
+    }
+    this.historyMgr.downloadProjectFile(snap, this.activeDesign.id);
+    this.toast(`Saved Project "${this.activeDesign.id}.archvizproj.json"`);
+  }
+
+  private async openProjectNative(): Promise<void> {
+    const desk = this.getDesktopBridge();
+    if (desk?.openProjectFile) {
+      const res = await desk.openProjectFile();
+      if (res.canceled || !res.json) return;
+      try {
+        const snap = JSON.parse(res.json) as ProjectSnapshot;
+        await this.restoreSnapshot(snap);
+        this.activeProjectFilePath = res.filePath || null;
+        this.recordUndoState();
+        this.toast(`📂 Opened Project → ${res.filePath}`);
+      } catch (err: any) {
+        this.toast(`Project Load Error: ${err?.message || 'Invalid file'}`);
+      }
+      return;
+    }
+    (document.getElementById('projOpenInput') as HTMLInputElement | null)?.click();
+  }
+
+  /** Renders a supersampled 3840×2160 4K UE5 Cinema Still PNG straight off the GPU to disk! */
+  private async capture4KCinemaStill(): Promise<void> {
+    const cam = this.scene.activeCamera || this.orbitCam;
+    this.toast('📸 Rendering 4K Cinema Still (3840×2160) on GPU...');
+    try {
+      const dataUrl = await Tools.CreateScreenshotUsingRenderTargetAsync(
+        this.engine,
+        cam,
+        { width: 3840, height: 2160, precision: 2 },
+        'image/png'
+      );
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const fileName = `${this.activeDesign.id}_4K_${stamp}.png`;
+      const desk = this.getDesktopBridge();
+      if (desk?.saveBinaryFile) {
+        const res = await desk.saveBinaryFile({
+          base64: dataUrl,
+          defaultName: fileName,
+          filters: [{ name: '4K PNG Cinema Render', extensions: ['png'] }],
+        });
+        if (!res.canceled && res.filePath) {
+          this.toast(`✅ Saved 4K Cinema Render → ${res.filePath}`);
+          void desk.revealInExplorer?.(res.filePath);
+        } else {
+          this.toast('4K Render save cancelled');
+        }
+      } else {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = fileName;
+        a.click();
+        this.toast(`✅ Downloaded 4K Cinema Still (${fileName})`);
+      }
+    } catch (err: any) {
+      this.toast(`4K Render Error: ${err?.message || 'GPU render failed'}`);
+    }
+  }
+
+  /** Records a smooth 60fps Cinema Walkthrough Video (auto-opening doors!) and saves to disk. */
+  private async toggleCinemaWalkthroughRecording(): Promise<void> {
+    const topBtn = document.getElementById('btnRecordTour');
+    const wtBtn = document.getElementById('btnWtRecord');
+
+    if (this.isRecordingTour && this.mediaRecorder) {
+      this.isRecordingTour = false;
+      this.autoTourPlaying = false;
+      topBtn?.classList.remove('recording');
+      wtBtn?.classList.remove('recording');
+      if (topBtn) topBtn.textContent = '🎥 Record Tour';
+      if (wtBtn) wtBtn.textContent = '🎥 Record';
+      this.mediaRecorder.stop();
+      return;
+    }
+
+    if (typeof MediaRecorder === 'undefined' || !this.canvas.captureStream) {
+      this.toast('Video recording unavailable on this platform');
+      return;
+    }
+
+    // Enter full-bleed Walkthrough Mode & start silky cinematic auto-tour
+    this.setSplitView(false);
+    this.setMinimapVisible(false);
+    this.orbitCam.detachControl();
+    this.scene.activeCamera = this.walkCam;
+    this.walkCam.attachControl(this.canvas, true);
+    document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
+    this.tourTime = 0;
+    this.autoTourPlaying = true;
+    const tourBtn = document.getElementById('btnTourPlayPause');
+    if (tourBtn) tourBtn.textContent = '⏸ Pause Tour';
+
+    const stream = this.canvas.captureStream(60);
+    const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+
+    this.recordedChunks = [];
+    const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 18_000_000 });
+    this.mediaRecorder = rec;
+    this.isRecordingTour = true;
+
+    topBtn?.classList.add('recording');
+    wtBtn?.classList.add('recording');
+    if (topBtn) topBtn.textContent = '⏹ Stop Rec';
+    if (wtBtn) wtBtn.textContent = '⏹ Stop';
+
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) this.recordedChunks.push(ev.data);
+    };
+
+    rec.onstop = async () => {
+      const blob = new Blob(this.recordedChunks, { type: mimeType });
+      this.recordedChunks = [];
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const fileName = `${this.activeDesign.id}_Walkthrough_60fps_${stamp}.webm`;
+      const desk = this.getDesktopBridge();
+      if (desk?.saveBinaryFile) {
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const base64 = String(reader.result || '');
+          const res = await desk.saveBinaryFile!({
+            base64,
+            defaultName: fileName,
+            filters: [{ name: 'WebM 60fps Cinema Video', extensions: ['webm'] }],
+          });
+          if (!res.canceled && res.filePath) {
+            this.toast(`🎬 Saved 60fps Walkthrough Video → ${res.filePath}`);
+            void desk.revealInExplorer?.(res.filePath);
+          } else {
+            this.toast('Walkthrough recording discarded');
+          }
+        };
+        reader.readAsDataURL(blob);
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        this.toast(`🎬 Downloaded 60fps Walkthrough Video (${fileName})`);
+      }
+    };
+
+    rec.start(250);
+    this.toast('🔴 Recording 60fps Cinema Walkthrough — click "⏹ Stop Rec" anytime to save video!');
+  }
+
+  private setArchitecturalLens(mm: number): void {
+    // Convert 35mm full-frame focal length (24mm / 35mm / 50mm) to vertical FOV in radians
+    const fovRad = 2 * Math.atan(24 / (2 * Math.max(14, mm)));
+    this.orbitCam.fov = fovRad;
+    this.walkCam.fov = fovRad;
+    this.toast(`📷 Architectural Camera Lens set to ${mm}mm`);
+  }
+
+  private toggleWalkthroughLights(): void {
+    const on = this.sunRig.toggleInteriorLights();
+    for (const ies of this.iesSystem.placedLights) {
+      ies.light.setEnabled(on);
+    }
+    const btn = document.getElementById('btnWtLights');
+    if (btn) {
+      btn.textContent = on ? '💡 [L] Lights: ON' : '💡 [L] Lights: OFF';
+      btn.classList.toggle('active', on);
+    }
+    this.toast(`💡 Interior Room & IES Lights turned ${on ? 'ON' : 'OFF'} [L]`);
+  }
+
+  private cycleWalkthroughTimeOfDay(): void {
+    const presets: Array<{ id: LightingPresetId; label: string }> = [
+      { id: 'daylight', label: 'Midday Sun' },
+      { id: 'golden', label: 'Golden Hour' },
+      { id: 'overcast', label: 'Soft Overcast' },
+      { id: 'night', label: 'Blue Hour Twilight' },
+    ];
+    this.timeCycleIndex = (this.timeCycleIndex + 1) % presets.length;
+    const next = presets[this.timeCycleIndex];
+    this.sunRig.applyPreset(next.id);
+    this.renderHdriLibraryUI();
+    this.toast(`☀ Atmosphere → ${next.label} [T]`);
   }
 
   private async loadBlueprint(
@@ -1724,7 +1989,10 @@ class ArchvizStudioProApp {
     this.tourMinimap.setActiveStop(idx);
     this.renderMinimapStoreyTabs();
     this.setMinimapVisible(true);
-    this.toast(`Camera → ${stop.name} (WASD walk • [Z] open/close doors • Click Minimap to jump anywhere!)`);
+    document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
+    const badge = document.getElementById('wtRoomBadge');
+    if (badge) badge.textContent = `🏠 ${stop.name}`;
+    this.toast(`Camera → ${stop.name} (WASD walk • [Z] Door • [L] Lights • [T] Sun • [C] 4K Render!)`);
   }
 
   private refreshGuidedBakingUI(): void {
@@ -2135,6 +2403,17 @@ class ArchvizStudioProApp {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void this.saveProjectNative(e.shiftKey);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void this.openProjectNative();
+        return;
+      }
+
       const key = e.key.toLowerCase();
       if (key === 'escape' && this.surfacePlacer.isPlacing()) {
         this.surfacePlacer.cancel();
@@ -2159,6 +2438,26 @@ class ArchvizStudioProApp {
         } else {
           this.toast('Walk closer to any interior or sliding glass door and press [Z] to open/close it');
         }
+        return;
+      }
+      if (key === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.toggleWalkthroughLights();
+        return;
+      }
+      if (key === 't' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+        e.preventDefault();
+        this.cycleWalkthroughTimeOfDay();
+        return;
+      }
+      if (key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+        e.preventDefault();
+        void this.capture4KCinemaStill();
+        return;
+      }
+      if (key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+        e.preventDefault();
+        this.setMinimapVisible(!this.minimapVisible);
         return;
       }
       if (key === 'f') {
@@ -2318,6 +2617,14 @@ class ArchvizStudioProApp {
 
       this.walkCam.position.copyFrom(Vector3.Lerp(p0, p1, s));
       this.walkCam.setTarget(Vector3.Lerp(l0, l1, s));
+
+      // Auto-open interactive doors gracefully as the cinematic camera approaches!
+      const nearDoor = this.bpGen.getNearestDoor(this.walkCam.position, 2.8);
+      if (nearDoor && !nearDoor.isOpen) {
+        this.bpGen.toggleDoor(nearDoor);
+      }
+      const badge = document.getElementById('wtRoomBadge');
+      if (badge) badge.textContent = `🎬 ${stops[i0].name}`;
     }
 
     // Live 60 FPS Tour Minimap radar render (camera position + FOV viewing cone + clickable POIs!)
@@ -2333,13 +2640,17 @@ class ArchvizStudioProApp {
   }
 
   private bindUI(): void {
-    // Save / Open / Undo / Redo
+    // Save / Open / Undo / Redo + 4K Render & 60fps Walkthrough Video
     document.getElementById('btnProjSave')?.addEventListener('click', () => {
-      const snap = this.captureProjectSnapshot();
-      this.historyMgr.downloadProjectFile(snap, this.activeDesign.id);
-      this.toast(`Saved Project "${this.activeDesign.id}.archvizproj.json"`);
+      void this.saveProjectNative(false);
     });
     const projOpen = document.getElementById('projOpenInput') as HTMLInputElement;
+    if (this.getDesktopBridge()?.openProjectFile) {
+      projOpen.parentElement?.addEventListener('click', (e) => {
+        e.preventDefault();
+        void this.openProjectNative();
+      });
+    }
     projOpen.addEventListener('change', async () => {
       const f = projOpen.files?.[0];
       if (!f) return;
@@ -2353,6 +2664,41 @@ class ArchvizStudioProApp {
       }
       projOpen.value = '';
     });
+    document.getElementById('btnCapture4K')?.addEventListener('click', () => void this.capture4KCinemaStill());
+    document.getElementById('btnRecordTour')?.addEventListener('click', () => void this.toggleCinemaWalkthroughRecording());
+    document.getElementById('btnOpenLocalModelsDir')?.addEventListener('click', () => {
+      void this.getDesktopBridge()?.openCustomModelsFolder?.();
+    });
+    document.getElementById('btnRefreshLocalModels')?.addEventListener('click', () => {
+      void this.syncLocalCustomModels(true);
+    });
+
+    // UE5 Cinema Look & Architectural Lens selectors
+    (document.getElementById('selCinemaLook') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      const look = (e.target as HTMLSelectElement).value as CinemaLookId;
+      this.sunRig.setCinemaLook(look);
+      this.renderHdriLibraryUI();
+      this.toast(`🎬 UE5 Cinema Look → ${look.replace(/_/g, ' ').toUpperCase()}`);
+    });
+    (document.getElementById('selCameraLens') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      const mm = parseInt((e.target as HTMLSelectElement).value, 10);
+      this.setArchitecturalLens(mm);
+    });
+
+    // Interactive Walkthrough HUD Bar buttons
+    document.getElementById('btnWtDoor')?.addEventListener('click', () => {
+      const nearest = this.bpGen.getNearestDoor(this.walkCam.position, 5.5);
+      if (nearest) {
+        const opened = this.bpGen.toggleDoor(nearest);
+        this.toast(`🚪 ${opened ? 'Opened' : 'Closed'} ${nearest.label}`);
+      } else {
+        this.toast('Walk closer to any door or glass slider to open/close it');
+      }
+    });
+    document.getElementById('btnWtLights')?.addEventListener('click', () => this.toggleWalkthroughLights());
+    document.getElementById('btnWtTime')?.addEventListener('click', () => this.cycleWalkthroughTimeOfDay());
+    document.getElementById('btnWtCapture4K')?.addEventListener('click', () => void this.capture4KCinemaStill());
+    document.getElementById('btnWtRecord')?.addEventListener('click', () => void this.toggleCinemaWalkthroughRecording());
     document.getElementById('btnUndo')?.addEventListener('click', () => void this.performUndo());
     document.getElementById('btnRedo')?.addEventListener('click', () => void this.performRedo());
 
@@ -2936,6 +3282,7 @@ class ArchvizStudioProApp {
     document.getElementById('btnCamOrbit')?.classList.add('active');
     document.getElementById('btnCamWalk')?.classList.remove('active');
     document.getElementById('doorPromptPill')?.classList.add('hidden');
+    document.getElementById('walkthroughInteractiveBar')?.classList.add('hidden');
   }
 }
 
