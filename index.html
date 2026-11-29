@@ -96,6 +96,12 @@
           <span class="sep">•</span>
           <span id="giStatusLabel">UE5 PBR + 2K HDRI</span>
         </div>
+        <button id="btnGlobalAudioToggle" class="chip-btn active" title="Toggle In-Game Audio ON / OFF (Footsteps, Doors, TVs, Elevator Music)">
+          🔊 Audio: ON
+        </button>
+        <button id="btnOpenFloorPie" class="chip-btn accent-cyan" title="Open Circular Pie-Chart Interior Floor Material Wheel [G]">
+          🎨 Floor Wheel [G]
+        </button>
         <button id="btnCapture4K" class="chip-btn accent-cyan" title="Render 3840×2160 4K Cinema Still PNG (Ctrl+Shift+P)">
           📸 4K Still
         </button>
@@ -223,6 +229,7 @@
             <button class="filter-pill" data-cat="Plants">Plants</button>
             <button class="filter-pill" data-cat="Trees">Trees</button>
             <button class="filter-pill" data-cat="Tech">Screens</button>
+            <button class="filter-pill" data-cat="Office">Office</button>
             <button class="filter-pill" data-cat="Corporate">Corporate</button>
           </div>
           <div id="modelGrid" class="asset-grid"></div>
@@ -292,6 +299,7 @@
               <button class="wh-cat-btn" data-cadcat="Plants">Plants</button>
               <button class="wh-cat-btn" data-cadcat="Trees">Trees</button>
               <button class="wh-cat-btn" data-cadcat="Tech">Screens</button>
+              <button class="wh-cat-btn" data-cadcat="Office">Office</button>
               <button class="wh-cat-btn" data-cadcat="Corporate">Corporate</button>
               <button class="wh-cat-btn" data-cadcat="Imported">Imported</button>
             </div>
@@ -307,7 +315,14 @@
               <div class="char-stage-controls">
                 <button id="btnCharIdleMode" type="button" class="chip-btn active">🧍 Idle</button>
                 <button id="btnCharWalkMode" type="button" class="chip-btn">🚶 Walk (In-Place)</button>
-                <button id="btnCharSpinToggle" type="button" class="chip-btn">⟳ Spin: OFF</button>
+                <label class="chip-btn char-rotate-check" title="Enable / Disable Slow Turntable Rotation">
+                  <input id="chkCharAutoRotate" type="checkbox" checked />
+                  <span>⟳ Slow Rotate</span>
+                </label>
+                <label class="chip-btn char-rotate-check" title="Toggle Day (Rostock Airport) / Night (Hansaplatz) HDRI Lighting & Background">
+                  <input id="chkCharNightMode" type="checkbox" />
+                  <span>🌙 Night HDRI</span>
+                </label>
               </div>
               <div id="charPreviewStatus" class="char-stage-status">Loading Character Studio...</div>
             </div>
@@ -423,6 +438,8 @@
         <!-- DEDICATED GAME VIEW TOP-RIGHT EXIT & STATUS BAR -->
         <div id="gameViewTopBar" class="game-view-topbar hidden">
           <span class="gv-badge">🎮 GAME VIEW • TRIPLE-AAA OUTPUT</span>
+          <button id="btnGameAudioToggle" type="button" class="gv-btn active">🔊 Audio: ON</button>
+          <button id="btnGameFloorPie" type="button" class="gv-btn">🎨 Floor Wheel [G]</button>
           <button id="btnGameControls" type="button" class="gv-btn">⌨ Controls</button>
           <button id="btnGameSpline" type="button" class="gv-btn">🛤 Spline Tour</button>
           <button id="btnExitGameView" type="button" class="gv-exit-btn">✕ Exit to Editor [Esc]</button>
@@ -556,6 +573,20 @@
 
         <div id="doorPromptPill" class="door-prompt-pill hidden">
           🚪 Press <strong>[Z]</strong> to Open Door
+        </div>
+        <div id="tvPromptPill" class="tv-prompt-pill hidden">
+          📺 Press <strong>[E]</strong> / <strong>[X]</strong> to Turn TV Off
+        </div>
+
+        <!-- TRENDING CIRCULAR PIE-CHART INTERIOR FLOOR MATERIAL WHEEL (ALL EXAMPLE PROPERTIES!) -->
+        <div id="floorPieOverlay" class="floor-pie-overlay hidden" role="dialog" aria-label="Interior Floor Material Wheel">
+          <div class="floor-pie-card">
+            <div class="floor-pie-title">INTERIOR FLOOR MATERIAL WHEEL</div>
+            <div class="floor-pie-sub">Hover or click any slice to live-swap all interior room floors • Press <strong>[G]</strong> or click outside to close</div>
+            <div id="floorPieWheelHost" class="floor-pie-host"></div>
+            <div id="floorPieActiveName" class="floor-pie-active">Calacatta White Porcelain Tile</div>
+            <button id="btnCloseFloorPie" type="button" class="chip-btn" style="margin-top: 8px">✕ Close [G]</button>
+          </div>
         </div>
 
         <div id="viewportToast" class="viewport-toast">
@@ -732,6 +763,30 @@
 
         <div class="divider"></div>
 
+        <!-- ARCHITECTURAL GLASS FAKE HDRI REFLECTIONS (ZERO-COST PBR ENVIRONMENT MIRROR) -->
+        <div class="section-heading">ARCHITECTURAL GLASS REFLECTIONS</div>
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Glass HDRI Reflectivity</span>
+            <span id="valGlassReflect" class="slider-val">3.2×</span>
+          </div>
+          <input id="slGlassReflect" type="range" min="0.5" max="7.5" step="0.1" value="3.2" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Glass Tint Opacity</span>
+            <span id="valGlassOpacity" class="slider-val">20%</span>
+          </div>
+          <input id="slGlassOpacity" type="range" min="0.08" max="0.70" step="0.02" value="0.20" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Glass Mirror Metallic</span>
+            <span id="valGlassMetallic" class="slider-val">20%</span>
+          </div>
+          <input id="slGlassMetallic" type="range" min="0.05" max="0.80" step="0.02" value="0.20" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
+
         <!-- INDUSTRY-STANDARD AAA SHADOW SETTINGS -->
         <div class="section-heading">AAA SHADOW ENGINE</div>
         <div class="toggle-list" style="margin-bottom: 6px">
@@ -822,9 +877,9 @@
 
           <div class="slider-row">
             <span>Cloud Drift Speed</span>
-            <span id="valCloudSpd" class="slider-val">0.65×</span>
+            <span id="valCloudSpd" class="slider-val">1.45×</span>
           </div>
-          <input id="slCloudSpd" type="range" min="0.0" max="3.0" step="0.05" value="0.65" class="studio-range" />
+          <input id="slCloudSpd" type="range" min="0.0" max="8.0" step="0.1" value="1.45" class="studio-range" />
 
           <div class="slider-row">
             <span>Sun Silver-Lining</span>

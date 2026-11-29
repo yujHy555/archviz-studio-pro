@@ -73,6 +73,13 @@ export interface InteractiveElevatorRig {
   floors: InteractiveElevatorFloor[];
 }
 
+export interface PoolWaterBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface GeneratedArchResult {
   root: TransformNode;
   storeyNodes: Map<number, TransformNode>;
@@ -82,6 +89,7 @@ export interface GeneratedArchResult {
   doors: InteractiveDoorHandle[];
   stairZones: StairFlightZone[];
   interactiveElevator: InteractiveElevatorRig | null;
+  poolWaterBounds: PoolWaterBounds | null;
   blueprint: BlueprintDesign;
 }
 
@@ -110,6 +118,7 @@ export class BlueprintGenerator {
 
   private glassMat: PBRMaterial;
   private mullionMat: PBRMaterial;
+  private elevMetalDoorMat: PBRMaterial;
   private poolWaterMat: ShaderMaterial;
   private poolBedMat: PBRMaterial;
   private poolCausticsTex: DynamicTexture | null = null;
@@ -127,35 +136,37 @@ export class BlueprintGenerator {
     this.shadowGen = shadowGen;
     this.matMgr = matMgr;
 
-    // REFERENCE-GRADE UE5 ARCHITECTURAL LOW-IRON GLASS (zero-flicker backFaceCulling=true on solid panes,
-    // crystal-clear inside-out view + rich Fresnel sky/landscape mirror reflections from outside!)
+    // SUPER-OPTIMIZED HIGH-REFLECTANCE FAKE-HDRI ARCHITECTURAL GLASS:
+    // Crystal-clear transparency + rich HDRI sky/mountain reflections from most angles + live exposed UI controls!
     this.glassMat = new PBRMaterial('archStudioUE5Glass', scene);
-    this.glassMat.albedoColor = new Color3(0.08, 0.13, 0.16);
-    this.glassMat.metallic = 0.14;
+    this.glassMat.albedoColor = new Color3(0.76, 0.88, 0.96);
+    this.glassMat.metallic = 0.20;
     this.glassMat.roughness = 0.014;
-    this.glassMat.alpha = 0.22;
+    this.glassMat.alpha = 0.20;
     this.glassMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    this.glassMat.indexOfRefraction = 1.52;
+    this.glassMat.indexOfRefraction = 1.54;
     this.glassMat.metallicF0Factor = 1.0;
     this.glassMat.useRadianceOverAlpha = true;
     this.glassMat.useSpecularOverAlpha = true;
-    this.glassMat.environmentIntensity = 2.7;
-    this.glassMat.directIntensity = 1.45;
+    this.glassMat.environmentIntensity = 3.2;
+    this.glassMat.directIntensity = 1.5;
     this.glassMat.clearCoat.isEnabled = true;
     this.glassMat.clearCoat.intensity = 1.0;
-    this.glassMat.clearCoat.roughness = 0.01;
-    this.glassMat.clearCoat.indexOfRefraction = 1.52;
-    // Critical: backFaceCulling = true on closed CreateBox panes eliminates 100% of glass flashing/Z-sort flicker
-    // while keeping every pane 100% visible from BOTH outside AND inside!
+    this.glassMat.clearCoat.roughness = 0.008;
+    this.glassMat.clearCoat.indexOfRefraction = 1.58;
     this.glassMat.backFaceCulling = true;
     this.glassMat.disableDepthWrite = true;
     this.glassMat.maxSimultaneousLights = 4;
 
     this.mullionMat = new PBRMaterial('archStudioMullion', scene);
-    this.mullionMat.albedoColor = new Color3(0.07, 0.075, 0.085);
-    this.mullionMat.metallic = 0.84;
-    this.mullionMat.roughness = 0.22;
+    this.mullionMat.albedoColor = new Color3(0.08, 0.085, 0.095);
+    this.mullionMat.metallic = 0.88;
+    this.mullionMat.roughness = 0.24;
+    this.mullionMat.environmentIntensity = 1.4;
     this.mullionMat.maxSimultaneousLights = 4;
+
+    // REALISTIC BRUSHED TITANIUM / STAINLESS STEEL METAL PBR FOR ELEVATOR DOORS & FRAMES!
+    this.elevMetalDoorMat = this.createBrushedMetalPbrMaterial(scene, 'archStudioElevBrushedSteel', '#c7ced6', 0.94, 0.24);
 
     // TRIPLE-AAA NEXT-GEN CUSTOM GLSL INFINITY POOL WATER SHADER:
     // Multi-directional Gerstner micro-waves + Voronoi sunlit caustics + Beer-Lambert turquoise depth absorption
@@ -413,19 +424,117 @@ export class BlueprintGenerator {
     this.animatedElevators = [];
   }
 
-  public static prepareMeshForBaking(mesh: Mesh, uvScaleX = 1, uvScaleY = 1): void {
+  /** Exposes real-time Glass HDRI Fake Reflection & Transparency tuning cleanly (0ms GPU overhead!). */
+  public setGlassSettings(opts: { reflectivity?: number; opacity?: number; metallic?: number }): void {
+    if (typeof opts.reflectivity === 'number') {
+      this.glassMat.environmentIntensity = Math.max(0.5, Math.min(7.5, opts.reflectivity));
+    }
+    if (typeof opts.opacity === 'number') {
+      this.glassMat.alpha = Math.max(0.08, Math.min(0.75, opts.opacity));
+    }
+    if (typeof opts.metallic === 'number') {
+      this.glassMat.metallic = Math.max(0.02, Math.min(0.85, opts.metallic));
+    }
+  }
+
+  /** Procedural Realistic Brushed Stainless/Titanium Metal PBR Material with micro-grain lines! */
+  private createBrushedMetalPbrMaterial(
+    scene: Scene,
+    name: string,
+    baseHex: string,
+    metallic = 0.94,
+    roughness = 0.24
+  ): PBRMaterial {
+    const tex = new DynamicTexture(`${name}_grainTex`, { width: 512, height: 512 }, scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 512, 512);
+    let seed = 9173;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let y = 0; y < 512; y++) {
+      const shade = Math.floor(175 + (rand() - 0.5) * 42);
+      ctx.fillStyle = `rgba(${shade},${shade + 3},${shade + 8},0.28)`;
+      ctx.fillRect(0, y, 512, 1);
+    }
+    for (let i = 0; i < 650; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 35 + rand() * 140;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(20,28,38,0.12)';
+      ctx.fillRect(x, y, len, 1);
+    }
+    tex.anisotropicFilteringLevel = 16;
+    tex.update(true);
+
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = Color3.White();
+    mat.metallic = metallic;
+    mat.roughness = roughness;
+    mat.environmentIntensity = 1.65;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.25;
+    mat.clearCoat.roughness = 0.16;
+    mat.maxSimultaneousLights = 5;
+    return mat;
+  }
+
+  /**
+   * True Uniform 1:1 Metric Tri-Planar Box-Projected UV Mapper (ZERO non-uniform UV stretching!):
+   * - Preserves clean non-overlapping UV2 [0..1] for Lightmap Baking
+   * - Projects world-metric square UVs independently on X, Y, and Z faces using each vertex's normal
+   *   so narrow cobblestone strips, step risers, pool coping sides, parapets & walls NEVER stretch!
+   */
+  public static prepareMeshForBaking(mesh: Mesh, _uvScaleX = 1, _uvScaleY = 1, tileSizeM = 2.2): void {
     const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
     if (!uvs) return;
 
+    // Preserve clean [0..1] UV2 atlas coordinates for GI lightmap baking
     const uv2 = new Float32Array(uvs);
     mesh.setVerticesData(VertexBuffer.UV2Kind, uv2, false);
 
-    const scaledUv1 = new Float32Array(uvs.length);
-    for (let i = 0; i < uvs.length; i += 2) {
-      scaledUv1[i] = uvs[i] * uvScaleX;
-      scaledUv1[i + 1] = uvs[i + 1] * uvScaleY;
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+    const normals = mesh.getVerticesData(VertexBuffer.NormalKind);
+    if (!positions || !normals) return;
+
+    // Infer crisp uniform metric tile size if caller passed default
+    const safeTile = Math.max(0.35, tileSizeM);
+    const triUv = new Float32Array(uvs.length);
+    const vertCount = positions.length / 3;
+    const posOffX = mesh.position.x;
+    const posOffY = mesh.position.y;
+    const posOffZ = mesh.position.z;
+
+    for (let v = 0; v < vertCount; v++) {
+      const px = positions[v * 3] + posOffX;
+      const py = positions[v * 3 + 1] + posOffY;
+      const pz = positions[v * 3 + 2] + posOffZ;
+      const nx = Math.abs(normals[v * 3]);
+      const ny = Math.abs(normals[v * 3 + 1]);
+      const nz = Math.abs(normals[v * 3 + 2]);
+
+      let u = 0;
+      let w = 0;
+      if (ny >= nx && ny >= nz) {
+        // Horizontal top/bottom surfaces (floors, stone aprons, pool coping tops, decks, roofs)
+        u = px / safeTile;
+        w = pz / safeTile;
+      } else if (nx >= ny && nx >= nz) {
+        // East/West vertical side faces (step risers, wall sides, coping edges)
+        u = pz / safeTile;
+        w = py / safeTile;
+      } else {
+        // North/South vertical side faces
+        u = px / safeTile;
+        w = py / safeTile;
+      }
+      triUv[v * 2] = u;
+      triUv[v * 2 + 1] = w;
     }
-    mesh.setVerticesData(VertexBuffer.UVKind, scaledUv1, true);
+    mesh.setVerticesData(VertexBuffer.UVKind, triUv, true);
   }
 
   public generate(design: BlueprintDesign): GeneratedArchResult {
@@ -533,6 +642,7 @@ export class BlueprintGenerator {
         doors: this.interactiveDoors,
         stairZones: [],
         interactiveElevator: null,
+        poolWaterBounds: null,
         blueprint: design,
       };
     }
@@ -592,6 +702,14 @@ export class BlueprintGenerator {
           z2: poolCz + poolInnerD * 0.5 + 0.04,
         }
       : null;
+    const poolWaterBounds: PoolWaterBounds | null = design.hasPool
+      ? {
+          minX: poolCx - poolInnerW * 0.5,
+          maxX: poolCx + poolInnerW * 0.5,
+          minZ: poolCz - poolInnerD * 0.5,
+          maxZ: poolCz + poolInnerD * 0.5,
+        }
+      : null;
 
     // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO GAPS & ZERO Z-FIGHTING!)
     // Lush Emerald Garden Lawn 2K PBR Material (Diffuse + Normal + Roughness)
@@ -603,9 +721,10 @@ export class BlueprintGenerator {
     siteBase.parent = root;
     siteBase.receiveShadows = true;
     siteBase.metadata = { archType: 'exterior', label: 'Garden Lawn PBR (2K Emerald Grass)', bakeable: false };
-    BlueprintGenerator.prepareMeshForBaking(siteBase, siteW / 2.8, siteD / 2.8);
+    BlueprintGenerator.prepareMeshForBaking(siteBase, 1, 1, 2.8);
+    siteBase.freezeWorldMatrix();
 
-    // Cut a clean pool basin void into the stone walkway apron so zero stone ever intersects the recessed pool!
+    // Cut clean voids for BOTH pool basin AND garage footprint + driveway so ZERO cobblestone Z-fighting ever occurs!
     const apronW = fpW + 3.6;
     const apronD = fpD + (design.hasPool ? 11.2 : 3.6);
     const apronCz = fpCz + (design.hasPool ? 3.8 : 0);
@@ -613,18 +732,33 @@ export class BlueprintGenerator {
     const apronX2 = fpCx + apronW * 0.5;
     const apronZ1 = apronCz - apronD * 0.5;
     const apronZ2 = apronCz + apronD * 0.5;
-    const apronPieces: Array<[number, number, number, number, string]> = [];
-    if (!poolVoid) {
-      apronPieces.push([apronX1, apronX2, apronZ1, apronZ2, '']);
-    } else {
-      const vx1 = Math.max(apronX1, poolVoid.x1);
-      const vx2 = Math.min(apronX2, poolVoid.x2);
-      const vz1 = Math.max(apronZ1, poolVoid.z1);
-      const vz2 = Math.min(apronZ2, poolVoid.z2);
-      if (vx1 - apronX1 > 0.05) apronPieces.push([apronX1, vx1 - 0.002, apronZ1, apronZ2, '_W']);
-      if (apronX2 - vx2 > 0.05) apronPieces.push([vx2 + 0.002, apronX2, apronZ1, apronZ2, '_E']);
-      if (vz1 - apronZ1 > 0.05) apronPieces.push([vx1, vx2, apronZ1, vz1 - 0.002, '_S']);
-      if (apronZ2 - vz2 > 0.05) apronPieces.push([vx1, vx2, vz2 + 0.002, apronZ2, '_N']);
+    const apronVoids: Array<{ x1: number; x2: number; z1: number; z2: number }> = [];
+    if (poolVoid) apronVoids.push(poolVoid);
+    if (design.hasGarage && design.category === 'residential') {
+      const gx1 = b0.maxX + b0.extThick * 0.5 - 0.02;
+      const gz1 = b0.minZ - b0.extThick * 0.5 - 7.6;
+      const gz2 = b0.minZ - b0.extThick * 0.5 + 6.7;
+      apronVoids.push({ x1: gx1, x2: gx1 + 7.2, z1: gz1, z2: gz2 });
+    }
+    let apronPieces: Array<[number, number, number, number, string]> = [[apronX1, apronX2, apronZ1, apronZ2, '']];
+    for (let vi = 0; vi < apronVoids.length; vi++) {
+      const av = apronVoids[vi];
+      const nextApron: Array<[number, number, number, number, string]> = [];
+      for (const [ax1, ax2, az1, az2, suf] of apronPieces) {
+        if (ax2 <= av.x1 + 0.02 || ax1 >= av.x2 - 0.02 || az2 <= av.z1 + 0.02 || az1 >= av.z2 - 0.02) {
+          nextApron.push([ax1, ax2, az1, az2, suf]);
+        } else {
+          const vx1 = Math.max(ax1, av.x1);
+          const vx2 = Math.min(ax2, av.x2);
+          const vz1 = Math.max(az1, av.z1);
+          const vz2 = Math.min(az2, av.z2);
+          if (vx1 - ax1 > 0.05) nextApron.push([ax1, vx1 - 0.002, az1, az2, `${suf}_W${vi}`]);
+          if (ax2 - vx2 > 0.05) nextApron.push([vx2 + 0.002, ax2, az1, az2, `${suf}_E${vi}`]);
+          if (vz1 - az1 > 0.05) nextApron.push([vx1, vx2, az1, vz1 - 0.002, `${suf}_S${vi}`]);
+          if (az2 - vz2 > 0.05) nextApron.push([vx1, vx2, vz2 + 0.002, az2, `${suf}_N${vi}`]);
+        }
+      }
+      apronPieces = nextApron;
     }
     const apronMat = this.matMgr.getMaterial('exterior_stone_paver');
     for (const [ax1, ax2, az1, az2, suf] of apronPieces) {
@@ -641,7 +775,8 @@ export class BlueprintGenerator {
       stoneApron.parent = root;
       stoneApron.receiveShadows = true;
       stoneApron.metadata = { archType: 'exterior', label: 'Exterior Stone Walkway', bakeable: false };
-      BlueprintGenerator.prepareMeshForBaking(stoneApron, Math.max(0.5, pw / 2.2), Math.max(0.5, pd / 2.2));
+      BlueprintGenerator.prepareMeshForBaking(stoneApron, 1, 1, 1.65);
+      stoneApron.freezeWorldMatrix();
     }
 
     const foundationSlab = MeshBuilder.CreateBox(
@@ -654,15 +789,16 @@ export class BlueprintGenerator {
     foundationSlab.parent = root;
     foundationSlab.receiveShadows = true;
     foundationSlab.metadata = { archType: 'exterior', label: 'Foundation Concrete Plinth', bakeable: false };
-    BlueprintGenerator.prepareMeshForBaking(foundationSlab, fpW / 2.6, fpD / 2.6);
+    BlueprintGenerator.prepareMeshForBaking(foundationSlab, 1, 1, 2.4);
+    foundationSlab.freezeWorldMatrix();
     this.shadowGen.addShadowCaster(foundationSlab, false);
 
-    // Define stairwell void & Corporate Tower Panoramic Elevator Shaft void (zero slabs cutting through shafts!)
+    // Define spacious logical stairwell voids & Corporate Tower Panoramic Elevator Shaft void (ZERO wall collisions, ZERO slab overlaps!)
     const stairVoid =
       design.category === 'residential' && design.storeyCount >= 2
-        ? { x1: 0.95, x2: 2.65, z1: -0.95, z2: 3.65 }
+        ? { x1: 1.4, x2: 3.2, z1: -0.6, z2: 4.4 }
         : design.category === 'corporate' && design.storeyCount >= 2
-        ? { x1: 8.25, x2: 10.65, z1: -6.05, z2: -0.95 }
+        ? { x1: 8.35, x2: 10.45, z1: -2.0, z2: 3.0 }
         : null;
     const isCorpTower = design.category === 'corporate' && design.storeyCount >= 2;
     const elevatorVoid = isCorpTower ? { x1: 3.85, x2: 8.15, z1: -6.05, z2: -3.75 } : null;
@@ -720,7 +856,7 @@ export class BlueprintGenerator {
         m.parent = parent;
         m.receiveShadows = true;
         m.metadata = { ...meta };
-        BlueprintGenerator.prepareMeshForBaking(m, Math.max(0.5, pw / uvDiv), Math.max(0.5, pd / uvDiv));
+        BlueprintGenerator.prepareMeshForBaking(m, 1, 1, uvDiv);
         if (castShadow) this.shadowGen.addShadowCaster(m, false);
         this.bakeableMeshes.push(m);
         if (isRoof) {
@@ -757,7 +893,7 @@ export class BlueprintGenerator {
           0.220, // Top strictly -0.002m (4mm below L_s floor!), bottom strictly -0.222m (above L_{s-1} ceiling!)
           this.matMgr.getMaterial('arch_concrete'),
           parent,
-          3.0,
+          2.6,
           { archType: 'floor', storey: s, label: `L${s} Structural Floor Slab`, bakeable: true },
           cutSlabVoid,
           true,
@@ -779,7 +915,7 @@ export class BlueprintGenerator {
         roofSlab.parent = parent;
         roofSlab.receiveShadows = true;
         roofSlab.metadata = { archType: 'ceiling', storey: s, label: `L${s} Architectural Roof Slab`, bakeable: true };
-        BlueprintGenerator.prepareMeshForBaking(roofSlab, sW / 3.2, sD / 3.2);
+        BlueprintGenerator.prepareMeshForBaking(roofSlab, 1, 1, 2.8);
         this.shadowGen.addShadowCaster(roofSlab, false);
         this.bakeableMeshes.push(roofSlab);
         this.roofMeshes.push(roofSlab);
@@ -797,7 +933,7 @@ export class BlueprintGenerator {
           pm.parent = parent;
           pm.receiveShadows = true;
           pm.metadata = { archType: 'ceiling', storey: s, label: `L${s} Roof Parapet`, bakeable: true };
-          BlueprintGenerator.prepareMeshForBaking(pm, Math.max(1, w / 3), 0.5);
+          BlueprintGenerator.prepareMeshForBaking(pm, 1, 1, 2.2);
           this.shadowGen.addShadowCaster(pm, false);
           this.roofMeshes.push(pm);
           this.storeyRoofMeshes.get(s)?.push(pm);
@@ -826,12 +962,14 @@ export class BlueprintGenerator {
       const rz1 = Math.max(innerMinZ, room.z - room.d * 0.5 + 0.003);
       const rz2 = Math.min(innerMaxZ, room.z + room.d * 0.5 - 0.003);
 
-      const cutFloorVoid =
-        isCorpTower && s >= 1
-          ? [stairVoid, elevatorVoid].filter((v): v is { x1: number; x2: number; z1: number; z2: number } => Boolean(v))
-          : s === 1
-          ? stairVoid
-          : null;
+      // Cut elevatorVoid on ALL corporate storeys INCLUDING L0 (s === 0) so ElevCab_1_Floor NEVER Z-fights with the L0 lobby floor!
+      const cutFloorVoid = isCorpTower
+        ? (s >= 1 ? [stairVoid, elevatorVoid] : [elevatorVoid]).filter(
+            (v): v is { x1: number; x2: number; z1: number; z2: number } => Boolean(v)
+          )
+        : s === 1
+        ? stairVoid
+        : null;
       spawnRectWithOptionalVoid(
         `Floor_${room.id}`,
         rx1,
@@ -842,7 +980,7 @@ export class BlueprintGenerator {
         0.078, // Bottom +0.002m (4mm above structural slab!), Top +0.080m!
         this.matMgr.getMaterial(room.floorMaterial),
         parent,
-        2.6,
+        2.4,
         { archType: 'floor', storey: s, roomId: room.id, label: `${room.name} Floor`, bakeable: true },
         cutFloorVoid,
         false,
@@ -874,7 +1012,7 @@ export class BlueprintGenerator {
         ceilH,
         this.matMgr.getMaterial(ceilMatId),
         parent,
-        2.6,
+        2.4,
         { archType: 'ceiling', storey: s, roomId: room.id, label: `${room.name} Ceiling`, bakeable: true },
         cutCeilVoid,
         true,
@@ -1015,6 +1153,7 @@ export class BlueprintGenerator {
             g.position.set(x, 0.58, z);
             g.material = this.glassMat;
             g.parent = s1;
+            g.metadata = { archType: 'windowGlass', storey: 1, label: 'Stairwell Glass Guard' };
             const cap = MeshBuilder.CreateBox(`${name}_Cap`, { width: w + 0.02, height: 0.045, depth: d + 0.02 }, this.scene);
             cap.position.set(x, 1.1, z);
             cap.material = oakMat;
@@ -1028,23 +1167,40 @@ export class BlueprintGenerator {
           const balcStartZ = b1.maxZ + b1.extThick * 0.5 + 0.002;
           const balcDepth = 2.1;
           const balcW = b1.maxX - b1.minX + b1.extThick;
+          const balcCx = (b1.minX + b1.maxX) * 0.5;
           const balc = MeshBuilder.CreateBox('L1_Cantilever_Balcony', { width: balcW, height: 0.16, depth: balcDepth }, this.scene);
-          balc.position.set((b1.minX + b1.maxX) * 0.5, -0.08, balcStartZ + balcDepth * 0.5);
+          balc.position.set(balcCx, -0.08, balcStartZ + balcDepth * 0.5);
           balc.material = this.matMgr.getMaterial('exterior_deck_wood');
           balc.parent = s1;
           balc.receiveShadows = true;
+          balc.metadata = { archType: 'floor', storey: 1, label: 'L1 Balcony Teak Deck' };
+          BlueprintGenerator.prepareMeshForBaking(balc, 1, 1, 1.8);
           this.shadowGen.addShadowCaster(balc, false);
 
+          // Full 3-sided perimeter glass safety balustrade (North + West + East) so player can NEVER step off L1 balcony!
           const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: balcW - 0.12, height: 1.04, depth: 0.04 }, this.scene);
-          rail.position.set((b1.minX + b1.maxX) * 0.5, 0.52, balcStartZ + balcDepth - 0.06);
+          rail.position.set(balcCx, 0.52, balcStartZ + balcDepth - 0.06);
           rail.material = this.glassMat;
           rail.parent = s1;
+          rail.metadata = { archType: 'windowGlass', storey: 1, label: 'L1 Balcony Glass Balustrade' };
+
+          [-1, 1].forEach((side) => {
+            const sideRail = MeshBuilder.CreateBox(
+              `L1_Balcony_Glass_Rail_${side < 0 ? 'W' : 'E'}`,
+              { width: 0.04, height: 1.04, depth: balcDepth - 0.08 },
+              this.scene
+            );
+            sideRail.position.set(balcCx + side * (balcW * 0.5 - 0.06), 0.52, balcStartZ + balcDepth * 0.5);
+            sideRail.material = this.glassMat;
+            sideRail.parent = s1;
+            sideRail.metadata = { archType: 'windowGlass', storey: 1, label: 'L1 Balcony Side Rail' };
+          });
         }
       }
 
-      // 4B. INTEGRATED DOUBLE AUTOMATED CAR GARAGE WING + CONCRETE DRIVEWAY APRON!
+      // 4B. INTEGRATED DOUBLE AUTOMATED CAR GARAGE WING + CONCRETE DRIVEWAY APRON (ZERO GROUND Z-FIGHTING!)
       if (design.hasGarage) {
-        const gX1 = b0.maxX + b0.extThick * 0.5 + 0.001; // Flush against East exterior wall!
+        const gX1 = b0.maxX + b0.extThick * 0.5 + 0.002; // Flush against East exterior wall!
         const gW = 6.4;
         const gX2 = gX1 + gW;
         const gCx = (gX1 + gX2) * 0.5;
@@ -1056,12 +1212,12 @@ export class BlueprintGenerator {
         const gT = 0.28;
 
         const gFloor = MeshBuilder.CreateBox('Garage_Concrete_Floor', { width: gW, height: 0.16, depth: gD }, this.scene);
-        gFloor.position.set(gCx, -0.02, gCz); // Top +0.06m
+        gFloor.position.set(gCx, -0.015, gCz); // Bottom -0.095m (cleanly above lawn -0.20m & void-cut apron!), Top +0.065m
         gFloor.material = this.matMgr.getMaterial('arch_concrete');
         gFloor.parent = s0;
         gFloor.receiveShadows = true;
         gFloor.metadata = { archType: 'floor', storey: 0, label: 'Double Garage Concrete Floor', bakeable: true };
-        BlueprintGenerator.prepareMeshForBaking(gFloor, gW / 2.2, gD / 2.2);
+        BlueprintGenerator.prepareMeshForBaking(gFloor, 1, 1, 2.2);
         this.bakeableMeshes.push(gFloor);
 
         const gWallMat = this.matMgr.getMaterial('sandstone_cladding');
@@ -1155,15 +1311,16 @@ export class BlueprintGenerator {
         this.roofMeshes.push(gRoof);
         this.storeyRoofMeshes.get(0)?.push(gRoof);
 
-        // Paved Architectural Driveway Apron cleanly snapped South of Garage Door & stepped above stone apron (ZERO overlap Z-fighting!)
+        // Paved Architectural Driveway Apron cleanly snapped South of Garage Door (apron void cut underneath = ZERO Z-fighting!)
         const driveD = 7.4;
         const driveway = MeshBuilder.CreateBox('Garage_Paved_Driveway', { width: gW + 0.4, height: 0.094, depth: driveD }, this.scene);
-        driveway.position.set(gCx + 0.2, -0.145, gZ1 - driveD * 0.5 - 0.004); // Top -0.098m (clean 7mm above stone apron -0.105m!)
+        driveway.position.set(gCx + 0.2, -0.145, gZ1 - driveD * 0.5 - 0.004); // Top -0.098m (cleanly above lawn -0.20m!)
         driveway.material = this.matMgr.getMaterial('exterior_stone_paver');
         driveway.parent = root;
         driveway.receiveShadows = true;
         driveway.metadata = { archType: 'exterior', label: 'Paved Garage Driveway', bakeable: false };
-        BlueprintGenerator.prepareMeshForBaking(driveway, (gW + 0.4) / 2.0, driveD / 2.0);
+        BlueprintGenerator.prepareMeshForBaking(driveway, 1, 1, 1.65);
+        driveway.freezeWorldMatrix();
       }
     } else {
       // CORPORATE 4-STOREY FLAGSHIP CORE: Atrium Marble Reception + Dual Panoramic Glass Elevators + 4-Storey Emergency Stairwell!
@@ -1217,6 +1374,14 @@ export class BlueprintGenerator {
       ];
       const interactiveFloors: InteractiveElevatorFloor[] = [];
 
+      // Recessed dark structural pit beneath the elevator shafts (cleanly below L0 cab floor = ZERO Z-fighting!)
+      const elevPit = MeshBuilder.CreateBox('Corporate_Elevator_Pit', { width: 4.5, height: 0.08, depth: shaftD + 0.2 }, this.scene);
+      elevPit.position.set(6.0, -0.14, shaftZ);
+      elevPit.material = slateMat;
+      elevPit.parent = elevRoot;
+      elevPit.receiveShadows = true;
+      elevPit.metadata = { archType: 'fixture', storey: 0, label: 'Elevator Shaft Structural Pit' };
+
       shaftXs.forEach((sx, idx) => {
         const isPrimaryInteractive = idx === 0;
         const curW = isPrimaryInteractive ? shaftW : 1.72;
@@ -1236,7 +1401,7 @@ export class BlueprintGenerator {
             this.scene
           );
           col.position.set(cx, totalTowerH * 0.5, cz);
-          col.material = bronzeMat;
+          col.material = this.elevMetalDoorMat;
           col.parent = elevRoot;
           col.metadata = { archType: 'fixture', storey: 0, label: `Panoramic Elevator ${idx + 1} Shaft Column` };
           this.shadowGen.addShadowCaster(col, false);
@@ -1252,6 +1417,7 @@ export class BlueprintGenerator {
         glassBack.material = this.glassMat;
         glassBack.alphaIndex = 20;
         glassBack.parent = elevRoot;
+        glassBack.metadata = { archType: 'windowGlass', storey: 0, label: 'Elevator Shaft Glass' };
 
         [-1, 1].forEach((side) => {
           const gSide = MeshBuilder.CreateBox(
@@ -1263,9 +1429,10 @@ export class BlueprintGenerator {
           gSide.material = this.glassMat;
           gSide.alphaIndex = 20;
           gSide.parent = elevRoot;
+          gSide.metadata = { archType: 'windowGlass', storey: 0, label: 'Elevator Shaft Glass' };
         });
 
-        // Per-storey luxury bronze & obsidian elevator portal + animated bi-parting doors + Glowing Circular Call Zone!
+        // Per-storey luxury brushed stainless steel & obsidian elevator portal + animated bi-parting doors + Glowing Circular Call Zone!
         const doorW = curW * 0.44;
         const closedOffX = doorW * 0.5 + 0.008;
         const openOffX = doorW * 1.42;
@@ -1293,16 +1460,16 @@ export class BlueprintGenerator {
           led.material = floorLedMat;
           led.parent = elevRoot;
 
-          // Bi-parting brushed-bronze & glass landing doors (slide smoothly open on arrival!)
+          // Bi-parting Realistic Brushed Stainless Steel Metal PBR landing doors (NEVER transparent, slides smoothly on arrival!)
           const doorL = MeshBuilder.CreateBox(
             `Elevator_${idx + 1}_L${s}_DoorL`,
             { width: doorW, height: 2.34, depth: 0.045 },
             this.scene
           );
           doorL.position.set(sx - closedOffX, sy + 1.25, shaftZ + curD * 0.5 + 0.02);
-          doorL.material = bronzeMat;
+          doorL.material = this.elevMetalDoorMat;
           doorL.parent = elevRoot;
-          doorL.metadata = { archType: 'elevatorDoor', storey: s, label: `L${s} Elevator Landing Door` };
+          doorL.metadata = { archType: 'elevatorDoor', storey: s, label: `L${s} Brushed Metal Elevator Door` };
 
           const doorR = MeshBuilder.CreateBox(
             `Elevator_${idx + 1}_L${s}_DoorR`,
@@ -1310,9 +1477,9 @@ export class BlueprintGenerator {
             this.scene
           );
           doorR.position.set(sx + closedOffX, sy + 1.25, shaftZ + curD * 0.5 + 0.02);
-          doorR.material = bronzeMat;
+          doorR.material = this.elevMetalDoorMat;
           doorR.parent = elevRoot;
-          doorR.metadata = { archType: 'elevatorDoor', storey: s, label: `L${s} Elevator Landing Door` };
+          doorR.metadata = { archType: 'elevatorDoor', storey: s, label: `L${s} Brushed Metal Elevator Door` };
 
           // Glowing Circular Call Zone Indicator on the lobby floor right in front of Interactive Elevator #1!
           if (isPrimaryInteractive) {
@@ -1423,21 +1590,21 @@ export class BlueprintGenerator {
         cabGlow.material = liftGlowMat;
         cabGlow.parent = cabin;
 
-        // Bi-parting Luxury Cabin Doors (Glass + Bronze Frame)
+        // Bi-parting Luxury Brushed Metal Cabin Doors (solid brushed stainless PBR — never transparent!)
         const cabDoorW = cabW * 0.46;
         const cabClosedX = cabDoorW * 0.5 + 0.006;
         const cabOpenX = cabDoorW * 1.4;
         const cabDoorL = MeshBuilder.CreateBox(`ElevCab_${idx + 1}_DoorL`, { width: cabDoorW, height: 2.34, depth: 0.035 }, this.scene);
         cabDoorL.position.set(-cabClosedX, 1.18, cabD * 0.5 - 0.03);
-        cabDoorL.material = this.glassMat;
-        cabDoorL.alphaIndex = 20;
+        cabDoorL.material = this.elevMetalDoorMat;
         cabDoorL.parent = cabin;
+        cabDoorL.metadata = { archType: 'elevatorDoor', storey: 0, label: 'Elevator Cabin Door' };
 
         const cabDoorR = MeshBuilder.CreateBox(`ElevCab_${idx + 1}_DoorR`, { width: cabDoorW, height: 2.34, depth: 0.035 }, this.scene);
         cabDoorR.position.set(cabClosedX, 1.18, cabD * 0.5 - 0.03);
-        cabDoorR.material = this.glassMat;
-        cabDoorR.alphaIndex = 20;
+        cabDoorR.material = this.elevMetalDoorMat;
         cabDoorR.parent = cabin;
+        cabDoorR.metadata = { archType: 'elevatorDoor', storey: 0, label: 'Elevator Cabin Door' };
 
         if (isPrimaryInteractive) {
           this.interactiveElevator = {
@@ -1559,6 +1726,7 @@ export class BlueprintGenerator {
             guardW.position.set(stairVoid.x1 - 0.02, 0.58, vCz);
             guardW.material = this.glassMat;
             guardW.parent = nextNode;
+            guardW.metadata = { archType: 'windowGlass', storey: s + 1, label: 'Stairwell Safety Guard' };
           }
         }
       }
@@ -1572,7 +1740,7 @@ export class BlueprintGenerator {
       patioDeck.parent = root;
       patioDeck.receiveShadows = true;
       patioDeck.metadata = { archType: 'floor', storey: 0, label: 'Patio Teak Timber Deck', bakeable: true };
-      BlueprintGenerator.prepareMeshForBaking(patioDeck, 6.5, 2.0);
+      BlueprintGenerator.prepareMeshForBaking(patioDeck, 1, 1, 2.0);
       this.bakeableMeshes.push(patioDeck);
 
       const innerW = poolInnerW;
@@ -1588,7 +1756,8 @@ export class BlueprintGenerator {
         m.parent = root;
         m.receiveShadows = true;
         m.metadata = { archType: 'poolRim', label: 'Travertine Pool Coping', bakeable: false };
-        BlueprintGenerator.prepareMeshForBaking(m, Math.max(0.5, w / 1.4), Math.max(0.5, d / 1.4));
+        BlueprintGenerator.prepareMeshForBaking(m, 1, 1, 1.35);
+        m.freezeWorldMatrix();
         this.shadowGen.addShadowCaster(m, false);
       };
       makeRim('Pool_Rim_North', innerW + rimT * 2, rimT, poolCx, poolCz + innerD * 0.5 + rimT * 0.5);
@@ -1603,12 +1772,14 @@ export class BlueprintGenerator {
       poolBed.parent = root;
       poolBed.receiveShadows = true;
       poolBed.metadata = { archType: 'exterior', label: 'Mosaic Pool Basin Bed', bakeable: false };
+      poolBed.freezeWorldMatrix();
 
       const makeInnerWall = (name: string, w: number, d: number, x: number, z: number) => {
         const iw = MeshBuilder.CreateBox(name, { width: w, height: 0.22, depth: d }, this.scene);
         iw.position.set(x, -0.046, z);
         iw.material = this.poolBedMat;
         iw.parent = root;
+        iw.freezeWorldMatrix();
       };
       makeInnerWall('Pool_Inner_N', innerW - 0.02, 0.04, poolCx, poolCz + innerD * 0.5 - 0.022);
       makeInnerWall('Pool_Inner_S', innerW - 0.02, 0.04, poolCx, poolCz - innerD * 0.5 + 0.022);
@@ -1638,6 +1809,7 @@ export class BlueprintGenerator {
       doors: this.interactiveDoors,
       stairZones: this.stairZones,
       interactiveElevator: this.interactiveElevator,
+      poolWaterBounds,
       blueprint: design,
     };
   }
@@ -1864,6 +2036,7 @@ export class BlueprintGenerator {
           fixedGlass.parent = holder;
           fixedGlass.alphaIndex = 20;
           fixedGlass.isPickable = false;
+          fixedGlass.metadata = { archType: 'windowGlass', storey, label: 'Fixed Architectural Glazing' };
 
           const sliderId = `slider_${wall.id}_${idx}`;
           const sliderLabel = `L${storey} Glass Sliding Door`;
@@ -1924,6 +2097,7 @@ export class BlueprintGenerator {
           glass.parent = holder;
           glass.alphaIndex = 20;
           glass.isPickable = false;
+          glass.metadata = { archType: 'windowGlass', storey, label: 'Sealed Window Glazing' };
 
           const panelCount = Math.max(1, Math.round(opW / 2.2));
           for (let p = 0; p <= panelCount; p++) {
@@ -2046,6 +2220,7 @@ export class BlueprintGenerator {
       doors: this.interactiveDoors,
       stairZones: [],
       interactiveElevator: null,
+      poolWaterBounds: null,
       blueprint: syntheticDesign,
     };
   }

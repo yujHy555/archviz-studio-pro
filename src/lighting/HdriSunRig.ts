@@ -399,7 +399,9 @@ export class HdriSunRig {
 
     let tex = this.hdriCache.get(id);
     if (!tex) {
-      tex = new HDRCubeTexture(item.url, this.scene, 512, false, true, false, true);
+      // Crisp 1024px per cubemap face (4x sharper HDRI skies & Karoo mountains at zero per-frame cost!)
+      tex = new HDRCubeTexture(item.url, this.scene, 1024, false, true, false, true);
+      tex.anisotropicFilteringLevel = 16;
       this.hdriCache.set(id, tex);
     }
 
@@ -411,10 +413,10 @@ export class HdriSunRig {
       this.skyboxMesh.dispose();
       this.skyboxMesh = null;
     }
-    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.04, false);
+    // Zero skybox blur (0.0) so 2K HDRI mountain ridges & horizon details render razor-sharp!
+    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.0, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
-      // Critical: Skybox sits at infinity and MUST NOT write depth, or its flat cube faces clip the dynamic cloud dome!
       if (this.skyboxMesh.material) {
         this.skyboxMesh.material.disableDepthWrite = true;
       }
@@ -477,10 +479,11 @@ export class HdriSunRig {
       this.pipeline.chromaticAberration.aberrationAmount = 1.4;
       this.pipeline.chromaticAberration.radialIntensity = 0.72;
 
+      // High bloom threshold (1.48) prevents ANY automatic glow/sheen/blowout on white plaster, marble, or bright surfaces!
       this.pipeline.bloomEnabled = true;
-      this.pipeline.bloomThreshold = 0.86;
-      this.pipeline.bloomWeight = 0.24;
-      this.pipeline.bloomKernel = 56;
+      this.pipeline.bloomThreshold = 1.48;
+      this.pipeline.bloomWeight = 0.08;
+      this.pipeline.bloomKernel = 40;
       this.pipeline.bloomScale = 0.5;
 
       this.applyCinemaLookToPipeline();
@@ -532,7 +535,7 @@ export class HdriSunRig {
       curves.highlightsDensity = 12;
       curves.shadowsHue = 215;
       curves.shadowsDensity = 10;
-      this.pipeline.bloomWeight = 0.24;
+      this.pipeline.bloomWeight = 0.08;
       this.pipeline.sharpen.edgeAmount = 0.28;
     } else if (this.cinemaLook === 'magazine_bright') {
       ip.exposure = this.exposureEv;
@@ -544,7 +547,7 @@ export class HdriSunRig {
       curves.globalSaturation = 3;
       curves.highlightsDensity = 6;
       curves.shadowsDensity = 4;
-      this.pipeline.bloomWeight = 0.18;
+      this.pipeline.bloomWeight = 0.05;
       this.pipeline.sharpen.edgeAmount = 0.32;
     } else if (this.cinemaLook === 'golden_luxury') {
       ip.exposure = this.exposureEv;
@@ -558,7 +561,7 @@ export class HdriSunRig {
       curves.highlightsDensity = 24;
       curves.shadowsHue = 220;
       curves.shadowsDensity = 16;
-      this.pipeline.bloomWeight = 0.34;
+      this.pipeline.bloomWeight = 0.12;
       this.pipeline.sharpen.edgeAmount = 0.24;
     } else {
       // Twilight Lumen Interior Showcase
@@ -573,7 +576,7 @@ export class HdriSunRig {
       curves.highlightsDensity = 28;
       curves.shadowsHue = 225;
       curves.shadowsDensity = 26;
-      this.pipeline.bloomWeight = 0.38;
+      this.pipeline.bloomWeight = 0.15;
       this.pipeline.sharpen.edgeAmount = 0.26;
     }
 

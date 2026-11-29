@@ -9,19 +9,14 @@ import {
   DirectionalLight,
   ShadowGenerator,
   MeshBuilder,
-  Mesh,
   PBRMaterial,
-  ShaderMaterial,
-  Effect,
   DynamicTexture,
-  FresnelParameters,
-  StandardMaterial,
+  HDRCubeTexture,
   SceneLoader,
   TransformNode,
   AnimationGroup,
   AnimationPropertiesOverride,
   AbstractMesh,
-  PointLight,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { BlenderNavGizmo } from './BlenderNavGizmo';
@@ -35,6 +30,8 @@ export interface CharacterSpec {
   fileName: string;
   heightM: number;
   facingOffsetRad?: number;
+  groundOffsetM?: number;
+  matteSpecular?: boolean;
 }
 
 export const CHARACTER_ROSTER: CharacterSpec[] = [
@@ -47,6 +44,8 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
     fileName: 'man_01.glb',
     heightM: 1.82,
     facingOffsetRad: 0,
+    groundOffsetM: 0,
+    matteSpecular: true,
   },
   {
     id: 'carla_01',
@@ -57,6 +56,8 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
     fileName: 'carla_01.glb',
     heightM: 1.72,
     facingOffsetRad: 0,
+    groundOffsetM: -0.055,
+    matteSpecular: true,
   },
 ];
 
@@ -77,7 +78,8 @@ export class CharacterSelectorPanel {
   private useBtn: HTMLButtonElement;
   private idleBtn: HTMLButtonElement;
   private walkBtn: HTMLButtonElement;
-  private spinToggleBtn: HTMLButtonElement;
+  private spinCheckbox: HTMLInputElement | null;
+  private nightCheckbox: HTMLInputElement | null;
   private speedSlider: HTMLInputElement | null;
   private speedValEl: HTMLElement | null;
 
@@ -86,20 +88,15 @@ export class CharacterSelectorPanel {
   private camera: ArcRotateCamera | null = null;
   private navGizmo: BlenderNavGizmo | null = null;
   private shadowGen: ShadowGenerator | null = null;
+  private hemiLight: HemisphericLight | null = null;
+  private keyLight: DirectionalLight | null = null;
+  private skyboxMesh: AbstractMesh | null = null;
+  private dayHdrTex: HDRCubeTexture | null = null;
+  private nightHdrTex: HDRCubeTexture | null = null;
+  private isNightMode = false;
   private turntableRoot: TransformNode | null = null;
   private loadedCharRoot: TransformNode | null = null;
   private loadedMeshes: AbstractMesh[] = [];
-  private hologramOverlays: AbstractMesh[] = [];
-  private hologramMat: StandardMaterial | null = null;
-  private holoBeamCone: Mesh | null = null;
-  private holoBeamShader: ShaderMaterial | null = null;
-  private holoEmitterLens: Mesh | null = null;
-  private holoEmitterMat: StandardMaterial | null = null;
-  private holoProjectorLight: PointLight | null = null;
-  private holoBurstRemaining = 0; // Immediate 1.4s George Lucas holo materialization on character switch!
-  private domeShader: ShaderMaterial | null = null;
-  private domePulseLight: PointLight | null = null;
-  private fxCycleTime = 28.2; // Fires initial 30s studio showcase ~1.8s after opening, then every 30.0s!
   private animGroups: AnimationGroup[] = [];
   private idleAnim: AnimationGroup | null = null;
   private walkAnim: AnimationGroup | null = null;
@@ -108,7 +105,8 @@ export class CharacterSelectorPanel {
   private visible = false;
   private loadGeneration = 0;
   private paneFocused = false;
-  private spinning = false;
+  private spinning = true; // Slow turntable rotation ON by default!
+  private draggingCanvas = false;
   private lockedWalkMode = false;
   private holdWalkKey = false;
   private currentClip: 'Idle' | 'Walk' = 'Idle';
@@ -141,7 +139,8 @@ export class CharacterSelectorPanel {
     this.useBtn = container.querySelector('#btnUsePlayerForTour') as HTMLButtonElement;
     this.idleBtn = container.querySelector('#btnCharIdleMode') as HTMLButtonElement;
     this.walkBtn = container.querySelector('#btnCharWalkMode') as HTMLButtonElement;
-    this.spinToggleBtn = container.querySelector('#btnCharSpinToggle') as HTMLButtonElement;
+    this.spinCheckbox = container.querySelector('#chkCharAutoRotate') as HTMLInputElement | null;
+    this.nightCheckbox = container.querySelector('#chkCharNightMode') as HTMLInputElement | null;
     this.speedSlider = container.querySelector('#slCharWalkSpeed') as HTMLInputElement | null;
     this.speedValEl = container.querySelector('#valCharWalkSpeed') as HTMLElement | null;
 
@@ -166,14 +165,19 @@ export class CharacterSelectorPanel {
       this.switchClip('Walk');
     });
 
-    this.spinToggleBtn?.classList.remove('active');
-    if (this.spinToggleBtn) this.spinToggleBtn.textContent = '⟳ Spin: OFF';
+    if (this.spinCheckbox) {
+      this.spinCheckbox.checked = this.spinning;
+      this.spinCheckbox.addEventListener('change', () => {
+        this.spinning = Boolean(this.spinCheckbox?.checked);
+      });
+    }
 
-    this.spinToggleBtn?.addEventListener('click', () => {
-      this.spinning = !this.spinning;
-      this.spinToggleBtn.classList.toggle('active', this.spinning);
-      this.spinToggleBtn.textContent = this.spinning ? '⟳ Spin: ON' : '⟳ Spin: OFF';
-    });
+    if (this.nightCheckbox) {
+      this.nightCheckbox.checked = this.isNightMode;
+      this.nightCheckbox.addEventListener('change', () => {
+        this.applyStudioHdriMode(Boolean(this.nightCheckbox?.checked));
+      });
+    }
 
     // Track pointer/click focus inside Character Selector so [W] walks THIS turntable character instead of the 3D scene!
     this.container.addEventListener('pointerenter', () => {
@@ -190,16 +194,15 @@ export class CharacterSelectorPanel {
       }
     });
 
-    // Ensure dragging on the turntable canvas rotates the character freely without parent interference!
+    // Ensure dragging on the turntable canvas rotates the camera freely without fighting turntable auto-spin!
     this.canvas.style.touchAction = 'none';
     this.canvas.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.paneFocused = true;
-      if (this.spinning) {
-        this.spinning = false;
-        this.spinToggleBtn?.classList.remove('active');
-        if (this.spinToggleBtn) this.spinToggleBtn.textContent = '⟳ Spin: OFF';
-      }
+      this.draggingCanvas = true;
+    });
+    window.addEventListener('pointerup', () => {
+      this.draggingCanvas = false;
     });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -272,7 +275,6 @@ export class CharacterSelectorPanel {
       card.addEventListener('click', () => {
         this.selectedChar = c;
         this.renderRoster();
-        this.holoBurstRemaining = 1.4; // Crisp 1.4s George Lucas hologram materialization on character swap!
         void this.loadCharacterOnTurntable(c);
         if (this.playerTourActive) {
           this.onUsePlayerForTour?.(c, true);
@@ -347,288 +349,93 @@ export class CharacterSelectorPanel {
       this.navGizmo = new BlenderNavGizmo(this.gizmoCanvas, cam);
     }
 
-    // 3-Point Architectural Character Studio Lighting
-    const hemi = new HemisphericLight('charStudioHemi', new Vector3(0, 1, 0), scene);
-    hemi.intensity = 0.95;
-    hemi.diffuse = new Color3(0.95, 0.97, 1.0);
-    hemi.groundColor = new Color3(0.22, 0.26, 0.34);
+    // Tone-mapped ACES Filmic studio pipeline
+    scene.imageProcessingConfiguration.toneMappingEnabled = true;
+    scene.imageProcessingConfiguration.toneMappingType = 1; // ACES Filmic
+    scene.imageProcessingConfiguration.contrast = 1.08;
 
-    const key = new DirectionalLight('charStudioKey', new Vector3(-0.45, -0.78, 0.42).normalize(), scene);
+    // Subtle natural fill + crisp sun/streetlamp key shadow caster synced to active Day / Night HDRI!
+    const hemi = new HemisphericLight('charStudioHemi', new Vector3(0, 1, 0), scene);
+    hemi.intensity = 0.42;
+    hemi.diffuse = new Color3(0.94, 0.97, 1.0);
+    hemi.groundColor = new Color3(0.28, 0.30, 0.34);
+    this.hemiLight = hemi;
+
+    const key = new DirectionalLight('charStudioKey', new Vector3(-0.48, -0.76, 0.44).normalize(), scene);
     key.position = new Vector3(3.5, 5.2, -3.2);
-    key.intensity = 2.05;
-    key.diffuse = new Color3(1.0, 0.96, 0.9);
-    // Lock shadow frustum & biases strictly so ZERO shadow-line flashing ever occurs while walking!
+    key.intensity = 1.45;
+    key.diffuse = new Color3(1.0, 0.97, 0.92);
     key.autoCalcShadowZBounds = false;
     key.shadowMinZ = 1.2;
     key.shadowMaxZ = 13.5;
     key.shadowOrthoScale = 0.08;
+    this.keyLight = key;
 
-    const rim = new DirectionalLight('charStudioRim', new Vector3(0.55, -0.35, -0.75).normalize(), scene);
-    rim.position = new Vector3(-3.0, 3.2, 4.0);
-    rim.intensity = 1.0;
-    rim.diffuse = new Color3(0.55, 0.84, 1.0);
+    // Apply default Day HDRI (rostock_laage_airport_2k.hdr) or Night HDRI (hansaplatz_2k.hdr)
+    this.applyStudioHdriMode(this.isNightMode);
 
     this.shadowGen = new ShadowGenerator(1024, key);
     this.shadowGen.usePercentageCloserFiltering = true;
     this.shadowGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
     this.shadowGen.bias = 0.0009;
     this.shadowGen.normalBias = 0.028;
-    this.shadowGen.setDarkness(0.34);
+    this.shadowGen.setDarkness(0.36);
 
-    // Sleek Turntable Plinth + Glowing Cyan Accent Ring
+    // Sleek Turntable Plinth: Concrete Sidewalk Curbstone PBR side + Real Asphalt Road/Tarmac PBR top!
     const ttRoot = new TransformNode('charTurntableRoot', scene);
     this.turntableRoot = ttRoot;
 
     const plinth = MeshBuilder.CreateCylinder(
       'turntablePlinth',
-      { diameter: 1.72, height: 0.12, tessellation: 48 },
+      { diameter: 1.72, height: 0.12, tessellation: 64 },
       scene
     );
     plinth.position.y = -0.06;
     plinth.parent = ttRoot;
     plinth.receiveShadows = true;
-    const plinthMat = new PBRMaterial('turntablePlinthMat', scene);
-    plinthMat.albedoColor = Color3.FromHexString('#182232');
-    plinthMat.roughness = 0.38;
-    plinthMat.metallic = 0.25;
+    const curbTex = this.createSidewalkCurbTexture(scene);
+    const plinthMat = new PBRMaterial('turntableSidewalkCurbMat', scene);
+    plinthMat.albedoTexture = curbTex;
+    plinthMat.albedoColor = Color3.White();
+    plinthMat.roughness = 0.88;
+    plinthMat.metallic = 0.0;
+    plinthMat.metallicF0Factor = 0.08;
     plinth.material = plinthMat;
+
+    // Real Asphalt Road / Tarmac PBR Top Surface on Turntable!
+    const tarmacTop = MeshBuilder.CreateDisc('turntableTarmacTop', { radius: 0.855, tessellation: 64 }, scene);
+    tarmacTop.rotation.x = Math.PI * 0.5;
+    tarmacTop.position.y = 0.0015;
+    tarmacTop.parent = ttRoot;
+    tarmacTop.receiveShadows = true;
+    const tarmacTex = this.createRoadTarmacTexture(scene);
+    const tarmacMat = new PBRMaterial('turntableTarmacMat', scene);
+    tarmacMat.albedoTexture = tarmacTex;
+    tarmacMat.albedoColor = Color3.White();
+    tarmacMat.roughness = 0.92;
+    tarmacMat.metallic = 0.0;
+    tarmacMat.metallicF0Factor = 0.06;
+    tarmacTop.material = tarmacMat;
 
     const ring = MeshBuilder.CreateTorus(
       'turntableRim',
-      { diameter: 1.74, thickness: 0.0085, tessellation: 72 },
+      { diameter: 1.73, thickness: 0.009, tessellation: 72 },
       scene
     );
-    ring.position.y = 0.002;
+    ring.position.y = 0.003;
     ring.parent = ttRoot;
     const ringMat = new PBRMaterial('turntableRimMat', scene);
-    ringMat.albedoColor = Color3.FromHexString('#38bdf8');
-    ringMat.emissiveColor = Color3.FromHexString('#22d3ee');
-    ringMat.emissiveIntensity = 0.95;
-    ringMat.roughness = 0.2;
+    ringMat.albedoColor = Color3.FromHexString('#94a3b8');
+    ringMat.metallic = 0.55;
+    ringMat.roughness = 0.42;
     ring.material = ringMat;
 
-    // George Lucas / Star Wars Center Optical Holoprojector Lens + Volumetric Light Beam Cone!
-    const emitter = MeshBuilder.CreateDisc('holoEmitterLens', { radius: 0.14, tessellation: 32 }, scene);
-    emitter.rotation.x = Math.PI * 0.5;
-    emitter.position.y = 0.004;
-    emitter.parent = ttRoot;
-    emitter.isPickable = false;
-    emitter.isVisible = false;
-    const emitterMat = new StandardMaterial('holoEmitterLensMat', scene);
-    emitterMat.emissiveColor = new Color3(0.72, 0.96, 1.0);
-    emitterMat.diffuseColor = Color3.Black();
-    emitterMat.specularColor = Color3.Black();
-    emitterMat.disableLighting = true;
-    emitterMat.disableDepthWrite = true;
-    emitterMat.alphaMode = Engine.ALPHA_ADD;
-    emitterMat.alpha = 0;
-    emitter.material = emitterMat;
-    this.holoEmitterLens = emitter;
-    this.holoEmitterMat = emitterMat;
-
-    this.registerHoloBeamShader();
-    const beamCone = MeshBuilder.CreateCylinder(
-      'holoProjectorBeamCone',
-      {
-        diameterBottom: 0.14,
-        diameterTop: 1.92,
-        height: 1.66,
-        tessellation: 48,
-        enclose: false,
-        cap: Mesh.NO_CAP,
-      },
-      scene
-    );
-    beamCone.position.y = 0.835;
-    beamCone.parent = ttRoot;
-    beamCone.isPickable = false;
-    beamCone.isVisible = false;
-    const beamMat = new ShaderMaterial(
-      'charHoloBeamMat',
-      scene,
-      { vertex: 'charHoloBeam', fragment: 'charHoloBeam' },
-      {
-        attributes: ['position', 'normal', 'uv'],
-        uniforms: ['world', 'worldViewProjection', 'uCamPos', 'uIntensity', 'uTime'],
-        needAlphaBlending: true,
-      }
-    );
-    beamMat.backFaceCulling = false;
-    beamMat.disableDepthWrite = true;
-    beamMat.alphaMode = Engine.ALPHA_ADD;
-    beamMat.setFloat('uIntensity', 0);
-    beamMat.setFloat('uTime', 0);
-    beamMat.setVector3('uCamPos', cam.position);
-    beamCone.material = beamMat;
-    this.holoBeamCone = beamCone;
-    this.holoBeamShader = beamMat;
-
-    const projLight = new PointLight('charHoloProjectorLight', new Vector3(0, 0.36, 0), scene);
-    projLight.diffuse = new Color3(0.28, 0.88, 1.0);
-    projLight.specular = new Color3(0.55, 0.96, 1.0);
-    projLight.intensity = 0;
-    projLight.range = 4.2;
-    this.holoProjectorLight = projLight;
-
-    // Awesome Architectural Yellow PBR Floor with Exact 1m × 1m Calibration Measurement Squares!
-    const floor = MeshBuilder.CreateGround(
-      'studioBackdropFloor',
-      { width: 14, height: 14, subdivisions: 2 },
-      scene
-    );
-    floor.position.y = -0.121;
-    floor.receiveShadows = true;
-    const gridTex = this.createMetricStudioGridTexture(scene, 14);
-    const floorMat = new PBRMaterial('studioFloorMat', scene);
-    floorMat.albedoTexture = gridTex;
-    floorMat.albedoColor = Color3.White();
-    floorMat.roughness = 0.36;
-    floorMat.metallic = 0.06;
-    floorMat.clearCoat.isEnabled = true;
-    floorMat.clearCoat.intensity = 0.28;
-    floorMat.clearCoat.roughness = 0.24;
-    floor.material = floorMat;
-
-    // Invisible Enclosing Studio Dome with Concentric Cyan Emission Rings (triggers every 30 seconds!)
-    this.registerStudioDomeShader();
-    const fxDome = MeshBuilder.CreateSphere(
-      'studioPizazzDome',
-      { diameter: 14.5, segments: 32, sideOrientation: Mesh.BACKSIDE },
-      scene
-    );
-    fxDome.position.y = -0.12;
-    fxDome.isPickable = false;
-    const domeMat = new ShaderMaterial(
-      'studioDomeRingsMat',
-      scene,
-      { vertex: 'charStudioDome', fragment: 'charStudioDome' },
-      {
-        attributes: ['position'],
-        uniforms: ['worldViewProjection', 'uRingPhase', 'uRingIntensity', 'uTime'],
-        needAlphaBlending: true,
-      }
-    );
-    domeMat.backFaceCulling = false;
-    domeMat.disableDepthWrite = true;
-    domeMat.setFloat('uRingPhase', 0);
-    domeMat.setFloat('uRingIntensity', 0);
-    domeMat.setFloat('uTime', 0);
-    fxDome.material = domeMat;
-    this.domeShader = domeMat;
-
-    // Subtle synced cyan studio pulse light driven by the invisible dome emission rings
-    const pulseLight = new PointLight('charDomePulseLight', new Vector3(0, 3.2, -1.2), scene);
-    pulseLight.diffuse = new Color3(0.22, 0.78, 1.0);
-    pulseLight.specular = new Color3(0.35, 0.88, 1.0);
-    pulseLight.intensity = 0;
-    pulseLight.range = 12;
-    this.domePulseLight = pulseLight;
-
-    // George Lucas / Star Wars Translucent Ice-Cyan Hologram Material (1.4s bursts!)
-    const holoLineTex = this.createBlueprintHologramTexture(scene);
-    const holoMat = new StandardMaterial('charBlueHologramDrapeMat', scene);
-    holoMat.diffuseColor = new Color3(0.06, 0.28, 0.42);
-    holoMat.emissiveTexture = holoLineTex;
-    holoMat.emissiveColor = new Color3(0.38, 0.9, 1.0);
-    holoMat.opacityTexture = holoLineTex;
-    holoMat.specularColor = Color3.Black();
-    holoMat.alpha = 0;
-    holoMat.backFaceCulling = true;
-    holoMat.disableDepthWrite = true;
-    holoMat.alphaMode = Engine.ALPHA_ADD;
-    holoMat.emissiveFresnelParameters = new FresnelParameters();
-    holoMat.emissiveFresnelParameters.bias = 0.14;
-    holoMat.emissiveFresnelParameters.power = 2.6; // Iconic bright ice-cyan Star Wars silhouette rim!
-    holoMat.emissiveFresnelParameters.leftColor = new Color3(0.76, 0.98, 1.0);
-    holoMat.emissiveFresnelParameters.rightColor = new Color3(0.14, 0.52, 0.72);
-    holoMat.opacityFresnelParameters = new FresnelParameters();
-    holoMat.opacityFresnelParameters.bias = 0.22;
-    holoMat.opacityFresnelParameters.power = 2.2;
-    holoMat.opacityFresnelParameters.leftColor = Color3.White();
-    holoMat.opacityFresnelParameters.rightColor = new Color3(0.45, 0.45, 0.45);
-    this.hologramMat = holoMat;
-
-    let elapsed = 0;
     this.engine.runRenderLoop(() => {
       if (!this.visible || !this.scene) return;
       if (this.stageWrap && this.stageWrap.clientWidth < 20) return;
       const dt = Math.min(0.05, this.engine!.getDeltaTime() / 1000);
-      elapsed += dt;
-      if (this.spinning && this.turntableRoot) {
-        this.turntableRoot.rotation.y += dt * 0.34;
-      }
-
-      // 30-Second Continuous Studio Pizazz Loop:
-      // [0.0s..2.8s]: Ultra-thin hairline concentric cyan emission rings sweep cleanly down the invisible dome
-      // [0.8s..2.2s]: Authentic 1.4-SECOND George Lucas / Star Wars Hologram Projection (beam cone + flickering ice-cyan holo!)
-      const PERIOD = 30.0;
-      const HOLO_START = 0.8;
-      const HOLO_DURATION = 1.4;
-      this.fxCycleTime = (this.fxCycleTime + dt) % PERIOD;
-      const t = this.fxCycleTime;
-
-      let ringPhase = 0;
-      let ringInt = 0;
-      if (t >= 0 && t <= 2.8) {
-        const u = t / 2.8;
-        ringPhase = u;
-        ringInt = Math.sin(u * Math.PI);
-      }
-      if (this.domeShader) {
-        this.domeShader.setFloat('uRingPhase', ringPhase);
-        this.domeShader.setFloat('uRingIntensity', ringInt);
-        this.domeShader.setFloat('uTime', elapsed);
-      }
-      if (this.domePulseLight) {
-        this.domePulseLight.intensity = ringInt * 0.55;
-      }
-
-      // Evaluate 1.4s George Lucas Hologram envelope (either 30s cycle OR 1.4s character-switch materialization burst!)
-      let holoEnv = 0;
-      if (this.holoBurstRemaining > 0) {
-        this.holoBurstRemaining = Math.max(0, this.holoBurstRemaining - dt);
-        const u = 1 - this.holoBurstRemaining / HOLO_DURATION;
-        // Snappy 0.14s projector ignition -> crisp steady plateau -> snappy 0.18s resolve to solid!
-        holoEnv = u < 0.1 ? u / 0.1 : u > 0.87 ? (1 - u) / 0.13 : 1.0;
-      } else if (t >= HOLO_START && t <= HOLO_START + HOLO_DURATION) {
-        const u = (t - HOLO_START) / HOLO_DURATION;
-        holoEnv = u < 0.1 ? u / 0.1 : u > 0.87 ? (1 - u) / 0.13 : 1.0;
-      }
-
-      // Vintage George Lucas analog holoprojector micro-flicker & subtle transmission flutter!
-      const flicker =
-        holoEnv > 0.01
-          ? 0.84 + 0.12 * Math.sin(elapsed * 54.0) + 0.06 * Math.cos(elapsed * 113.0)
-          : 0;
-      const holoStrength = Math.max(0, Math.min(1, holoEnv * flicker));
-
-      if (this.hologramMat) {
-        this.hologramMat.alpha = holoStrength * 0.72;
-        if (holoStrength > 0.01 && this.hologramMat.emissiveTexture instanceof DynamicTexture) {
-          this.hologramMat.emissiveTexture.vOffset = (elapsed * 0.65) % 1;
-        }
-      }
-      const showHolo = holoStrength > 0.01;
-      for (const hm of this.hologramOverlays) {
-        hm.isVisible = showHolo;
-      }
-      // Briefly turn the real character semi-translucent during the 1.4s hologram so they look genuinely projected!
-      const bodyVis = showHolo ? 1.0 - holoEnv * 0.58 : 1.0;
-      for (const m of this.loadedMeshes) {
-        if (!m.isDisposed()) m.visibility = bodyVis;
-      }
-      if (this.holoBeamCone && this.holoBeamShader && this.camera) {
-        this.holoBeamCone.isVisible = showHolo;
-        this.holoBeamShader.setFloat('uIntensity', holoStrength);
-        this.holoBeamShader.setFloat('uTime', elapsed);
-        this.holoBeamShader.setVector3('uCamPos', this.camera.position);
-      }
-      if (this.holoEmitterLens && this.holoEmitterMat) {
-        this.holoEmitterLens.isVisible = showHolo;
-        this.holoEmitterMat.alpha = holoStrength * 0.95;
-      }
-      if (this.holoProjectorLight) {
-        this.holoProjectorLight.intensity = holoStrength * 2.2;
+      if (this.spinning && !this.draggingCanvas && this.turntableRoot) {
+        this.turntableRoot.rotation.y += dt * 0.24;
       }
 
       // Smooth GPU skeletal crossfade between Idle and In-Place Walk
@@ -648,96 +455,151 @@ export class CharacterSelectorPanel {
     void this.loadCharacterOnTurntable(this.selectedChar);
   }
 
-  private createBlueprintHologramTexture(scene: Scene): DynamicTexture {
-    const size = 256;
-    const tex = new DynamicTexture('charBlueprintHoloScanTex', { width: size, height: size }, scene, true);
-    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, size, size);
+  /** Switches Character Selector lighting + crisp visible 360° HDRI skybox cleanly between Daylight Airport & Night Hansaplatz! */
+  public applyStudioHdriMode(isNight: boolean): void {
+    this.isNightMode = isNight;
+    if (!this.scene) return;
+    const scene = this.scene;
 
-    // Classic George Lucas / Star Wars translucent ice-cyan transmission scanlines!
-    ctx.fillStyle = 'rgba(56, 200, 245, 0.34)';
+    if (isNight) {
+      if (!this.nightHdrTex) {
+        this.nightHdrTex = new HDRCubeTexture('/assets/hdri/hansaplatz_2k.hdr', scene, 512, false, true, false, true);
+        this.nightHdrTex.anisotropicFilteringLevel = 16;
+      }
+      scene.environmentTexture = this.nightHdrTex;
+      scene.environmentIntensity = 0.92;
+      scene.imageProcessingConfiguration.exposure = 1.16;
+      if (this.hemiLight) {
+        this.hemiLight.intensity = 0.28;
+        this.hemiLight.diffuse = new Color3(0.68, 0.78, 1.0);
+        this.hemiLight.groundColor = new Color3(0.18, 0.16, 0.14);
+      }
+      if (this.keyLight) {
+        this.keyLight.intensity = 0.88;
+        this.keyLight.diffuse = new Color3(1.0, 0.84, 0.62); // Warm Hansaplatz streetlamp key
+      }
+    } else {
+      if (!this.dayHdrTex) {
+        this.dayHdrTex = new HDRCubeTexture('/assets/hdri/rostock_laage_airport_2k.hdr', scene, 512, false, true, false, true);
+        this.dayHdrTex.anisotropicFilteringLevel = 16;
+      }
+      scene.environmentTexture = this.dayHdrTex;
+      scene.environmentIntensity = 0.85;
+      scene.imageProcessingConfiguration.exposure = 1.05;
+      if (this.hemiLight) {
+        this.hemiLight.intensity = 0.42;
+        this.hemiLight.diffuse = new Color3(0.94, 0.97, 1.0);
+        this.hemiLight.groundColor = new Color3(0.28, 0.30, 0.34);
+      }
+      if (this.keyLight) {
+        this.keyLight.intensity = 1.45;
+        this.keyLight.diffuse = new Color3(1.0, 0.97, 0.92);
+      }
+    }
+
+    if (this.skyboxMesh) {
+      this.skyboxMesh.dispose();
+      this.skyboxMesh = null;
+    }
+    const activeHdr = isNight ? this.nightHdrTex! : this.dayHdrTex!;
+    const sky = scene.createDefaultSkybox(activeHdr, true, 120, 0.0, false);
+    if (sky) {
+      sky.isPickable = false;
+      sky.infiniteDistance = true;
+      this.skyboxMesh = sky;
+    }
+  }
+
+  /** Procedural high-detail Road Asphalt / Tarmac PBR Albedo for the turntable top! */
+  private createRoadTarmacTexture(scene: Scene): DynamicTexture {
+    const size = 512;
+    const tex = new DynamicTexture('turntableRoadTarmacTex', { width: size, height: size }, scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    ctx.fillStyle = '#2d3034';
     ctx.fillRect(0, 0, size, size);
 
-    // Crisp fine horizontal holographic CRT scanlines
-    ctx.fillStyle = 'rgba(195, 246, 255, 0.92)';
-    for (let y = 0; y < size; y += 6) {
-      ctx.fillRect(0, y, size, 1.2);
+    // Organic asphalt aggregate speckles & worn tire-track micro-grain
+    let seed = 8821;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 42000; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const v = Math.floor(26 + rand() * 58);
+      const r = 0.6 + rand() * 1.4;
+      ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+      ctx.fillRect(x, y, r, r);
     }
-    // Subtle dark scanline troughs for authentic Lucasfilm optical transmission contrast
-    ctx.fillStyle = 'rgba(4, 24, 42, 0.35)';
-    for (let y = 3; y < size; y += 6) {
-      ctx.fillRect(0, y, size, 1.4);
+    // Subtle road mineral aggregate highlights + fine hairline surface cracks
+    for (let i = 0; i < 2400; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const v = Math.floor(88 + rand() * 52);
+      ctx.fillStyle = `rgba(${v},${v},${v + 4},0.55)`;
+      ctx.fillRect(x, y, 1.2, 1.2);
     }
-    // Bright intermittent horizontal transmission sync pulse band
-    const band = ctx.createLinearGradient(0, 96, 0, 128);
-    band.addColorStop(0, 'rgba(180, 248, 255, 0)');
-    band.addColorStop(0.5, 'rgba(224, 252, 255, 0.55)');
-    band.addColorStop(1, 'rgba(180, 248, 255, 0)');
-    ctx.fillStyle = band;
-    ctx.fillRect(0, 96, size, 32);
+    ctx.strokeStyle = 'rgba(18, 20, 22, 0.35)';
+    ctx.lineWidth = 1;
+    for (let c = 0; c < 6; c++) {
+      let cx = rand() * size;
+      let cy = rand() * size;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let s = 0; s < 10; s++) {
+        cx += (rand() - 0.5) * 26;
+        cy += (rand() - 0.5) * 26;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+    // Subtle worn dashed road-center lane marking across the tarmac disc!
+    ctx.fillStyle = 'rgba(225, 222, 210, 0.32)';
+    ctx.fillRect(size * 0.485, size * 0.08, size * 0.03, size * 0.16);
+    ctx.fillRect(size * 0.485, size * 0.76, size * 0.03, size * 0.16);
 
-    tex.hasAlpha = true;
-    tex.uScale = 2;
-    tex.vScale = 6;
+    tex.anisotropicFilteringLevel = 16;
     tex.update(true);
     return tex;
   }
 
-  private registerHoloBeamShader(): void {
-    if (Effect.ShadersStore['charHoloBeamVertexShader']) return;
+  /** Procedural Concrete Sidewalk Curbstone PBR Albedo for the turntable cylinder side! */
+  private createSidewalkCurbTexture(scene: Scene): DynamicTexture {
+    const w = 512;
+    const h = 128;
+    const tex = new DynamicTexture('turntableSidewalkCurbTex', { width: w, height: h }, scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#c2bfb6');
+    g.addColorStop(0.55, '#ada99f');
+    g.addColorStop(1, '#7c7870');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
 
-    Effect.ShadersStore['charHoloBeamVertexShader'] = `
-      precision highp float;
-      attribute vec3 position;
-      attribute vec3 normal;
-      attribute vec2 uv;
-      uniform mat4 world;
-      uniform mat4 worldViewProjection;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      varying vec2 vUv;
-      void main() {
-        vec4 wp = world * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(world) * normal);
-        vUv = uv;
-        gl_Position = worldViewProjection * vec4(position, 1.0);
-      }
-    `;
-
-    Effect.ShadersStore['charHoloBeamFragmentShader'] = `
-      precision highp float;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      varying vec2 vUv;
-      uniform vec3 uCamPos;
-      uniform float uIntensity;
-      uniform float uTime;
-
-      void main() {
-        if (uIntensity <= 0.005) discard;
-        vec3 N = normalize(vWorldNormal);
-        vec3 V = normalize(uCamPos - vWorldPos);
-        // Soft volumetric edge falloff so cone edges feather cleanly like a real optical projector!
-        float edgeSoft = pow(abs(dot(N, V)), 1.55);
-
-        // Bright concentrated beam at turntable emitter lens (vUv.y = 0) fading smoothly upward (vUv.y = 1)
-        float h = clamp(vUv.y, 0.0, 1.0);
-        float verticalFade = pow(1.0 - h, 1.55) * smoothstep(0.0, 0.04, h);
-
-        // Delicate volumetric light rays + fine upward scrolling scanlines
-        float angle = vUv.x * 6.2831853;
-        float rays = 0.72 + 0.28 * sin(angle * 7.0 + uTime * 1.4) * cos(angle * 11.0 - uTime * 0.9);
-        float scan = 0.88 + 0.12 * sin((h * 68.0 - uTime * 14.0) * 3.14159);
-
-        float alpha = edgeSoft * verticalFade * rays * scan * uIntensity * 0.56;
-        if (alpha < 0.004) discard;
-
-        // Hot white-cyan core at lens transitioning to iconic Lucasfilm cyan-blue upward!
-        vec3 col = mix(vec3(0.24, 0.78, 0.98), vec3(0.86, 0.98, 1.0), pow(1.0 - h, 3.2));
-        gl_FragColor = vec4(col, alpha);
-      }
-    `;
+    // Concrete broom-finish sand grit & weathered curb joints
+    let seed = 4129;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 8500; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const v = Math.floor(125 + rand() * 75);
+      ctx.fillStyle = `rgba(${v},${v - 2},${v - 6},0.42)`;
+      ctx.fillRect(x, y, 1.5, 1.2);
+    }
+    // Authentic sidewalk concrete curb expansion joints around the cylinder!
+    for (let x = 0; x < w; x += 64) {
+      ctx.fillStyle = 'rgba(42, 40, 36, 0.55)';
+      ctx.fillRect(x, 0, 2, h);
+      ctx.fillStyle = 'rgba(235, 232, 224, 0.35)';
+      ctx.fillRect(x + 2, 0, 1.5, h);
+    }
+    tex.anisotropicFilteringLevel = 16;
+    tex.update(true);
+    return tex;
   }
 
   private createMetricStudioGridTexture(scene: Scene, spanMeters: number): DynamicTexture {
@@ -857,57 +719,6 @@ export class CharacterSelectorPanel {
     return tex;
   }
 
-  private registerStudioDomeShader(): void {
-    if (Effect.ShadersStore['charStudioDomeVertexShader']) return;
-
-    Effect.ShadersStore['charStudioDomeVertexShader'] = `
-      precision highp float;
-      attribute vec3 position;
-      uniform mat4 worldViewProjection;
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = worldViewProjection * vec4(position, 1.0);
-      }
-    `;
-
-    Effect.ShadersStore['charStudioDomeFragmentShader'] = `
-      precision mediump float;
-      varying vec3 vDir;
-      uniform float uRingPhase;
-      uniform float uRingIntensity;
-      uniform float uTime;
-
-      void main() {
-        if (uRingIntensity <= 0.004) discard;
-        vec3 d = normalize(vDir);
-        if (d.y < -0.02) discard;
-
-        float elev = clamp(d.y, 0.0, 1.0);
-
-        // Ultra-thin razor hairline concentric emission circles sweeping cleanly down the invisible dome!
-        float sweep = 1.02 - uRingPhase * 1.12;
-        float r1 = exp(-pow((elev - (sweep + 0.16)) * 290.0, 2.0));
-        float r2 = exp(-pow((elev - (sweep + 0.04)) * 340.0, 2.0)) * 0.8;
-        float r3 = exp(-pow((elev - (sweep - 0.08)) * 390.0, 2.0)) * 0.6;
-        float r4 = exp(-pow((elev - (sweep - 0.20)) * 440.0, 2.0)) * 0.38;
-
-        // Ultra-fine hairline architectural meridian ticks (only near active ring wave!)
-        float azim = atan(d.z, d.x);
-        float meridian = pow(max(0.0, cos(azim * 12.0)), 220.0) * 0.24;
-        float waveMask = exp(-pow((elev - sweep) * 6.5, 2.0));
-
-        float lines = r1 + r2 + r3 + r4 + meridian * waveMask;
-        float horizonFade = smoothstep(-0.02, 0.10, elev);
-        float alpha = clamp(lines * uRingIntensity * 0.48 * horizonFade, 0.0, 0.56);
-        if (alpha < 0.005) discard;
-
-        vec3 col = mix(vec3(0.18, 0.72, 1.0), vec3(0.8, 0.98, 1.0), clamp(r1 + r2 * 0.5, 0.0, 1.0));
-        gl_FragColor = vec4(col, alpha);
-      }
-    `;
-  }
-
   private switchClip(target: 'Idle' | 'Walk'): void {
     this.currentClip = target;
     if (target === 'Walk' && this.walkAnim) {
@@ -928,8 +739,6 @@ export class CharacterSelectorPanel {
     this.animGroups = [];
     this.idleAnim = null;
     this.walkAnim = null;
-    for (const m of this.hologramOverlays) m.dispose();
-    this.hologramOverlays = [];
     for (const m of this.loadedMeshes) {
       this.shadowGen?.removeShadowCaster(m, true);
       m.dispose();
@@ -944,7 +753,7 @@ export class CharacterSelectorPanel {
       const result = await SceneLoader.ImportMeshAsync(
         '',
         spec.rootUrl,
-        `${spec.fileName}?v=3`,
+        `${spec.fileName}?v=4`,
         this.scene,
         undefined,
         '.glb'
@@ -960,26 +769,22 @@ export class CharacterSelectorPanel {
 
       for (const m of result.meshes) {
         if (!m.parent) m.parent = holder;
-        m.receiveShadows = true;
+        // Disable self-shadowing on character face/skin so ZERO shadow-acne artifacts appear, while still casting crisp floor shadows!
+        m.receiveShadows = false;
         if (m.getTotalVertices() > 0) {
           m.alwaysSelectAsActiveMesh = true;
           this.shadowGen?.addShadowCaster(m, false);
         }
-        this.loadedMeshes.push(m);
-
-        // Create a thin cloned electric-blue Fresnel hologram drape sharing the EXACT live skeleton!
-        if (this.hologramMat && m instanceof Mesh && m.getTotalVertices() > 0) {
-          const holoClone = m.clone(`${m.name}_holoDrape`, m.parent, true);
-          if (holoClone) {
-            holoClone.skeleton = m.skeleton;
-            holoClone.material = this.hologramMat;
-            holoClone.scaling.scaleInPlace(1.008); // Razor-thin 0.8% halo shell draped cleanly over character!
-            holoClone.isPickable = false;
-            holoClone.receiveShadows = false;
-            holoClone.isVisible = false;
-            this.hologramOverlays.push(holoClone);
-          }
+        // Strictly matte 0-specular calibration for BOTH Alex & Carla (eliminates face shine & skin artifacts!)
+        if (m.material instanceof PBRMaterial) {
+          m.material.roughness = 1.0;
+          m.material.metallic = 0.0;
+          m.material.metallicF0Factor = 0.0;
+          m.material.environmentIntensity = 0.3;
+          m.material.directIntensity = 0.9;
+          m.material.specularIntensity = 0.0;
         }
+        this.loadedMeshes.push(m);
       }
 
       holder.computeWorldMatrix(true);
@@ -996,7 +801,7 @@ export class CharacterSelectorPanel {
         const span = maxY - minY;
         const sc = spec.heightM / span;
         holder.scaling.setAll(sc);
-        holder.position.y = -minY * sc;
+        holder.position.y = -minY * sc + (spec.groundOffsetM || 0);
       }
 
       this.animGroups = result.animationGroups || [];

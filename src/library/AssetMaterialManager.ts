@@ -52,6 +52,17 @@ export interface PlacedFurnitureItem {
   visible: boolean;
 }
 
+export interface InteractiveTvHandle {
+  uid: string;
+  label: string;
+  root: TransformNode;
+  screenMesh: Mesh;
+  haloMesh: Mesh | null;
+  onMat: PBRMaterial;
+  offMat: PBRMaterial;
+  isOn: boolean;
+}
+
 /**
  * Real-world metric max-dimension (meters) per library model ID so NO model
  * is ever miscaled across Residential or Corporate scenes.
@@ -93,6 +104,8 @@ const TARGET_MAX_SPAN_M: Record<string, number> = {
   desk_lamp_arm_01: 0.5,
   modern_ceiling_lamp_01: 0.65,
   dimanche_bed: 2.38,
+  modern_smart_fridge: 1.82,
+  modern_smart_washer: 0.96,
   electric_stove: 0.88,
   vintage_microwave: 0.52,
   vintage_electric_kettle: 0.28,
@@ -115,7 +128,11 @@ export class AssetMaterialManager {
   public materials: MaterialLibraryItem[] = [];
   public models: ModelLibraryItem[] = [];
   public placedModels: PlacedFurnitureItem[] = [];
+  public interactiveTvs: InteractiveTvHandle[] = [];
   public furnitureParent: TransformNode;
+  private brushedMetalTex: DynamicTexture | null = null;
+  private whiteLinenDiffuseTex: DynamicTexture | null = null;
+  private whiteLinenBumpTex: DynamicTexture | null = null;
 
   constructor(scene: Scene, shadowGen: ShadowGenerator) {
     this.scene = scene;
@@ -143,14 +160,14 @@ export class AssetMaterialManager {
       },
       {
         id: 'travertine_marble',
-        name: 'Calacatta Travertine',
+        name: 'Calacatta White Porcelain Tile',
         category: 'Stone',
-        diffuse: '/assets/textures/travertine_marble/diffuse.jpg',
-        normal: '/assets/textures/travertine_marble/normal.jpg',
-        roughness: '/assets/textures/travertine_marble/roughness.jpg',
-        swatchColor: '#dfd7ca',
-        metallic: 0.04,
-        roughnessVal: 0.24,
+        diffuse: null,
+        normal: null,
+        roughness: null,
+        swatchColor: '#f3f2ee',
+        metallic: 0.02,
+        roughnessVal: 0.30,
       },
       {
         id: 'stucco_plaster',
@@ -161,7 +178,7 @@ export class AssetMaterialManager {
         roughness: '/assets/textures/stucco_plaster/roughness.jpg',
         swatchColor: '#e8e4dc',
         metallic: 0.0,
-        roughnessVal: 0.78,
+        roughnessVal: 0.92,
       },
       {
         id: 'arch_concrete',
@@ -171,8 +188,8 @@ export class AssetMaterialManager {
         normal: '/assets/textures/arch_concrete/normal.jpg',
         roughness: '/assets/textures/arch_concrete/roughness.jpg',
         swatchColor: '#9b9c9a',
-        metallic: 0.04,
-        roughnessVal: 0.68,
+        metallic: 0.02,
+        roughnessVal: 0.72,
       },
       {
         id: 'sandstone_cladding',
@@ -183,7 +200,7 @@ export class AssetMaterialManager {
         roughness: '/assets/textures/sandstone_cladding/roughness.jpg',
         swatchColor: '#c3ae8e',
         metallic: 0.02,
-        roughnessVal: 0.76,
+        roughnessVal: 0.78,
       },
       {
         id: 'timber_slats',
@@ -216,7 +233,7 @@ export class AssetMaterialManager {
         roughness: '/assets/textures/exterior_stone_paver/roughness.jpg',
         swatchColor: '#8d877c',
         metallic: 0.02,
-        roughnessVal: 0.78,
+        roughnessVal: 0.80,
       },
       {
         id: 'garden_lawn_pbr',
@@ -227,7 +244,7 @@ export class AssetMaterialManager {
         roughness: '/assets/textures/garden_lawn_pbr/roughness.jpg',
         swatchColor: '#3d6e29',
         metallic: 0.0,
-        roughnessVal: 0.88,
+        roughnessVal: 0.98,
       },
       {
         id: 'exterior_lawn',
@@ -238,7 +255,7 @@ export class AssetMaterialManager {
         roughness: '/assets/textures/exterior_lawn/roughness.jpg',
         swatchColor: '#4c6d33',
         metallic: 0.0,
-        roughnessVal: 0.9,
+        roughnessVal: 0.98,
       },
       {
         id: 'exterior_grass_ground',
@@ -249,7 +266,7 @@ export class AssetMaterialManager {
         roughness: '/assets/textures/exterior_grass_ground/roughness.jpg',
         swatchColor: '#5c6b3d',
         metallic: 0.0,
-        roughnessVal: 0.92,
+        roughnessVal: 0.98,
       },
       {
         id: 'brushed_bronze',
@@ -258,9 +275,20 @@ export class AssetMaterialManager {
         diffuse: null,
         normal: null,
         roughness: null,
-        swatchColor: '#7a6246',
-        metallic: 0.88,
-        roughnessVal: 0.28,
+        swatchColor: '#9c7e5b',
+        metallic: 0.92,
+        roughnessVal: 0.25,
+      },
+      {
+        id: 'brushed_steel',
+        name: 'Brushed Stainless Steel PBR',
+        category: 'Metal',
+        diffuse: null,
+        normal: null,
+        roughness: null,
+        swatchColor: '#b8c0c8',
+        metallic: 0.95,
+        roughnessVal: 0.22,
       },
       {
         id: 'charcoal_slate',
@@ -271,7 +299,7 @@ export class AssetMaterialManager {
         roughness: null,
         swatchColor: '#2d3136',
         metallic: 0.08,
-        roughnessVal: 0.52,
+        roughnessVal: 0.56,
       },
     ];
   }
@@ -288,6 +316,207 @@ export class AssetMaterialManager {
     } catch (err) {
       console.warn('[AssetMaterialManager] Could not load library_manifest.json:', err);
     }
+    // Ensure flagship Executive Office Workspace Suite & Low-Poly Smart Appliances are always in the App Model Library!
+    const builtins: ModelLibraryItem[] = [
+      {
+        id: 'modern_smart_fridge',
+        name: 'Modern Smart Fridge (Black Steel + Family Hub)',
+        category: 'Appliances',
+        rootUrl: '/assets/models/modern_smart_fridge/',
+        fileName: 'modern_smart_fridge.glb',
+        thumb: '/assets/models/modern_smart_fridge/thumb.png',
+        defaultScale: 1.0,
+      },
+      {
+        id: 'modern_smart_washer',
+        name: 'Modern Smart Washing Machine (Black Steel + AI Display)',
+        category: 'Appliances',
+        rootUrl: '/assets/models/modern_smart_washer/',
+        fileName: 'modern_smart_washer.glb',
+        thumb: '/assets/models/modern_smart_washer/thumb.png',
+        defaultScale: 1.0,
+      },
+      {
+        id: 'aaa_executive_office_workspace',
+        name: 'Executive Office Workspace Suite (L-Desk + Dual CAD + Chair)',
+        category: 'Office',
+        rootUrl: 'procedural://',
+        fileName: 'aaa_executive_office_workspace',
+        thumb: '/assets/textures/oak_floor/diffuse.jpg',
+        defaultScale: 1.0,
+      },
+    ];
+    for (const b of builtins) {
+      if (!this.models.some((m) => m.id === b.id)) {
+        this.models.unshift(b);
+      }
+    }
+  }
+
+  /** Generates a crisp, clean architectural bright Calacatta White Porcelain Tile 1K PBR (diffuse + grout bump!). */
+  private createWhitePorcelainTileTextures(): { diffuse: DynamicTexture; bump: DynamicTexture } {
+    const size = 1024;
+    const diff = new DynamicTexture('whitePorcelainTileDiff', { width: size, height: size }, this.scene, true);
+    const dctx = diff.getContext() as unknown as CanvasRenderingContext2D;
+    const bump = new DynamicTexture('whitePorcelainTileBump', { width: size, height: size }, this.scene, true);
+    const bctx = bump.getContext() as unknown as CanvasRenderingContext2D;
+
+    // Bright crisp warm-white porcelain base (NOT brown!)
+    dctx.fillStyle = '#f2f1ee';
+    dctx.fillRect(0, 0, size, size);
+    bctx.fillStyle = '#dcdcdc';
+    bctx.fillRect(0, 0, size, size);
+
+    // 2x2 large-format luxury architectural porcelain tiles per UV repeat
+    const tiles = 2;
+    const step = size / tiles;
+    let seed = 4219;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let r = 0; r < tiles; r++) {
+      for (let c = 0; c < tiles; c++) {
+        const x0 = c * step;
+        const y0 = r * step;
+        const shade = Math.round(238 + (rand() - 0.5) * 6);
+        dctx.fillStyle = `rgb(${shade}, ${shade}, ${shade - 2})`;
+        dctx.fillRect(x0 + 3, y0 + 3, step - 6, step - 6);
+
+        // Subtle soft cool-silver Calacatta porcelain micro-veining (delicate, high-end architectural look)
+        dctx.save();
+        dctx.beginPath();
+        dctx.rect(x0 + 4, y0 + 4, step - 8, step - 8);
+        dctx.clip();
+        for (let v = 0; v < 5; v++) {
+          dctx.strokeStyle = `rgba(182, 186, 192, ${0.14 + rand() * 0.14})`;
+          dctx.lineWidth = 1.2 + rand() * 2.4;
+          dctx.beginPath();
+          let vx = x0 + rand() * step;
+          let vy = y0 + rand() * step;
+          dctx.moveTo(vx, vy);
+          for (let s = 0; s < 5; s++) {
+            vx += (rand() - 0.28) * 140;
+            vy += (rand() - 0.25) * 120;
+            dctx.lineTo(vx, vy);
+          }
+          dctx.stroke();
+        }
+        dctx.restore();
+      }
+    }
+
+    // Crisp recessed light-grey architectural 3px porcelain grout seams
+    dctx.strokeStyle = '#c8c9cc';
+    dctx.lineWidth = 5;
+    bctx.strokeStyle = '#585858';
+    bctx.lineWidth = 6;
+    for (let i = 0; i <= tiles; i++) {
+      const p = i * step;
+      dctx.beginPath();
+      dctx.moveTo(p, 0);
+      dctx.lineTo(p, size);
+      dctx.moveTo(0, p);
+      dctx.lineTo(size, p);
+      dctx.stroke();
+
+      bctx.beginPath();
+      bctx.moveTo(p, 0);
+      bctx.lineTo(p, size);
+      bctx.moveTo(0, p);
+      bctx.lineTo(size, p);
+      bctx.stroke();
+    }
+
+    diff.anisotropicFilteringLevel = 16;
+    bump.anisotropicFilteringLevel = 16;
+    diff.update(true);
+    bump.update(true);
+    return { diffuse: diff, bump };
+  }
+
+  /** Shared procedural brushed metal micro-grain texture for real metal PBR objects across all scenes! */
+  private getBrushedMetalTexture(): DynamicTexture {
+    if (this.brushedMetalTex) return this.brushedMetalTex;
+    const tex = new DynamicTexture('sharedBrushedMetalTex', { width: 512, height: 512 }, this.scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    ctx.fillStyle = '#d4d8de';
+    ctx.fillRect(0, 0, 512, 512);
+    let seed = 8317;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let y = 0; y < 512; y++) {
+      const v = Math.round(196 + (rand() - 0.5) * 34);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+      ctx.fillRect(0, y, 512, 1);
+    }
+    for (let i = 0; i < 420; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(30,36,44,0.12)';
+      ctx.fillRect(rand() * 512, rand() * 512, 30 + rand() * 120, 1);
+    }
+    tex.anisotropicFilteringLevel = 16;
+    tex.update(true);
+    this.brushedMetalTex = tex;
+    return tex;
+  }
+
+  /** Shared procedural White Woven Cloth / Linen Curtain PBR textures (fine warp & weft threads!). */
+  private getWhiteLinenClothTextures(): { diffuse: DynamicTexture; bump: DynamicTexture } {
+    if (this.whiteLinenDiffuseTex && this.whiteLinenBumpTex) {
+      return { diffuse: this.whiteLinenDiffuseTex, bump: this.whiteLinenBumpTex };
+    }
+    const size = 512;
+    const diff = new DynamicTexture('whiteLinenCurtainDiff', { width: size, height: size }, this.scene, true);
+    const dctx = diff.getContext() as unknown as CanvasRenderingContext2D;
+    const bump = new DynamicTexture('whiteLinenCurtainBump', { width: size, height: size }, this.scene, true);
+    const bctx = bump.getContext() as unknown as CanvasRenderingContext2D;
+
+    // Clean warm-white woven Belgian linen base
+    dctx.fillStyle = '#f3f2ee';
+    dctx.fillRect(0, 0, size, size);
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, size, size);
+
+    let seed = 6101;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    // Fine horizontal weft & vertical warp linen slub threads
+    for (let y = 0; y < size; y += 3) {
+      const shade = Math.round(234 + (rand() - 0.5) * 14);
+      dctx.fillStyle = `rgba(${shade},${shade},${shade - 2},0.55)`;
+      dctx.fillRect(0, y, size, 1.5);
+      const bv = Math.round(135 + (rand() - 0.5) * 45);
+      bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bctx.fillRect(0, y, size, 1.5);
+    }
+    for (let x = 0; x < size; x += 3) {
+      const shade = Math.round(236 + (rand() - 0.5) * 16);
+      dctx.fillStyle = `rgba(${shade},${shade},${shade - 2},0.48)`;
+      dctx.fillRect(x, 0, 1.5, size);
+      const bv = Math.round(125 + (rand() - 0.5) * 40);
+      bctx.fillStyle = `rgba(${bv},${bv},${bv},0.65)`;
+      bctx.fillRect(x, 0, 1.5, size);
+    }
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    diff.uScale = 5;
+    diff.vScale = 8;
+    bump.wrapU = Texture.WRAP_ADDRESSMODE;
+    bump.wrapV = Texture.WRAP_ADDRESSMODE;
+    bump.uScale = 5;
+    bump.vScale = 8;
+    diff.anisotropicFilteringLevel = 16;
+    bump.anisotropicFilteringLevel = 16;
+    diff.update(true);
+    bump.update(true);
+    this.whiteLinenDiffuseTex = diff;
+    this.whiteLinenBumpTex = bump;
+    return { diffuse: diff, bump };
   }
 
   public getMaterial(matId: string): PBRMaterial {
@@ -299,45 +528,76 @@ export class AssetMaterialManager {
     mat.maxSimultaneousLights = 5;
     mat.metallic = spec.metallic ?? 0.02;
     mat.roughness = spec.roughnessVal ?? 0.65;
-    mat.environmentIntensity = 0.85;
+    mat.environmentIntensity = 0.78;
 
-    if (spec.diffuse) {
-      const diff = new Texture(spec.diffuse, this.scene);
-      diff.anisotropicFilteringLevel = 16;
-      mat.albedoTexture = diff;
+    if (spec.id === 'travertine_marble') {
+      // Crisp bright Calacatta White Architectural Porcelain Tile PBR (replaces brownish travertine default!)
+      const tileTex = this.createWhitePorcelainTileTextures();
+      mat.albedoTexture = tileTex.diffuse;
       mat.albedoColor = Color3.White();
-    } else {
+      mat.bumpTexture = tileTex.bump;
+      mat.bumpTexture.level = 0.35;
+      mat.metallic = 0.02;
+      mat.roughness = 0.34;
+      mat.metallicF0Factor = 0.16;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.14; // Subtle satin sheen, ZERO white glow/blowout!
+      mat.clearCoat.roughness = 0.22;
+      mat.environmentIntensity = 0.76;
+    } else if (spec.id === 'brushed_bronze' || spec.id === 'brushed_steel') {
+      mat.albedoTexture = this.getBrushedMetalTexture();
       mat.albedoColor = Color3.FromHexString(spec.swatchColor);
-    }
-
-    if (spec.normal) {
-      const norm = new Texture(spec.normal, this.scene);
-      norm.anisotropicFilteringLevel = 16;
-      mat.bumpTexture = norm;
-      mat.bumpTexture.level = 0.85;
-    }
-
-    if (spec.roughness) {
-      const rough = new Texture(spec.roughness, this.scene);
-      rough.anisotropicFilteringLevel = 16;
-      mat.metallicTexture = rough;
-      mat.useRoughnessFromMetallicTextureGreen = true;
-      mat.useRoughnessFromMetallicTextureAlpha = false;
-      mat.useMetallnessFromMetallicTextureBlue = false;
-    }
-
-    // UE5-grade physical ClearCoat on polished stone & satin oak floors for realistic window/lamp sheen!
-    if (spec.id === 'marble_floor') {
+      mat.metallic = spec.metallic ?? 0.94;
+      mat.roughness = spec.roughnessVal ?? 0.24;
+      mat.environmentIntensity = 1.6;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.42;
-      mat.clearCoat.roughness = 0.08;
-      mat.clearCoat.indexOfRefraction = 1.5;
-      mat.environmentIntensity = 1.12;
-    } else if (spec.id === 'oak_floor') {
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.16;
-      mat.clearCoat.roughness = 0.24;
-      mat.environmentIntensity = 0.96;
+      mat.clearCoat.intensity = 0.22;
+      mat.clearCoat.roughness = 0.16;
+    } else {
+      if (spec.diffuse) {
+        const diff = new Texture(spec.diffuse, this.scene);
+        diff.anisotropicFilteringLevel = 16;
+        mat.albedoTexture = diff;
+        mat.albedoColor = Color3.White();
+      } else {
+        mat.albedoColor = Color3.FromHexString(spec.swatchColor);
+      }
+
+      if (spec.normal) {
+        const norm = new Texture(spec.normal, this.scene);
+        norm.anisotropicFilteringLevel = 16;
+        mat.bumpTexture = norm;
+        mat.bumpTexture.level = 0.85;
+      }
+
+      if (spec.roughness) {
+        const rough = new Texture(spec.roughness, this.scene);
+        rough.anisotropicFilteringLevel = 16;
+        mat.metallicTexture = rough;
+        mat.useRoughnessFromMetallicTextureGreen = true;
+        mat.useRoughnessFromMetallicTextureAlpha = false;
+        mat.useMetallnessFromMetallicTextureBlue = false;
+      }
+
+      // Strictly matte non-shiny grass on default load!
+      if (spec.id === 'garden_lawn_pbr' || spec.id === 'exterior_lawn' || spec.id === 'exterior_grass_ground') {
+        mat.metallic = 0.0;
+        mat.roughness = 0.98;
+        mat.metallicF0Factor = 0.02;
+        mat.directIntensity = 0.85;
+        mat.environmentIntensity = 0.28;
+      } else if (spec.id === 'stucco_plaster') {
+        // Matte architectural plaster — ZERO white sheen/blowout!
+        mat.metallic = 0.0;
+        mat.roughness = 0.92;
+        mat.metallicF0Factor = 0.05;
+        mat.environmentIntensity = 0.56;
+      } else if (spec.id === 'oak_floor') {
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.14;
+        mat.clearCoat.roughness = 0.26;
+        mat.environmentIntensity = 0.88;
+      }
     }
 
     this.matCache.set(spec.id, mat);
@@ -364,6 +624,31 @@ export class AssetMaterialManager {
       item.root.dispose();
     }
     this.placedModels = [];
+    this.interactiveTvs = [];
+  }
+
+  public getNearestTv(worldPos: Vector3, maxDistM = 4.8): InteractiveTvHandle | null {
+    let best: InteractiveTvHandle | null = null;
+    let bestDist = maxDistM;
+    for (const tv of this.interactiveTvs) {
+      const p = tv.screenMesh.getAbsolutePosition();
+      if (Math.abs(p.y - (worldPos.y + 1.2)) > 2.6) continue;
+      const dist = Vector3.Distance(worldPos, p);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = tv;
+      }
+    }
+    return best;
+  }
+
+  public toggleTv(tv: InteractiveTvHandle): boolean {
+    tv.isOn = !tv.isOn;
+    tv.screenMesh.material = tv.isOn ? tv.onMat : tv.offMat;
+    if (tv.haloMesh) {
+      tv.haloMesh.isVisible = tv.isOn;
+    }
+    return tv.isOn;
   }
 
   private async getOrLoadContainer(
@@ -610,11 +895,27 @@ export class AssetMaterialManager {
       return mat;
     };
 
+    const makeRealMetalMat = (name: string, hex: string, rough = 0.24, metal = 0.94) => {
+      const mat = new PBRMaterial(`${name}_${uid}`, this.scene);
+      mat.albedoTexture = this.getBrushedMetalTexture();
+      mat.albedoColor = Color3.FromHexString(hex);
+      mat.roughness = rough;
+      mat.metallic = metal;
+      mat.environmentIntensity = 1.6;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.22;
+      mat.clearCoat.roughness = 0.16;
+      mat.maxSimultaneousLights = 5;
+      return mat;
+    };
+
     const oakMat = this.getMaterial('oak_floor');
     const timberMat = this.getMaterial('timber_slats');
     const marbleMat = this.getMaterial('travertine_marble');
     const bronzeMat = this.getMaterial('brushed_bronze');
+    const steelMatShared = this.getMaterial('brushed_steel');
     const slateMat = this.getMaterial('charcoal_slate');
+    const gunmetalMat = makeRealMetalMat('brushedGunmetal', '#3a414b', 0.26, 0.93);
 
     if (id === 'aaa_luxury_king_bed') {
       // Dimanche Low-Poly Designer Bed: sleek minimalist European low-slung silhouette,
@@ -839,7 +1140,7 @@ export class AssetMaterialManager {
         }
       });
     } else if (id === 'aaa_oled_wall_tv') {
-      // Next-Gen 85" Frameless 4K OLED Smart TV mapped with OUR actual Archviz reference render!
+      // Next-Gen 85" Frameless 4K OLED Smart TV (Interactive ON by default -> Toggle OFF/ON with sound!)
       const refTex = new Texture('/assets/textures/tv_screens/archviz_tv_1.jpg', this.scene);
       refTex.anisotropicFilteringLevel = 8;
       const screenMat = new PBRMaterial(`oledRefScreen_${uid}`, this.scene);
@@ -854,7 +1155,18 @@ export class AssetMaterialManager {
       screenMat.clearCoat.intensity = 0.9;
       screenMat.clearCoat.roughness = 0.04;
 
-      const biasHaloMat = makeFlatMat('tvBiasHalo', '#ffdfa8', 0.2, 0.0, '#ffd28e', 1.6);
+      const offScreenMat = new PBRMaterial(`oledOffScreen_${uid}`, this.scene);
+      offScreenMat.albedoColor = Color3.FromHexString('#07090d');
+      offScreenMat.emissiveColor = Color3.Black();
+      offScreenMat.emissiveIntensity = 0.0;
+      offScreenMat.roughness = 0.05;
+      offScreenMat.metallic = 0.14;
+      offScreenMat.environmentIntensity = 1.35;
+      offScreenMat.clearCoat.isEnabled = true;
+      offScreenMat.clearCoat.intensity = 0.95;
+      offScreenMat.clearCoat.roughness = 0.03;
+
+      const biasHaloMat = makeFlatMat('tvBiasHalo', '#ffdfa8', 0.2, 0.0, '#ffd28e', 1.4);
 
       const consoleUnit = MeshBuilder.CreateBox('tv_console', { width: 2.8, height: 0.42, depth: 0.48 }, this.scene);
       consoleUnit.position.set(0, 0.34, 0.14);
@@ -864,29 +1176,41 @@ export class AssetMaterialManager {
       consoleTop.position.set(0, 0.565, 0.14);
       register(consoleTop, marbleMat);
 
-      // Soundbar on floating media console
+      // Soundbar on floating media console (real brushed gunmetal PBR)
       const soundbar = MeshBuilder.CreateBox('tv_soundbar', { width: 1.25, height: 0.07, depth: 0.11 }, this.scene);
       soundbar.position.set(0, 0.615, 0.12);
-      register(soundbar, slateMat);
+      register(soundbar, gunmetalMat);
 
-      // Subtle warm ambient wall bias-light halo behind OLED panel
+      // Subtle warm ambient wall bias-light halo behind OLED panel (turns off when TV is OFF!)
       const halo = MeshBuilder.CreateBox('tv_bias_halo', { width: 1.82, height: 0.98, depth: 0.014 }, this.scene);
       halo.position.set(0, 1.46, -0.022);
       register(halo, biasHaloMat);
 
-      // Ultra-slim metallic chamfered OLED chassis
+      // Ultra-slim real brushed-metal chamfered OLED chassis
       const bezel = MeshBuilder.CreateBox('tv_bezel', { width: 1.94, height: 1.11, depth: 0.026 }, this.scene);
       bezel.position.set(0, 1.46, 0);
-      register(bezel, slateMat);
+      register(bezel, gunmetalMat);
 
       // Pure front-facing OLED Display Plane so our reference image maps cleanly upright with zero box-wrap distortion!
       const panel = MeshBuilder.CreatePlane('tv_screen', { width: 1.9, height: 1.07 }, this.scene);
       panel.position.set(0, 1.46, 0.016);
       panel.rotation.y = Math.PI; // Faces +Z cleanly in Babylon right-handed plane orientation
       register(panel, screenMat);
+      panel.metadata = { ...(panel.metadata || {}), interactiveTvUid: uid };
+
+      this.interactiveTvs.push({
+        uid,
+        label: '85" 4K Smart OLED TV',
+        root: parent,
+        screenMesh: panel,
+        haloMesh: halo,
+        onMat: screenMat,
+        offMat: offScreenMat,
+        isOn: true,
+      });
     } else if (id === 'aaa_laptop_pro') {
       // Sleek Brushed Aluminum Pro Laptop with Glowing Archviz UI
-      const alumMat = makeFlatMat('laptopAlum', '#c9cfd8', 0.24, 0.85);
+      const alumMat = makeRealMetalMat('laptopAlum', '#d2d8e0', 0.22, 0.92);
       const screenMat = this.createScreenDisplayMaterial('ARCHVIZ CAD', '#38bdf8', uid);
 
       const base = MeshBuilder.CreateBox('lap_base', { width: 0.36, height: 0.014, depth: 0.24 }, this.scene);
@@ -903,7 +1227,7 @@ export class AssetMaterialManager {
       scr.rotation.x = -0.22;
       register(scr, screenMat);
     } else if (id === 'aaa_corporate_videowall') {
-      // 140" Corporate Boardroom LED Presentation Screen mapped with OUR corporate reference render!
+      // 140" Corporate Boardroom LED Presentation Screen (Interactive ON by default -> Toggle OFF/ON with sound!)
       const refTex = new Texture('/assets/textures/tv_screens/archviz_tv_2.jpg', this.scene);
       refTex.anisotropicFilteringLevel = 8;
       const screenMat = new PBRMaterial(`vwRefScreen_${uid}`, this.scene);
@@ -915,22 +1239,45 @@ export class AssetMaterialManager {
       screenMat.roughness = 0.08;
       screenMat.metallic = 0.04;
 
+      const offScreenMat = new PBRMaterial(`vwOffScreen_${uid}`, this.scene);
+      offScreenMat.albedoColor = Color3.FromHexString('#07090d');
+      offScreenMat.emissiveColor = Color3.Black();
+      offScreenMat.emissiveIntensity = 0.0;
+      offScreenMat.roughness = 0.06;
+      offScreenMat.metallic = 0.15;
+      offScreenMat.environmentIntensity = 1.3;
+      offScreenMat.clearCoat.isEnabled = true;
+      offScreenMat.clearCoat.intensity = 0.92;
+      offScreenMat.clearCoat.roughness = 0.04;
+
       const frame = MeshBuilder.CreateBox('vw_frame', { width: 3.4, height: 1.92, depth: 0.06 }, this.scene);
       frame.position.set(0, 1.85, 0);
-      register(frame, slateMat);
+      register(frame, gunmetalMat);
 
       const display = MeshBuilder.CreatePlane('vw_screen', { width: 3.32, height: 1.84 }, this.scene);
       display.position.set(0, 1.85, 0.034);
       display.rotation.y = Math.PI;
       register(display, screenMat);
+      display.metadata = { ...(display.metadata || {}), interactiveTvUid: uid };
+
+      this.interactiveTvs.push({
+        uid,
+        label: '140" Boardroom LED Screen',
+        root: parent,
+        screenMesh: display,
+        haloMesh: null,
+        onMat: screenMat,
+        offMat: offScreenMat,
+        isOn: true,
+      });
 
       const cred = MeshBuilder.CreateBox('vw_credenza', { width: 3.5, height: 0.58, depth: 0.52 }, this.scene);
       cred.position.set(0, 0.29, 0.22);
       register(cred, timberMat);
     } else if (id === 'aaa_french_door_fridge') {
       // Triple-AAA Brushed Stainless Steel French-Door Smart Refrigerator
-      const steelMat = makeFlatMat('fridgeSteel', '#cfd5dc', 0.24, 0.88);
-      const darkSteelMat = makeFlatMat('fridgeDark', '#242930', 0.32, 0.72);
+      const steelMat = makeRealMetalMat('fridgeSteel', '#d2d8e0', 0.22, 0.94);
+      const darkSteelMat = makeRealMetalMat('fridgeDark', '#2b313a', 0.30, 0.85);
       const ledMat = makeFlatMat('fridgeLed', '#7dd3fc', 0.1, 0.0, '#38bdf8', 2.0);
 
       const body = MeshBuilder.CreateBox('fridge_body', { width: 0.92, height: 1.88, depth: 0.74 }, this.scene);
@@ -968,10 +1315,10 @@ export class AssetMaterialManager {
       register(led, ledMat);
     } else if (id === 'aaa_espresso_bar') {
       // Sleek Chrome & Matte Black Italian Espresso Machine
-      const chromeMat = makeFlatMat('espChrome', '#dde3ea', 0.14, 0.94);
+      const chromeMat = makeRealMetalMat('espChrome', '#e2e8f0', 0.14, 0.96);
       const base = MeshBuilder.CreateBox('esp_base', { width: 0.36, height: 0.05, depth: 0.34 }, this.scene);
       base.position.set(0, 0.025, 0);
-      register(base, slateMat);
+      register(base, gunmetalMat);
 
       const tower = MeshBuilder.CreateBox('esp_tower', { width: 0.34, height: 0.38, depth: 0.22 }, this.scene);
       tower.position.set(0, 0.24, -0.05);
@@ -985,22 +1332,40 @@ export class AssetMaterialManager {
       portafilter.position.set(0, 0.26, 0.11);
       register(portafilter, bronzeMat);
     } else if (id === 'aaa_ripple_curtains') {
-      // Next-Gen Sculpted Ripple-Fold Floor-to-Ceiling Architectural Linen Curtains + Bronze Track Rail!
-      const linenDrapeMat = makeFlatMat('rippleLinenDrape', '#efeae1', 0.92, 0.0);
+      // Next-Gen Sculpted Ripple-Fold Floor-to-Ceiling WHITE WOVEN CLOTH LINEN PBR Curtains + Brushed Metal Track Rail!
+      const linenTex = this.getWhiteLinenClothTextures();
+      const linenDrapeMat = new PBRMaterial(`rippleLinenDrape_${uid}`, this.scene);
+      linenDrapeMat.albedoTexture = linenTex.diffuse;
+      linenDrapeMat.albedoColor = Color3.FromHexString('#f7f6f2');
+      linenDrapeMat.bumpTexture = linenTex.bump;
+      linenDrapeMat.bumpTexture.level = 0.42;
+      linenDrapeMat.roughness = 0.94;
+      linenDrapeMat.metallic = 0.0;
+      linenDrapeMat.metallicF0Factor = 0.04;
+      linenDrapeMat.environmentIntensity = 0.55;
       linenDrapeMat.backFaceCulling = false;
       linenDrapeMat.twoSidedLighting = true;
+      linenDrapeMat.maxSimultaneousLights = 5;
 
-      const sheerMat = makeFlatMat('rippleSheerVoile', '#f7f5f0', 0.85, 0.0);
-      sheerMat.alpha = 0.36;
+      const sheerMat = new PBRMaterial(`rippleSheerVoile_${uid}`, this.scene);
+      sheerMat.albedoTexture = linenTex.diffuse;
+      sheerMat.albedoColor = Color3.FromHexString('#faf9f6');
+      sheerMat.bumpTexture = linenTex.bump;
+      sheerMat.bumpTexture.level = 0.24;
+      sheerMat.roughness = 0.90;
+      sheerMat.metallic = 0.0;
+      sheerMat.metallicF0Factor = 0.04;
+      sheerMat.alpha = 0.34;
       sheerMat.backFaceCulling = false;
+      sheerMat.twoSidedLighting = true;
 
       const spanW = 3.4;
       const height = 3.05;
 
-      // Brushed bronze ceiling track rail
+      // Brushed metal ceiling track rail
       const rail = MeshBuilder.CreateBox('curtain_track_rail', { width: spanW, height: 0.045, depth: 0.075 }, this.scene);
       rail.position.set(0, height + 0.02, 0);
-      register(rail, bronzeMat);
+      register(rail, steelMatShared);
 
       // Build two rich organic sine-pleated side drapery panels using CreateRibbon!
       const buildDrapePanel = (name: string, xStart: number, xEnd: number, folds: number) => {
@@ -1028,36 +1393,48 @@ export class AssetMaterialManager {
       buildDrapePanel('curtain_panel_L', -spanW * 0.5, -spanW * 0.5 + 0.88, 5);
       buildDrapePanel('curtain_panel_R', spanW * 0.5 - 0.88, spanW * 0.5, 5);
 
-      // Subtle inner translucent sheer voile framing the light
+      // Subtle inner translucent white woven sheer voile framing the light
       const sheer = MeshBuilder.CreatePlane('curtain_inner_sheer', { width: spanW - 1.4, height: height - 0.06 }, this.scene);
       sheer.position.set(0, height * 0.5, -0.045);
       register(sheer, sheerMat);
     } else if (id === 'aaa_cantilever_umbrella') {
-      // Next-Gen Architectural Cantilever Patio Umbrella (Weighted Slate Base + Offset Mast + 8 Ribs + Octagonal Cream Canopy!)
-      const canvasMat = makeFlatMat('umbrellaCanvas', '#f2ede2', 0.88, 0.0);
+      // Next-Gen Architectural Cantilever Patio Umbrella (REAL Brushed Metal PBR Stand/Mast/Ribs + Woven White Linen Canopy!)
+      const linenTex = this.getWhiteLinenClothTextures();
+      const canvasMat = new PBRMaterial(`umbrellaCanvas_${uid}`, this.scene);
+      canvasMat.albedoTexture = linenTex.diffuse;
+      canvasMat.albedoColor = Color3.FromHexString('#f5f3ed');
+      canvasMat.bumpTexture = linenTex.bump;
+      canvasMat.bumpTexture.level = 0.35;
+      canvasMat.roughness = 0.90;
+      canvasMat.metallic = 0.0;
+      canvasMat.metallicF0Factor = 0.04;
       canvasMat.backFaceCulling = false;
       canvasMat.twoSidedLighting = true;
 
-      // Weighted honed-slate cross base
+      // Real Brushed Cast-Steel Weighted Base + Offset Anodized Aluminum Mast & Cantilever Boom!
       const baseSlab = MeshBuilder.CreateBox('umb_base', { width: 0.82, height: 0.09, depth: 0.82 }, this.scene);
       baseSlab.position.set(-1.35, 0.045, 0);
-      register(baseSlab, slateMat);
+      register(baseSlab, gunmetalMat);
 
-      // Offset charcoal aluminum vertical mast
+      const baseCollar = MeshBuilder.CreateCylinder('umb_collar', { height: 0.22, diameterTop: 0.14, diameterBottom: 0.20, tessellation: 16 }, this.scene);
+      baseCollar.position.set(-1.35, 0.16, 0);
+      register(baseCollar, steelMatShared);
+
+      // Offset brushed anodized aluminum vertical mast
       const mast = MeshBuilder.CreateBox('umb_mast', { width: 0.09, height: 2.68, depth: 0.09 }, this.scene);
       mast.position.set(-1.35, 1.38, 0);
-      register(mast, slateMat);
+      register(mast, gunmetalMat);
 
       // Diagonal cantilever support arm extending over outdoor dining table!
       const boom = MeshBuilder.CreateBox('umb_boom', { width: 1.52, height: 0.06, depth: 0.06 }, this.scene);
       boom.position.set(-0.66, 2.48, 0);
       boom.rotation.z = 0.24;
-      register(boom, slateMat);
+      register(boom, gunmetalMat);
 
       const brace = MeshBuilder.CreateBox('umb_brace', { width: 0.95, height: 0.04, depth: 0.04 }, this.scene);
       brace.position.set(-0.98, 2.15, 0);
       brace.rotation.z = 0.62;
-      register(brace, bronzeMat);
+      register(brace, steelMatShared);
 
       // Tensioned Octagonal Architectural Cream-Linen Canopy + Solid Inner Shell + Vent Cap (100% visible from every angle!)
       const canopy = MeshBuilder.CreateCylinder(
@@ -1085,15 +1462,155 @@ export class AssetMaterialManager {
       ventCap.position.set(0, 2.76, 0);
       register(ventCap, canvasMat);
 
-      // 8 structural radial underside ribs
+      // 8 real brushed-metal structural radial underside ribs
       for (let r = 0; r < 8; r++) {
         const ang = (r / 8) * Math.PI * 2;
         const rib = MeshBuilder.CreateBox(`umb_rib_${r}`, { width: 1.52, height: 0.025, depth: 0.025 }, this.scene);
         rib.position.set(Math.cos(ang) * 0.74, 2.48, Math.sin(ang) * 0.74);
         rib.rotation.y = -ang;
         rib.rotation.z = -0.22;
-        register(rib, slateMat);
+        register(rib, steelMatShared);
       }
+    } else if (id === 'aaa_executive_office_workspace') {
+      // Flagship Private Executive Office Workspace Suite:
+      // L-Shaped Architectural Walnut & Matte-Slate Desk + Real Brushed-Steel Frame Legs +
+      // Dual Curved Ultrawide CAD Displays + Ergonomic Swivel Chair + Architect Lamp + Credenza Pedestal!
+      const deskSurfaceMat = makeFlatMat('execWsDeskMat', '#1c2026', 0.82, 0.02);
+      const chairMeshMat = makeFlatMat('execWsChairMesh', '#22262e', 0.88, 0.02);
+      const screenLeftMat = this.createScreenDisplayMaterial('ARCHVIZ BIM', '#38bdf8', `${uid}_L`);
+      const screenRightMat = this.createScreenDisplayMaterial('PORTFOLIO KPI', '#f59e0b', `${uid}_R`);
+
+      // Main executive desktop (1.95m × 0.86m) + L-return wing (1.28m × 0.58m)
+      const mainTop = MeshBuilder.CreateBox('ws_main_top', { width: 1.95, height: 0.048, depth: 0.86 }, this.scene);
+      mainTop.position.set(0, 0.75, 0);
+      register(mainTop, oakMat);
+
+      const returnTop = MeshBuilder.CreateBox('ws_return_top', { width: 0.62, height: 0.044, depth: 1.24 }, this.scene);
+      returnTop.position.set(0.665, 0.748, 0.64);
+      register(returnTop, oakMat);
+
+      // Real brushed stainless-steel architectural trapezoid legs + under-frame beam
+      [-0.88, 0.88].forEach((lx, i) => {
+        const leg = MeshBuilder.CreateBox(`ws_leg_${i}`, { width: 0.05, height: 0.72, depth: 0.76 }, this.scene);
+        leg.position.set(lx, 0.36, 0);
+        register(leg, gunmetalMat);
+      });
+      const retLeg = MeshBuilder.CreateBox('ws_ret_leg', { width: 0.54, height: 0.72, depth: 0.05 }, this.scene);
+      retLeg.position.set(0.665, 0.36, 1.22);
+      register(retLeg, gunmetalMat);
+
+      // Rolling 3-drawer walnut & brushed-steel credenza pedestal under L-return
+      const pedestal = MeshBuilder.CreateBox('ws_pedestal', { width: 0.48, height: 0.62, depth: 0.56 }, this.scene);
+      pedestal.position.set(0.665, 0.33, 0.84);
+      register(pedestal, slateMat);
+      for (let d = 0; d < 3; d++) {
+        const pull = MeshBuilder.CreateBox(`ws_pull_${d}`, { width: 0.22, height: 0.016, depth: 0.025 }, this.scene);
+        pull.position.set(0.415, 0.18 + d * 0.18, 0.84);
+        register(pull, steelMatShared);
+      }
+
+      // Soft acoustic leather desk pad + minimalist wireless keyboard & mouse
+      const pad = MeshBuilder.CreateBox('ws_desk_pad', { width: 0.88, height: 0.008, depth: 0.38 }, this.scene);
+      pad.position.set(-0.12, 0.778, 0.14);
+      register(pad, deskSurfaceMat);
+
+      const kb = MeshBuilder.CreateBox('ws_keyboard', { width: 0.42, height: 0.014, depth: 0.13 }, this.scene);
+      kb.position.set(-0.16, 0.788, 0.14);
+      register(kb, steelMatShared);
+
+      const mouse = MeshBuilder.CreateBox('ws_mouse', { width: 0.065, height: 0.024, depth: 0.11 }, this.scene);
+      mouse.position.set(0.18, 0.79, 0.15);
+      register(mouse, gunmetalMat);
+
+      // Dual angled 32" Ultrawide CAD monitors on real brushed-metal articulating arms
+      const dualPost = MeshBuilder.CreateCylinder('ws_mon_post', { height: 0.38, diameter: 0.042, tessellation: 14 }, this.scene);
+      dualPost.position.set(-0.14, 0.94, -0.32);
+      register(dualPost, steelMatShared);
+
+      [-1, 1].forEach((side) => {
+        const holder = new TransformNode(`ws_mon_holder_${side}`, this.scene);
+        holder.position.set(-0.14 + side * 0.36, 1.07, -0.22);
+        holder.rotation.y = -side * 0.18;
+        holder.parent = parent;
+
+        const bezel = MeshBuilder.CreateBox(`ws_mon_bezel_${side}`, { width: 0.68, height: 0.39, depth: 0.026 }, this.scene);
+        bezel.material = gunmetalMat;
+        bezel.parent = holder;
+        bezel.receiveShadows = true;
+        bezel.metadata = { furnitureUid: uid, label };
+        this.shadowGen.addShadowCaster(bezel, false);
+        out.push(bezel);
+
+        const scr = MeshBuilder.CreatePlane(`ws_mon_screen_${side}`, { width: 0.65, height: 0.36 }, this.scene);
+        scr.position.z = 0.016;
+        scr.rotation.y = Math.PI;
+        scr.material = side < 0 ? screenLeftMat : screenRightMat;
+        scr.parent = holder;
+        scr.metadata = { furnitureUid: uid, label };
+        out.push(scr);
+      });
+
+      // Sleek brushed-metal cantilever architect desk lamp with warm LED strip
+      const lampBase = MeshBuilder.CreateCylinder('ws_lamp_base', { height: 0.024, diameter: 0.16, tessellation: 16 }, this.scene);
+      lampBase.position.set(-0.76, 0.785, -0.22);
+      register(lampBase, gunmetalMat);
+      const lampArm = MeshBuilder.CreateCylinder('ws_lamp_arm', { height: 0.48, diameter: 0.018, tessellation: 10 }, this.scene);
+      lampArm.position.set(-0.74, 1.01, -0.20);
+      lampArm.rotation.z = -0.25;
+      register(lampArm, steelMatShared);
+      const lampHead = MeshBuilder.CreateBox('ws_lamp_head', { width: 0.24, height: 0.022, depth: 0.055 }, this.scene);
+      lampHead.position.set(-0.62, 1.22, -0.16);
+      register(lampHead, gunmetalMat);
+
+      // Ergonomic Executive Mesh Swivel Chair (positioned naturally facing the desk!)
+      const chRoot = new TransformNode('ws_exec_chair', this.scene);
+      chRoot.position.set(-0.14, 0, 0.72);
+      chRoot.rotation.y = Math.PI;
+      chRoot.parent = parent;
+
+      const chStem = MeshBuilder.CreateCylinder('ws_ch_stem', { height: 0.38, diameter: 0.055, tessellation: 12 }, this.scene);
+      chStem.position.y = 0.22;
+      chStem.material = steelMatShared;
+      chStem.parent = chRoot;
+      chStem.metadata = { furnitureUid: uid, label };
+      out.push(chStem);
+
+      for (let s = 0; s < 5; s++) {
+        const ang = (s / 5) * Math.PI * 2;
+        const spoke = MeshBuilder.CreateBox(`ws_ch_spoke_${s}`, { width: 0.32, height: 0.03, depth: 0.04 }, this.scene);
+        spoke.position.set(Math.cos(ang) * 0.16, 0.055, Math.sin(ang) * 0.16);
+        spoke.rotation.y = -ang;
+        spoke.material = steelMatShared;
+        spoke.parent = chRoot;
+        spoke.metadata = { furnitureUid: uid, label };
+        out.push(spoke);
+      }
+
+      const chSeat = MeshBuilder.CreateBox('ws_ch_seat', { width: 0.52, height: 0.08, depth: 0.50 }, this.scene);
+      chSeat.position.set(0, 0.46, 0);
+      chSeat.material = chairMeshMat;
+      chSeat.parent = chRoot;
+      chSeat.metadata = { furnitureUid: uid, label };
+      this.shadowGen.addShadowCaster(chSeat, false);
+      out.push(chSeat);
+
+      const chBack = MeshBuilder.CreateBox('ws_ch_back', { width: 0.48, height: 0.68, depth: 0.06 }, this.scene);
+      chBack.position.set(0, 0.84, -0.23);
+      chBack.rotation.x = -0.08;
+      chBack.material = chairMeshMat;
+      chBack.parent = chRoot;
+      chBack.metadata = { furnitureUid: uid, label };
+      this.shadowGen.addShadowCaster(chBack, false);
+      out.push(chBack);
+
+      [-0.27, 0.27].forEach((ax, i) => {
+        const arm = MeshBuilder.CreateBox(`ws_ch_arm_${i}`, { width: 0.045, height: 0.22, depth: 0.30 }, this.scene);
+        arm.position.set(ax, 0.59, -0.04);
+        arm.material = gunmetalMat;
+        arm.parent = chRoot;
+        arm.metadata = { furnitureUid: uid, label };
+        out.push(arm);
+      });
     } else if (id === 'aaa_exec_boardroom_table') {
       const leatherMat = makeFlatMat('execLeather', '#272422', 0.42, 0.05);
       const top = MeshBuilder.CreateBox('boardroom_top', { width: 3.8, height: 0.07, depth: 1.45 }, this.scene);
@@ -1315,9 +1832,10 @@ export class AssetMaterialManager {
         { id: 'mid_century_lounge_chair', pos: [-5.4, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
         { id: 'modern_arm_chair_01', pos: [0.3, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
         { id: 'aaa_ripple_curtains', pos: [-3.2, 0.09, 5.72], rot: Math.PI, scale: 1.05, s: 0 },
-        // Kitchen Appliances & Dining (clear of Door 3!)
-        { id: 'aaa_french_door_fridge', pos: [5.85, 0.09, -0.45], rot: 0, scale: 1.0, s: 0 },
-        { id: 'electric_stove', pos: [7.85, 0.09, -0.45], rot: 0, scale: 1.0, s: 0 },
+        // Kitchen Appliances & Dining (Low-Poly Modern Smart Fridge + Smart Washer + Stove — front-facing & 100% unobstructed!)
+        { id: 'modern_smart_fridge', pos: [4.75, 0.09, -0.32], rot: 0, scale: 1.0, s: 0 },
+        { id: 'modern_smart_washer', pos: [3.85, 0.09, -0.34], rot: 0, scale: 1.0, s: 0 },
+        { id: 'electric_stove', pos: [7.85, 0.09, -0.35], rot: 0, scale: 1.0, s: 0 },
         { id: 'vintage_microwave', pos: [5.0, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'aaa_espresso_bar', pos: [6.8, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'vintage_electric_kettle', pos: [6.0, 1.02, 1.85], rot: 0.4, scale: 1.0, s: 0 },
@@ -1340,63 +1858,57 @@ export class AssetMaterialManager {
     } else if (blueprintId === 'steyn-4bed-double-storey') {
       const y1 = storeyHeightM + 0.09;
       list.push(
-        // Ground Floor — Clean architectural layout with OLED TV clear of Door 1 & ZERO blocked doorways!
-        { id: 'aaa_oled_wall_tv', pos: [-1.25, 0.09, -1.15], rot: 0, scale: 0.92, s: 0 },
-        { id: 'sofa_02', pos: [-3.2, 0.09, 3.2], rot: Math.PI, scale: 1.0, s: 0 },
-        { id: 'modern_coffee_table_01', pos: [-3.2, 0.09, 1.75], rot: 0, scale: 1.0, s: 0, tag: 'ds_coffee' },
-        { id: 'classic_laptop', pos: [-3.2, 0.5, 1.75], rot: 0.3, scale: 1.0, s: 0, onTopOf: 'ds_coffee', dx: 0.14, dz: 0.0 },
-        { id: 'mid_century_lounge_chair', pos: [-6.0, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
-        { id: 'modern_arm_chair_01', pos: [-0.4, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
-        { id: 'aaa_ripple_curtains', pos: [-3.5, 0.09, 5.62], rot: Math.PI, scale: 1.02, s: 0 },
-        // Kitchen Appliances & Dining (clear of Door 2!)
-        { id: 'aaa_french_door_fridge', pos: [5.45, 0.09, -0.95], rot: 0, scale: 1.0, s: 0 },
-        { id: 'electric_stove', pos: [7.85, 0.09, -0.92], rot: 0, scale: 1.0, s: 0 },
+        // Ground Floor — Spacious 22m × 15.6m open plan with wide circulation around stairwell (x=1.4..3.2, z=-0.6..4.4)!
+        { id: 'aaa_oled_wall_tv', pos: [-3.4, 0.09, -1.42], rot: 0, scale: 0.96, s: 0 },
+        { id: 'sofa_02', pos: [-4.4, 0.09, 3.2], rot: Math.PI, scale: 1.0, s: 0 },
+        { id: 'modern_coffee_table_01', pos: [-4.4, 0.09, 1.75], rot: 0, scale: 1.0, s: 0, tag: 'ds_coffee' },
+        { id: 'classic_laptop', pos: [-4.4, 0.5, 1.75], rot: 0.3, scale: 1.0, s: 0, onTopOf: 'ds_coffee', dx: 0.14, dz: 0.0 },
+        { id: 'mid_century_lounge_chair', pos: [-7.4, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
+        { id: 'modern_arm_chair_01', pos: [-1.4, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
+        { id: 'aaa_ripple_curtains', pos: [-4.8, 0.09, 6.42], rot: Math.PI, scale: 1.05, s: 0 },
+        // Kitchen Appliances & Dining (Low-Poly Modern Smart Fridge + Smart Washer + Stove — front-facing & 100% unobstructed!)
+        { id: 'modern_smart_fridge', pos: [4.65, 0.09, -0.78], rot: 0, scale: 1.0, s: 0 },
+        { id: 'modern_smart_washer', pos: [3.72, 0.09, -0.82], rot: 0, scale: 1.0, s: 0 },
+        { id: 'electric_stove', pos: [8.4, 0.09, -0.78], rot: 0, scale: 1.0, s: 0 },
         { id: 'vintage_microwave', pos: [5.0, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'aaa_espresso_bar', pos: [6.8, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'vintage_electric_kettle', pos: [6.0, 1.02, 1.85], rot: 0.4, scale: 1.0, s: 0 },
-        { id: 'dining_table', pos: [5.8, 0.09, 3.95], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [4.85, 0.09, 3.45], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [4.85, 0.09, 4.45], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [6.75, 0.09, 3.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'dining_chair_02', pos: [6.75, 0.09, 4.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        // Outdoor Patio: Dining Set + Cantilever Umbrella
-        { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        // L0 Guest Suite (User's Exact Dimanche Bed!) & Executive Study
-        { id: 'dimanche_bed', pos: [-5.2, 0.09, -4.8], rot: 0, scale: 0.92, s: 0 },
-        { id: 'metal_office_desk', pos: [5.2, 0.09, -4.5], rot: 0, scale: 1.0, s: 0, tag: 'ds_desk' },
-        { id: 'dining_chair_02', pos: [5.2, 0.09, -3.6], rot: Math.PI, scale: 1.0, s: 0 },
-        { id: 'classic_laptop', pos: [5.2, 0.8, -4.5], rot: Math.PI, scale: 1.0, s: 0, onTopOf: 'ds_desk', dx: -0.05, dz: 0.02 },
-        { id: 'desk_lamp_arm_01', pos: [5.7, 0.8, -4.6], rot: -0.5, scale: 1.0, s: 0, onTopOf: 'ds_desk', dx: 0.52, dz: -0.18 },
-        // Level 1 Upper Floor (Master Dimanche Bed set cleanly back so L1 Door 1 & Pyjama Lounge Door stay 100% unobstructed!)
-        { id: 'dimanche_bed', pos: [-5.4, y1, 1.85], rot: 0, scale: 1.0, s: 1 },
-        { id: 'aaa_ripple_curtains', pos: [-4.8, y1, 5.42], rot: Math.PI, scale: 0.98, s: 1 },
-        { id: 'sofa_03', pos: [4.8, y1, 2.2], rot: Math.PI * 0.5, scale: 1.0, s: 1 },
-        { id: 'modern_coffee_table_01', pos: [6.4, y1, 2.2], rot: Math.PI * 0.5, scale: 0.92, s: 1 },
-        { id: 'aaa_oled_wall_tv', pos: [8.55, y1, 2.2], rot: -Math.PI * 0.5, scale: 0.9, s: 1 },
-        { id: 'dimanche_bed', pos: [-4.5, y1, -4.8], rot: 0, scale: 0.92, s: 1 },
-        { id: 'dimanche_bed', pos: [4.5, y1, -4.8], rot: 0, scale: 0.92, s: 1 }
+        { id: 'dining_table', pos: [7.6, 0.09, 4.4], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.65, 0.09, 3.9], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [6.65, 0.09, 4.9], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [8.55, 0.09, 3.9], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        { id: 'dining_chair_02', pos: [8.55, 0.09, 4.9], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
+        // Outdoor Patio: Dining Set + Real-Metal Cantilever Umbrella
+        { id: 'outdoor_table_chair_set_01', pos: [4.8, 0.03, 9.0], rot: 0, scale: 1.0, s: 0 },
+        { id: 'aaa_cantilever_umbrella', pos: [4.8, 0.03, 9.0], rot: 0, scale: 1.0, s: 0 },
+        // L0 Guest Suite & Executive Home Office Workspace
+        { id: 'dimanche_bed', pos: [-6.4, 0.09, -5.2], rot: 0, scale: 0.96, s: 0 },
+        { id: 'aaa_executive_office_workspace', pos: [6.2, 0.09, -5.2], rot: 0, scale: 1.0, s: 0 },
+        // Level 1 Upper Floor (spacious Pyjama Lounge + Master Suite with wide stair gallery!)
+        { id: 'dimanche_bed', pos: [-6.4, y1, 2.2], rot: 0, scale: 1.0, s: 1 },
+        { id: 'aaa_ripple_curtains', pos: [-5.8, y1, 6.42], rot: Math.PI, scale: 1.02, s: 1 },
+        { id: 'sofa_03', pos: [6.2, y1, 2.4], rot: Math.PI * 0.5, scale: 1.0, s: 1 },
+        { id: 'modern_coffee_table_01', pos: [7.8, y1, 2.4], rot: Math.PI * 0.5, scale: 0.92, s: 1 },
+        { id: 'aaa_oled_wall_tv', pos: [10.45, y1, 2.4], rot: -Math.PI * 0.5, scale: 0.9, s: 1 },
+        { id: 'dimanche_bed', pos: [-5.6, y1, -5.2], rot: 0, scale: 0.95, s: 1 },
+        { id: 'dimanche_bed', pos: [5.6, y1, -5.2], rot: 0, scale: 0.95, s: 1 }
       );
     } else if (blueprintId === 'metropolis-corporate-4storey') {
       const y1 = storeyHeightM + 0.09;
       const y2 = storeyHeightM * 2 + 0.09;
       const y3 = storeyHeightM * 3 + 0.09;
       list.push(
-        // L0 Atrium Lobby — Corporate Lounge + Video Wall (Ref Render)
+        // L0 Atrium Lobby — Corporate Lounge + Video Wall (Elevator shafts & Stairwell 100% clear!)
         { id: 'sofa_02', pos: [-6.5, 0.09, 2.6], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'coffee_table_round_01', pos: [-4.6, 0.09, 2.6], rot: 0, scale: 1.0, s: 0 },
         { id: 'mid_century_lounge_chair', pos: [-2.8, 0.09, 2.6], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        { id: 'aaa_corporate_videowall', pos: [-4.5, 0.09, -5.85], rot: 0, scale: 1.0, s: 0 },
-        // L1 Collaborative Tech Studio + Espresso Bar
-        { id: 'metal_office_desk', pos: [-6.8, y1, 1.8], rot: 0, scale: 1.0, s: 1, tag: 'c1_deskA' },
-        { id: 'classic_laptop', pos: [-6.8, y1 + 0.78, 1.8], rot: Math.PI, scale: 1.0, s: 1, onTopOf: 'c1_deskA', dx: -0.05, dz: 0.0 },
-        { id: 'desk_lamp_arm_01', pos: [-6.3, y1 + 0.78, 1.6], rot: -0.5, scale: 1.0, s: 1, onTopOf: 'c1_deskA', dx: 0.52, dz: -0.18 },
-        { id: 'dining_chair_02', pos: [-6.8, y1, 2.7], rot: Math.PI, scale: 1.0, s: 1 },
-        { id: 'metal_office_desk', pos: [-2.4, y1, 1.8], rot: 0, scale: 1.0, s: 1, tag: 'c1_deskB' },
-        { id: 'classic_laptop', pos: [-2.4, y1 + 0.78, 1.8], rot: Math.PI, scale: 1.0, s: 1, onTopOf: 'c1_deskB', dx: -0.05, dz: 0.0 },
-        { id: 'dining_chair_02', pos: [-2.4, y1, 2.7], rot: Math.PI, scale: 1.0, s: 1 },
-        { id: 'steel_frame_shelves_01', pos: [7.2, y1, -5.2], rot: 0, scale: 1.0, s: 1 },
-        // L2 Executive Boardrooms & Video Wall
+        { id: 'aaa_corporate_videowall', pos: [-4.8, 0.09, -5.85], rot: 0, scale: 1.0, s: 0 },
+        // L1 Collaborative Tech Studio + Private Personal Executive Office (ZERO bookshelf in elevator!)
+        { id: 'aaa_executive_office_workspace', pos: [-7.2, y1, 2.0], rot: 0, scale: 1.0, s: 1 },
+        { id: 'aaa_executive_office_workspace', pos: [-2.4, y1, 2.0], rot: 0, scale: 1.0, s: 1 },
+        { id: 'steel_frame_shelves_01', pos: [-9.8, y1, -4.8], rot: Math.PI * 0.5, scale: 1.0, s: 1 },
+        { id: 'aaa_executive_office_workspace', pos: [5.4, y1, 4.9], rot: Math.PI, scale: 0.96, s: 1 },
+        // L2 Executive Boardrooms + Private Personal Executive Office
         { id: 'dining_table', pos: [-4.5, y2, 1.0], rot: 0, scale: 1.35, s: 2 },
         { id: 'dining_chair_02', pos: [-5.5, y2, 2.05], rot: Math.PI, scale: 1.0, s: 2 },
         { id: 'dining_chair_02', pos: [-4.5, y2, 2.05], rot: Math.PI, scale: 1.0, s: 2 },
@@ -1405,13 +1917,13 @@ export class AssetMaterialManager {
         { id: 'dining_chair_02', pos: [-4.5, y2, -0.05], rot: 0, scale: 1.0, s: 2 },
         { id: 'dining_chair_02', pos: [-3.5, y2, -0.05], rot: 0, scale: 1.0, s: 2 },
         { id: 'aaa_corporate_videowall', pos: [-4.5, y2, -5.85], rot: 0, scale: 1.05, s: 2 },
-        // L3 Penthouse C-Suite & Sky Lounge
-        { id: 'metal_office_desk', pos: [-5.5, y3, -1.5], rot: 0, scale: 1.08, s: 3, tag: 'c3_desk' },
-        { id: 'classic_laptop', pos: [-5.5, y3 + 0.8, -1.5], rot: Math.PI, scale: 1.0, s: 3, onTopOf: 'c3_desk', dx: -0.05, dz: 0.0 },
-        { id: 'dining_chair_02', pos: [-5.5, y3, -0.6], rot: Math.PI, scale: 1.0, s: 3 },
-        { id: 'sofa_02', pos: [6.5, y3, 1.8], rot: Math.PI * 0.5, scale: 1.0, s: 3 },
-        { id: 'modern_coffee_table_01', pos: [8.1, y3, 1.8], rot: Math.PI * 0.5, scale: 0.95, s: 3 },
-        { id: 'aaa_oled_wall_tv', pos: [10.45, y3, 1.8], rot: -Math.PI * 0.5, scale: 0.95, s: 3 }
+        { id: 'aaa_executive_office_workspace', pos: [5.4, y2, 4.9], rot: Math.PI, scale: 0.96, s: 2 },
+        // L3 Penthouse C-Suite & Sky Lounge (100% clear of Elevator & Stairwell!)
+        { id: 'aaa_executive_office_workspace', pos: [-6.4, y3, -2.4], rot: 0, scale: 1.05, s: 3 },
+        { id: 'aaa_executive_office_workspace', pos: [5.4, y3, 4.9], rot: Math.PI, scale: 0.98, s: 3 },
+        { id: 'sofa_02', pos: [-6.2, y3, 3.8], rot: Math.PI, scale: 1.0, s: 3 },
+        { id: 'modern_coffee_table_01', pos: [-6.2, y3, 2.3], rot: 0, scale: 0.95, s: 3 },
+        { id: 'aaa_oled_wall_tv', pos: [-1.4, y3, -5.85], rot: 0, scale: 0.98, s: 3 }
       );
     }
 

@@ -181,6 +181,10 @@ class ArchvizStudioProApp {
   private lastInteriorShadowStorey = 0;
   private lastFpsDomUpdate = 0;
   private lastDoorPillHtml = '';
+  private lastTvPillHtml = '';
+  private globalAudioMuted = false;
+  private floorPieOpen = false;
+  private activeFloorPieMatId = 'travertine_marble';
   private solidObstacleCache: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
   private solidObstacleCacheTime = 0;
 
@@ -286,6 +290,16 @@ class ArchvizStudioProApp {
           this.toast(`🚪 ${opened ? 'Opened' : 'Closed'} ${nearest.label}`);
         } else {
           this.toast('Walk closer to any interior or sliding glass door to open/close it');
+        }
+      },
+      onInteractTv: (pos) => {
+        const nearTv = this.matMgr.getNearestTv(pos, 5.5);
+        if (nearTv) {
+          const isOn = this.matMgr.toggleTv(nearTv);
+          this.charController.getAudioEngine().playTvPowerSound(isOn);
+          this.toast(`📺 ${nearTv.label}: Turned ${isOn ? 'ON' : 'OFF'}`);
+        } else {
+          this.toast('Walk closer to any OLED TV or Boardroom Screen and press [E] / [X] to toggle it');
         }
       },
       onToggleLights: () => this.toggleWalkthroughLights(),
@@ -1222,6 +1236,7 @@ class ArchvizStudioProApp {
     this.syncInteriorFloorShadows();
     this.charController.setSiteBounds(design.widthM, design.depthM);
     this.charController.setStairZones(this.activeResult.stairZones);
+    this.charController.setPoolWaterBounds(this.activeResult.poolWaterBounds);
     this.elevatorCtrl.setRig(this.activeResult.interactiveElevator);
 
     this.renderStoreyControls();
@@ -3166,6 +3181,18 @@ class ArchvizStudioProApp {
         }
       }
 
+      // Clicking directly on an Interactive OLED TV screen toggles it ON/OFF with authentic relay & chime sound!
+      const tvUid = pick.pickedMesh.metadata?.interactiveTvUid as string | undefined;
+      if (tvUid) {
+        const tv = this.matMgr.interactiveTvs.find((t) => t.uid === tvUid);
+        if (tv) {
+          const isOn = this.matMgr.toggleTv(tv);
+          this.charController.getAudioEngine().playTvPowerSound(isOn);
+          this.toast(`📺 ${tv.label}: Turned ${isOn ? 'ON' : 'OFF'}`);
+          return;
+        }
+      }
+
       if (this.measureMode) {
         if (!this.measureStart) {
           this.measureStart = pick.pickedPoint.clone();
@@ -3195,23 +3222,42 @@ class ArchvizStudioProApp {
         cur = cur.parent;
       }
 
+      const hadSelection = Boolean(this.selectedIesLight || this.selectedFurniture || this.selectedNode);
+
       if (iesUid) {
         const l = this.iesSystem.placedLights.find((x) => x.uid === iesUid) || null;
+        if (l && this.selectedIesLight === l) {
+          this.clearSelection();
+          return;
+        }
         this.selectIesLight(l);
         return;
       }
 
       if (furnUid) {
         const item = this.matMgr.placedModels.find((f) => f.uid === furnUid) || null;
+        if (item && this.selectedFurniture === item) {
+          this.clearSelection();
+          return;
+        }
         this.selectFurnitureItem(item);
         return;
       }
 
       const lname = pick.pickedMesh.name.toLowerCase();
-      if (!lname.includes('skybox') && !lname.includes('gizmo') && !lname.includes('measureline')) {
-        this.selectArchMesh(pick.pickedMesh);
-      } else {
+      // One-Click-Off Object Deselect across ALL scenes: clicking empty sky, clouds, outer backdrop lawn while something
+      // is selected, OR re-clicking the currently selected mesh cleanly deselects in 1 click!
+      if (
+        lname.includes('skybox') ||
+        lname.includes('cloud') ||
+        lname.includes('gizmo') ||
+        lname.includes('measureline') ||
+        (hadSelection && lname.includes('site_aaa_estate_lawn')) ||
+        (this.selectedNode && this.selectedNode === pick.pickedMesh)
+      ) {
         this.clearSelection();
+      } else {
+        this.selectArchMesh(pick.pickedMesh);
       }
     });
   }
@@ -3265,6 +3311,10 @@ class ArchvizStudioProApp {
         }
       }
       if (key === 'escape') {
+        if (this.floorPieOpen) {
+          this.setFloorPieOpen(false);
+          return;
+        }
         const ctrlModal = document.getElementById('controlsModal');
         if (ctrlModal && !ctrlModal.classList.contains('hidden')) {
           ctrlModal.classList.add('hidden');
@@ -3280,6 +3330,11 @@ class ArchvizStudioProApp {
           this.toast('Returned to 3D Studio Editor');
           return;
         }
+      }
+      if (key === 'g' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.setFloorPieOpen(!this.floorPieOpen);
+        return;
       }
       if (key === 'escape' && this.surfacePlacer.isPlacing()) {
         this.surfacePlacer.cancel();
@@ -3310,6 +3365,16 @@ class ArchvizStudioProApp {
           this.toast('Walk closer to any interior or sliding glass door and press [Z] to open/close it');
         }
         return;
+      }
+      if (key === 'e' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+        const nearTv = this.matMgr.getNearestTv(this.walkCam.position, 5.5);
+        if (nearTv) {
+          e.preventDefault();
+          const isOn = this.matMgr.toggleTv(nearTv);
+          this.charController.getAudioEngine().playTvPowerSound(isOn);
+          this.toast(`📺 ${nearTv.label}: Turned ${isOn ? 'ON' : 'OFF'}`);
+          return;
+        }
       }
       if (key === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -3481,6 +3546,27 @@ class ArchvizStudioProApp {
           doorPill.innerHTML = nextHtml;
         } else {
           doorPill.classList.add('hidden');
+        }
+      }
+    }
+
+    const tvPill = document.getElementById('tvPromptPill');
+    if (tvPill) {
+      let nextTvHtml = '';
+      if (this.charController.active || this.scene.activeCamera === this.walkCam) {
+        const probePos = this.charController.active ? this.charController.position : this.walkCam.position;
+        const nearTv = this.matMgr.getNearestTv(probePos, 4.8);
+        if (nearTv) {
+          nextTvHtml = `📺 Press <strong>[E]</strong>${this.charController.active ? ' / <strong>[X]</strong>' : ''} to Turn ${nearTv.label} <strong>${nearTv.isOn ? 'OFF' : 'ON'}</strong>`;
+        }
+      }
+      if (nextTvHtml !== this.lastTvPillHtml) {
+        this.lastTvPillHtml = nextTvHtml;
+        if (nextTvHtml) {
+          tvPill.classList.remove('hidden');
+          tvPill.innerHTML = nextTvHtml;
+        } else {
+          tvPill.classList.add('hidden');
         }
       }
     }
@@ -4016,18 +4102,19 @@ class ArchvizStudioProApp {
       });
     });
 
-    // Exterior Foliage & Wind System (Optional 1-click populate or clear — excluded by default!)
+    // Exterior Trees & Wind System (ONLY architectural trees — strictly excludes buildings, garage, patio & pool!)
     document.getElementById('btnPopulateFoliage')?.addEventListener('click', async () => {
-      this.toast('Populating Photogrammetry Estate Trees, Bushes & South African Flowers...');
+      this.toast('Populating Architectural Estate Trees (clear of buildings & garage)...');
       await this.foliageSystem.populateAroundFootprint(
         this.activeDesign.widthM,
         this.activeDesign.depthM,
-        this.activeDesign.hasPool
+        this.activeDesign.hasPool,
+        Boolean(this.activeDesign.hasGarage)
       );
       this.sunRig.applyActiveShadingToMeshes(this.foliageSystem.root.getChildMeshes());
       (document.getElementById('togFoliage') as HTMLInputElement).checked = true;
       this.foliageSystem.setVisible(true);
-      this.toast('Estate Landscaping Populated with Crisp Foliage Shadows & Wind!');
+      this.toast('Estate Trees Populated with Crisp Alpha-Clipped Leaves & Wind!');
     });
     document.getElementById('btnClearFoliage')?.addEventListener('click', () => {
       this.foliageSystem.clear();
@@ -4351,6 +4438,190 @@ class ArchvizStudioProApp {
     bindRange('slExp', 'valExp', (v) => `${v.toFixed(2)} EV`, (v) => {
       this.sunRig.setExposureEV(v);
     });
+
+    // Architectural Glass Fake HDRI Reflections Exposed Controls (Zero-Cost PBR Mirror!)
+    bindRange('slGlassReflect', 'valGlassReflect', (v) => `${v.toFixed(1)}×`, (v) => {
+      this.bpGen.setGlassSettings({ reflectivity: v });
+    });
+    bindRange('slGlassOpacity', 'valGlassOpacity', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.bpGen.setGlassSettings({ opacity: v });
+    });
+    bindRange('slGlassMetallic', 'valGlassMetallic', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.bpGen.setGlassSettings({ metallic: v });
+    });
+
+    // Always-On-Screen In-Game Audio ON/OFF Button (Synced in Editor Top Bar AND Game View Top Bar!)
+    const syncAudioButtons = () => {
+      const label = this.globalAudioMuted ? '🔇 Audio: OFF' : '🔊 Audio: ON';
+      for (const id of ['btnGlobalAudioToggle', 'btnGameAudioToggle']) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.textContent = label;
+          el.classList.toggle('active', !this.globalAudioMuted);
+        }
+      }
+    };
+    const toggleGlobalAudio = () => {
+      this.globalAudioMuted = !this.globalAudioMuted;
+      this.charController.getAudioEngine().setMuted(this.globalAudioMuted);
+      syncAudioButtons();
+      this.toast(this.globalAudioMuted ? '🔇 In-Game Audio Muted' : '🔊 In-Game Audio Enabled');
+    };
+    document.getElementById('btnGlobalAudioToggle')?.addEventListener('click', toggleGlobalAudio);
+    document.getElementById('btnGameAudioToggle')?.addEventListener('click', toggleGlobalAudio);
+    syncAudioButtons();
+
+    // Trending Circular Pie-Chart Interior Floor Material Wheel (Available on ALL Example Properties!)
+    this.buildFloorPieWheel();
+    document.getElementById('btnOpenFloorPie')?.addEventListener('click', () => this.setFloorPieOpen(!this.floorPieOpen));
+    document.getElementById('btnGameFloorPie')?.addEventListener('click', () => this.setFloorPieOpen(!this.floorPieOpen));
+    document.getElementById('btnCloseFloorPie')?.addEventListener('click', () => this.setFloorPieOpen(false));
+    document.getElementById('floorPieOverlay')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.setFloorPieOpen(false);
+    });
+  }
+
+  private setFloorPieOpen(open: boolean): void {
+    this.floorPieOpen = open;
+    const el = document.getElementById('floorPieOverlay');
+    if (el) el.classList.toggle('hidden', !open);
+    if (open) {
+      this.highlightActiveFloorPieSlice();
+    }
+  }
+
+  private highlightActiveFloorPieSlice(): void {
+    document.querySelectorAll<SVGGElement>('.floor-pie-wedge').forEach((g) => {
+      g.classList.toggle('active', g.dataset.matid === this.activeFloorPieMatId);
+    });
+  }
+
+  /** Builds a sleek 6-slice interactive SVG Circular Pie-Chart Interior Floor Material Selector! */
+  private buildFloorPieWheel(): void {
+    const host = document.getElementById('floorPieWheelHost');
+    if (!host) return;
+    const slices: Array<{ id: string; label: string; short: string; color: string; textDark?: boolean }> = [
+      { id: 'travertine_marble', label: 'Calacatta White Porcelain Tile', short: 'White Tile', color: '#f1f0ec', textDark: true },
+      { id: 'oak_floor', label: 'Natural Oak Parquet', short: 'Oak Wood', color: '#b48a62' },
+      { id: 'arch_concrete', label: 'Fair-Faced Architectural Concrete', short: 'Concrete', color: '#8f9398' },
+      { id: 'charcoal_slate', label: 'Monolith Charcoal Slate', short: 'Dark Slate', color: '#333942' },
+      { id: 'sandstone_cladding', label: 'Honed Highveld Sandstone', short: 'Sandstone', color: '#c8b28e', textDark: true },
+      { id: 'exterior_deck_wood', label: 'Warm Teak Timber Flooring', short: 'Teak Wood', color: '#7d5b3b' },
+    ];
+
+    const cx = 166;
+    const cy = 166;
+    const rOuter = 148;
+    const rInner = 48;
+    const n = slices.length;
+    const step = (Math.PI * 2) / n;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 332 332');
+    svg.setAttribute('class', 'floor-pie-svg');
+
+    slices.forEach((sl, idx) => {
+      const a0 = -Math.PI * 0.5 + idx * step + 0.028;
+      const a1 = -Math.PI * 0.5 + (idx + 1) * step - 0.028;
+      const aMid = (a0 + a1) * 0.5;
+
+      const x0o = cx + Math.cos(a0) * rOuter;
+      const y0o = cy + Math.sin(a0) * rOuter;
+      const x1o = cx + Math.cos(a1) * rOuter;
+      const y1o = cy + Math.sin(a1) * rOuter;
+      const x1i = cx + Math.cos(a1) * rInner;
+      const y1i = cy + Math.sin(a1) * rInner;
+      const x0i = cx + Math.cos(a0) * rInner;
+      const y0i = cy + Math.sin(a0) * rInner;
+
+      const d = [
+        `M ${x0o.toFixed(1)} ${y0o.toFixed(1)}`,
+        `A ${rOuter} ${rOuter} 0 0 1 ${x1o.toFixed(1)} ${y1o.toFixed(1)}`,
+        `L ${x1i.toFixed(1)} ${y1i.toFixed(1)}`,
+        `A ${rInner} ${rInner} 0 0 0 ${x0i.toFixed(1)} ${y0i.toFixed(1)}`,
+        'Z',
+      ].join(' ');
+
+      const g = document.createElementNS(svgNS, 'g');
+      g.setAttribute('class', `floor-pie-wedge${sl.id === this.activeFloorPieMatId ? ' active' : ''}`);
+      g.dataset.matid = sl.id;
+
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', sl.color);
+      path.setAttribute('stroke', 'rgba(15, 23, 42, 0.85)');
+      path.setAttribute('stroke-width', '2');
+      g.appendChild(path);
+
+      const lx = cx + Math.cos(aMid) * ((rOuter + rInner) * 0.52);
+      const ly = cy + Math.sin(aMid) * ((rOuter + rInner) * 0.52);
+      const text = document.createElementNS(svgNS, 'text');
+      text.setAttribute('x', lx.toFixed(1));
+      text.setAttribute('y', ly.toFixed(1));
+      text.setAttribute('text-anchor', 'middle');
+      text.setAttribute('dominant-baseline', 'middle');
+      text.setAttribute('fill', sl.textDark ? '#0f172a' : '#f8fafc');
+      text.setAttribute('font-size', '11.5');
+      text.setAttribute('font-weight', '700');
+      text.setAttribute('pointer-events', 'none');
+      text.textContent = sl.short;
+      g.appendChild(text);
+
+      g.addEventListener('mouseenter', () => {
+        const lbl = document.getElementById('floorPieActiveName');
+        if (lbl) lbl.textContent = sl.label;
+      });
+      g.addEventListener('click', () => {
+        this.applyInteriorFloorMaterial(sl.id, sl.label);
+      });
+      svg.appendChild(g);
+    });
+
+    // Center hub badge
+    const hub = document.createElementNS(svgNS, 'circle');
+    hub.setAttribute('cx', String(cx));
+    hub.setAttribute('cy', String(cy));
+    hub.setAttribute('r', String(rInner - 4));
+    hub.setAttribute('fill', '#0b1220');
+    hub.setAttribute('stroke', 'rgba(56, 189, 248, 0.6)');
+    hub.setAttribute('stroke-width', '2');
+    svg.appendChild(hub);
+
+    const hubTxt = document.createElementNS(svgNS, 'text');
+    hubTxt.setAttribute('x', String(cx));
+    hubTxt.setAttribute('y', String(cy));
+    hubTxt.setAttribute('text-anchor', 'middle');
+    hubTxt.setAttribute('dominant-baseline', 'middle');
+    hubTxt.setAttribute('fill', '#7dd3fc');
+    hubTxt.setAttribute('font-size', '11');
+    hubTxt.setAttribute('font-weight', '800');
+    hubTxt.textContent = 'FLOORS';
+    svg.appendChild(hubTxt);
+
+    host.innerHTML = '';
+    host.appendChild(svg);
+  }
+
+  /** Live-swaps ALL interior room floor slabs across the active property in 1 click! */
+  private applyInteriorFloorMaterial(matId: string, label: string): void {
+    this.activeFloorPieMatId = matId;
+    let swapped = 0;
+    for (const m of this.scene.meshes) {
+      if (!m || m.isDisposed()) continue;
+      if (m.metadata?.archType === 'floor' && m.metadata?.roomId) {
+        this.matMgr.applyMaterialToMesh(m, matId);
+        swapped++;
+      }
+    }
+    for (const room of this.activeDesign.rooms) {
+      room.floorMaterial = matId;
+    }
+    const lbl = document.getElementById('floorPieActiveName');
+    if (lbl) lbl.textContent = `✓ ${label}`;
+    this.highlightActiveFloorPieSlice();
+    this.recordUndoState();
+    this.toast(`🎨 Applied ${label} to ${swapped} interior floor surfaces!`);
   }
 
   private activateLeftTab(tabName: string): void {

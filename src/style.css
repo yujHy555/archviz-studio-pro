@@ -2684,3 +2684,128 @@ body.game-view-mode #renderCanvas {
   color: #94a3b8;
   text-align: center;
 }
+
+/* CHARACTER SELECTOR SLOW-ROTATE CHECKBOX PILL */
+.char-rotate-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.char-rotate-check input[type='checkbox'] {
+  accent-color: #38bdf8;
+  cursor: pointer;
+  margin: 0;
+}
+
+/* INTERACTIVE TV TOGGLE PROMPT PILL */
+.tv-prompt-pill {
+  position: absolute;
+  bottom: 132px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(10, 18, 32, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+}
+.tv-prompt-pill.hidden {
+  display: none;
+}
+
+/* TRENDING CIRCULAR PIE-CHART INTERIOR FLOOR MATERIAL WHEEL */
+.floor-pie-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 11, 20, 0.45);
+  backdrop-filter: blur(6px);
+  animation: pieFadeIn 0.16s ease-out;
+}
+.floor-pie-overlay.hidden {
+  display: none;
+}
+@keyframes pieFadeIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+.floor-pie-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 22px 16px;
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(13, 21, 36, 0.94), rgba(8, 13, 24, 0.96));
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+}
+.floor-pie-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #7dd3fc;
+}
+.floor-pie-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 3px;
+  margin-bottom: 10px;
+}
+.floor-pie-host {
+  width: 340px;
+  height: 340px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.floor-pie-svg {
+  width: 332px;
+  height: 332px;
+  overflow: visible;
+  filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.55));
+}
+.floor-pie-wedge {
+  cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), filter 0.16s ease;
+  transform-origin: 166px 166px;
+}
+.floor-pie-wedge:hover {
+  transform: scale(1.055);
+  filter: brightness(1.14);
+}
+.floor-pie-wedge.active path {
+  stroke: #38bdf8;
+  stroke-width: 3.5;
+}
+.floor-pie-active {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: 0.02em;
+}
+
+/* CLEAN HEADER & CHARACTER NAV GIZMO SPACING */
+.brand-titles {
+  max-width: 150px;
+  overflow: hidden;
+}
+.brand-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.char-nav-gizmo {
+  top: 44px !important;
+}

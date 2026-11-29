@@ -714,4 +714,62 @@ export class FootstepAudioEngine {
     playBeat();
     this.muzakTimer = window.setInterval(playBeat, 440);
   }
+
+  /** Master Global Audio Mute/Unmute (instantly silences footsteps, doors, TVs, elevator motor & music!). */
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (muted) {
+      if (this.muzakAudioEl && !this.muzakAudioEl.paused) {
+        this.muzakAudioEl.pause();
+      }
+      if (this.motorGain && this.ctx) {
+        this.motorGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+      }
+      if (this.muzakMaster && this.ctx) {
+        this.muzakMaster.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+      }
+    } else if (this.muzakPlaying && this.muzakAudioEl) {
+      this.muzakAudioEl.volume = Math.min(0.45, Math.max(0.18, this.volume * 0.72));
+      void this.muzakAudioEl.play().catch(() => {});
+    }
+  }
+
+  /** Crisp 4K Smart OLED TV power relay click + warm harmonic startup/shutdown chime. */
+  public playTvPowerSound(turningOn: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = this.volume * 0.85;
+
+    // Subtle internal power-supply relay click
+    const click = ctx.createOscillator();
+    click.type = 'square';
+    click.frequency.setValueAtTime(turningOn ? 1850 : 1240, now);
+    click.frequency.exponentialRampToValueAtTime(420, now + 0.018);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.0005, now);
+    cg.gain.linearRampToValueAtTime(vol * 0.16, now + 0.002);
+    cg.gain.exponentialRampToValueAtTime(0.0005, now + 0.022);
+    click.connect(cg);
+    cg.connect(ctx.destination);
+    click.start(now);
+    click.stop(now + 0.026);
+
+    // Warm ascending (ON) or soft descending (OFF) OLED chime
+    const notes = turningOn ? [523.25, 659.25, 783.99] : [659.25, 440.0];
+    notes.forEach((hz, idx) => {
+      const t0 = now + 0.02 + idx * 0.075;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t0);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(vol * 0.24, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.28);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.30);
+    });
+  }
 }

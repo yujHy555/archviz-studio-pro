@@ -139,8 +139,10 @@ export class ExteriorFoliageSystem {
     mat.bumpTexture.level = 0.55;
 
     mat.metallic = 0.0;
-    mat.roughness = 0.91;
-    mat.environmentIntensity = 0.45;
+    mat.roughness = 0.98;
+    mat.metallicF0Factor = 0.02;
+    mat.environmentIntensity = 0.28;
+    mat.directIntensity = 0.92;
     return mat;
   }
 
@@ -182,24 +184,25 @@ export class ExteriorFoliageSystem {
   }
 
   /**
-   * Populates the perimeter around any Residential or Corporate building with REAL
-   * baked-texture Poly Haven Trees (Johannesburg Jacaranda, Canopy Trees), South African Bushes,
-   * Garden Ferns, and Flowering Gazanias with live Wind Sway!
+   * Populates ONLY architectural TREES (NO ferns, NO flowers, NO ground plants!) strictly OUTSIDE
+   * the full building + double-garage + pool + driveway exclusion zone so trees NEVER clip through structures!
    */
-  public async populateAroundFootprint(widthM: number, depthM: number, hasPool: boolean): Promise<void> {
+  public async populateAroundFootprint(widthM: number, depthM: number, hasPool: boolean, hasGarage = false): Promise<void> {
     this.clear();
 
     const halfW = widthM * 0.5;
     const halfD = depthM * 0.5;
+    // Strict no-tree exclusion footprint covering house, east double garage wing (+7m), north patio+pool (+11.5m) & driveway (-8.5m)!
+    const exclMinX = -halfW - 4.8;
+    const exclMaxX = halfW + (hasGarage ? 11.4 : 4.8);
+    const exclMinZ = -halfD - (hasGarage ? 9.2 : 4.8);
+    const exclMaxZ = halfD + (hasPool ? 12.2 : 4.8);
 
-    // Preload Draco-optimized real photogrammetry tree, bush & flower AssetContainers in parallel
-    const [jacaranda, canopyTree, smallTree, bush, fern, flower] = await Promise.all([
+    // Preload ONLY real photogrammetry architectural TREES (no plants/ferns/flowers!)
+    const [jacaranda, canopyTree, smallTree] = await Promise.all([
       this.getAssetContainer('jacaranda_tree', 'jacaranda_tree_opt.glb'),
       this.getAssetContainer('island_tree_01', 'island_tree_01_opt.glb'),
       this.getAssetContainer('tree_small_02', 'tree_small_02_opt.glb'),
-      this.getAssetContainer('searsia_lucida', 'searsia_lucida_opt.glb'),
-      this.getAssetContainer('fern_02', 'fern_02_1k.gltf'),
-      this.getAssetContainer('flower_gazania', 'flower_gazania_1k.gltf'),
     ]);
 
     const spawnInstance = (
@@ -213,8 +216,11 @@ export class ExteriorFoliageSystem {
       castShadow = true
     ) => {
       if (!container) return;
+      // Guarantee zero trees ever spawn inside or touching the building/garage/pool exclusion rectangle!
+      if (x > exclMinX && x < exclMaxX && z > exclMinZ && z < exclMaxZ) return;
+
       const inst = container.instantiateModelsToScene(undefined, false, { doNotInstantiate: false });
-      const holder = new TransformNode(`FoliageInst_${Math.round(phase * 100)}`, this.scene);
+      const holder = new TransformNode(`TreeInst_${Math.round(phase * 100)}`, this.scene);
       holder.parent = this.root;
 
       for (const rn of inst.rootNodes) {
@@ -225,14 +231,13 @@ export class ExteriorFoliageSystem {
       holder.computeWorldMatrix(true);
 
       const bounds = holder.getHierarchyBoundingVectors(true);
-      // Plant firmly into the lawn at Y = -0.20m (zero floating!)
       holder.position.set(x, -0.22 - bounds.min.y, z);
 
       for (const m of holder.getChildMeshes()) {
         m.receiveShadows = true;
         m.isPickable = false;
-        if (castShadow) {
-          this.shadowGen.addShadowCaster(m, true);
+        if (castShadow && m.getTotalVertices() > 0) {
+          this.shadowGen.addShadowCaster(m, false);
         }
       }
 
@@ -241,52 +246,25 @@ export class ExteriorFoliageSystem {
       }
     };
 
-    // 1. Hero Real Photogrammetry Trees around perimeter (Johannesburg Jacarandas + Lush Canopy Trees!)
+    // Scenic Architectural Estate Tree Ring (strictly outside building/garage/pool clearance!)
+    const westX = exclMinX - 3.6;
+    const eastX = exclMaxX + 3.6;
+    const southZ = exclMinZ - 3.4;
+    const northZ = exclMaxZ + 3.8;
     const treePlacements: Array<[AssetContainer | null, number, number, number, number]> = [
-      [jacaranda, -halfW - 6.8, halfD + 5.8, 1.15, 0.4],
-      [canopyTree, -halfW - 7.8, -1.5, 1.0, 1.8],
-      [jacaranda, -halfW - 6.2, -halfD - 5.8, 1.25, 2.7],
-      [canopyTree, halfW + 7.2, halfD + 5.5, 1.1, 0.9],
-      [smallTree, halfW + 7.8, -1.8, 1.35, 3.6],
-      [jacaranda, halfW + 6.4, -halfD - 5.4, 1.18, 4.5],
-      [smallTree, -5.0, -halfD - 6.8, 1.3, 1.2],
-      [canopyTree, 6.2, -halfD - 7.2, 1.05, 5.1],
+      [jacaranda, westX, northZ - 1.2, 1.18, 0.4],
+      [canopyTree, westX - 1.8, 1.5, 1.04, 1.8],
+      [jacaranda, westX, southZ + 1.0, 1.24, 2.7],
+      [canopyTree, eastX, northZ - 1.5, 1.12, 0.9],
+      [smallTree, eastX + 1.4, 2.2, 1.32, 3.6],
+      [jacaranda, eastX, southZ + 1.2, 1.16, 4.5],
+      [smallTree, -halfW * 0.55, southZ - 1.5, 1.28, 1.2],
+      [canopyTree, halfW * 0.45, southZ - 1.8, 1.08, 5.1],
+      [jacaranda, -halfW * 0.65, northZ + 2.2, 1.14, 2.1],
+      [smallTree, halfW * 0.6, northZ + 2.0, 1.22, 4.0],
     ];
     treePlacements.forEach(([c, x, z, sc, rot], idx) => {
-      spawnInstance(c, x, z, sc, rot, 0.016, idx * 1.17, true);
-    });
-
-    // 2. Real South African Searsia Bushes & Lush Ferns framing pool deck & walkways
-    const bushSpots: Array<[AssetContainer | null, number, number, number, number]> = [
-      [bush, -halfW - 3.2, halfD + 1.8, 0.95, 0.2],
-      [fern, -halfW - 3.4, halfD + 4.0, 1.8, 1.1],
-      [bush, halfW + 3.2, halfD + 1.6, 0.9, 2.3],
-      [fern, halfW + 3.4, halfD + 3.8, 1.9, 0.6],
-      [bush, -halfW - 3.0, -4.5, 1.0, 1.7],
-      [bush, halfW + 3.1, -4.8, 0.95, 3.1],
-      [fern, 5.5, hasPool ? 11.4 : halfD + 3.2, 1.8, 2.4],
-      [bush, 7.6, hasPool ? 11.8 : halfD + 3.2, 0.85, 0.9],
-      [fern, -9.5, hasPool ? 11.8 : halfD + 3.2, 1.9, 4.0],
-      [bush, 0.0, -halfD - 3.4, 1.05, 1.5],
-    ];
-    bushSpots.forEach(([c, x, z, sc, rot], idx) => {
-      spawnInstance(c, x, z, sc, rot, 0.022, idx * 0.9 + 2.0, true);
-    });
-
-    // 3. Real South African Gazania Flower Clusters along garden borders!
-    const flowerSpots: Array<[number, number]> = [
-      [-halfW - 2.6, halfD + 2.8],
-      [-halfW - 2.8, halfD + 5.0],
-      [halfW + 2.6, halfD + 2.6],
-      [halfW + 2.8, halfD + 4.8],
-      [4.2, hasPool ? 11.0 : halfD + 2.8],
-      [6.4, hasPool ? 11.0 : halfD + 2.8],
-      [-8.4, hasPool ? 11.2 : halfD + 2.8],
-      [-3.0, -halfD - 2.9],
-      [3.0, -halfD - 2.9],
-    ];
-    flowerSpots.forEach(([fx, fz], idx) => {
-      spawnInstance(flower, fx, fz, 2.4, idx * 1.4, 0.03, idx * 0.7 + 4.0, false);
+      spawnInstance(c, x, z, sc, rot, 0.015, idx * 1.17, true);
     });
 
     this.root.setEnabled(this.visible);

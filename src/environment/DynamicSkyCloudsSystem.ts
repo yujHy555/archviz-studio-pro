@@ -27,8 +27,8 @@ export class DynamicSkyCloudsSystem {
   public coverage = 0.48; // 0..1
   public density = 1.15; // 0.2..2.2
   public altitude = 1.0; // 0.4..2.2
-  public speed = 0.65; // 0..3.0
-  public sunScatter = 1.25; // 0..2.2
+  public speed = 1.45; // 0..8.0 (faster lively drift!)
+  public sunScatter = 1.15; // 0..2.2
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -146,47 +146,51 @@ export class DynamicSkyCloudsSystem {
 
       void main() {
         vec3 dir = normalize(vDir);
-        // Smooth atmospheric mist fade above horizon — zero hard cutoff line!
-        if (dir.y <= 0.01) discard;
+        // Smooth atmospheric mist fade above horizon — zero stretched horizon distortion!
+        if (dir.y <= 0.04) discard;
 
-        float horizonFade = smoothstep(0.01, 0.24, dir.y);
+        float horizonFade = smoothstep(0.04, 0.28, dir.y);
 
-        // Project sky ray onto curved cloud layer at configurable altitude
-        vec2 uv = dir.xz / (dir.y + 0.17 * uAltitude) * (1.22 * uAltitude);
-        vec2 wind = vec2(uTime * 0.022, uTime * 0.011);
+        // True spherical-earth curved cloud-shell projection (prevents stretched horizon/pole clouds!)
+        float rEarth = 6.5;
+        float hCloud = 0.85 * uAltitude;
+        float distShell = sqrt(rEarth * rEarth * dir.y * dir.y + 2.0 * rEarth * hCloud + hCloud * hCloud) - rEarth * dir.y;
+        vec2 uv = dir.xz * distShell * 0.52;
+        vec2 wind = vec2(uTime * 0.088, uTime * 0.044);
 
-        // Layer 1: Sculpted architectural cumulus billows (GPU-optimized 4-octave FBM)
-        float n1 = fbm4(uv * 1.15 + wind);
-        float detail = fbm3(uv * 2.75 - wind * 1.35 + vec2(n1 * 0.6));
-        float cumulus = n1 * 0.70 + detail * 0.30;
+        // Isotropic multi-octave puffy cumulus billows (zero directional stretching!)
+        float baseShape = fbm4(uv * 0.92 + wind);
+        float warp = fbm3(uv * 1.65 - wind * 0.65);
+        float puffs = fbm4(uv * 2.15 + wind * 1.18 + vec2(warp * 0.45, -warp * 0.35));
+        float cloudField = baseShape * 0.64 + puffs * 0.36;
 
-        // Layer 2: Soft high-altitude wispy cirrus streaks
-        float cirrus = fbm3(uv * vec2(0.75, 2.05) + wind * 0.45);
-        float cloudField = mix(cumulus, max(cumulus, cirrus * 0.82), 0.34);
+        // Crisp organic cumulus edges with wispy feathered fringes
+        float thresh = mix(0.76, 0.26, clamp(uCoverage, 0.0, 1.0));
+        float rawDensity = smoothstep(thresh, thresh + 0.28, cloudField);
+        float sculpted = pow(rawDensity, 1.12) * clamp(uDensity, 0.15, 2.4);
+        float alpha = clamp(sculpted, 0.0, 0.94) * horizonFade;
 
-        float thresh = mix(0.82, 0.26, clamp(uCoverage, 0.0, 1.0));
-        float alpha = smoothstep(thresh, thresh + 0.34, cloudField) * clamp(uDensity, 0.1, 2.5);
-        alpha = clamp(alpha, 0.0, 0.94) * horizonFade;
-
-        // Early exit BEFORE sun self-shadow FBM saves ~40% GPU fragment work on clear sky pixels!
+        // Early exit BEFORE sun lighting FBM saves ~45% GPU fragment work on clear sky pixels!
         if (alpha < 0.008) discard;
 
-        // Directional self-shadowing sample toward the sun for 3D puffy cloud volume
-        vec2 sunStep = normalize(uSunDir.xz + vec2(0.0001)) * 0.12;
-        float towardSun = fbm3((uv + sunStep) * 1.15 + wind);
-        float lightThickness = clamp((towardSun - n1) * 2.2 + 0.55, 0.0, 1.0);
+        // Directional self-shadowing sample toward the sun for realistic 3D puffy cumulus relief
+        vec2 sunStep = normalize(uSunDir.xz + vec2(0.0001)) * 0.14;
+        float towardSun = fbm3((uv + sunStep) * 0.92 + wind);
+        float selfShadow = clamp((towardSun - baseShape) * 2.5 + 0.46, 0.0, 1.0);
 
-        // Physical Mie forward-scattering silver lining around the sun
+        // Subtle physical Mie forward-scattering silver lining around the sun (never blown out!)
         float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        float silverLining = pow(sunDot, 10.0) * 0.70 + pow(sunDot, 2.5) * 0.24;
+        float silverLining = pow(sunDot, 12.0) * 0.48 + pow(sunDot, 3.0) * 0.16;
 
-        // Cloud shading palette synced to HDRI sun warmth & twilight
-        vec3 litTop = mix(vec3(0.98, 0.99, 1.0), uSunColor * 1.15, 0.42);
-        vec3 shadowBase = mix(vec3(0.56, 0.64, 0.76), uSunColor * 0.62, 0.28);
-        vec3 nightTint = vec3(0.14, 0.19, 0.29);
+        // Photorealistic cumulus shading palette (crisp sunlit cream tops + cool atmospheric blue-grey bottoms)
+        vec3 litTop = mix(vec3(0.95, 0.97, 1.0), uSunColor * 1.05, 0.36);
+        vec3 shadowBase = mix(vec3(0.46, 0.56, 0.70), uSunColor * 0.55, 0.24);
+        vec3 nightTint = vec3(0.11, 0.16, 0.25);
 
-        vec3 col = mix(litTop, shadowBase, lightThickness * 0.62);
-        col += uSunColor * silverLining * uSunScatter * (1.0 - alpha * 0.45);
+        vec3 col = mix(litTop, shadowBase, selfShadow * 0.68);
+        col += uSunColor * silverLining * uSunScatter * (1.0 - alpha * 0.52);
+        // Subtle atmospheric horizon aerial-perspective blend
+        col = mix(col, mix(vec3(0.76, 0.84, 0.94), uSunColor * 0.88, 0.3), (1.0 - horizonFade) * 0.35);
         col = mix(col, nightTint, clamp(uNightFactor, 0.0, 0.88));
 
         gl_FragColor = vec4(col, alpha);

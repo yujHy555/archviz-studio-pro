@@ -13,13 +13,14 @@ import {
   LinesMesh,
   MeshBuilder,
   StandardMaterial,
+  PBRMaterial,
   DynamicTexture,
   Color3,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { CharacterSpec } from './CharacterSelectorPanel';
 import { FootstepAudioEngine, FootstepSurface } from '../audio/FootstepAudioEngine';
-import { StairFlightZone } from '../blueprint/BlueprintGenerator';
+import { PoolWaterBounds, StairFlightZone } from '../blueprint/BlueprintGenerator';
 
 export interface SolidObstacleBox {
   minX: number;
@@ -34,6 +35,7 @@ export interface CharacterControllerCallbacks {
   onRegisterShadows?: (meshes: AbstractMesh[], storey: number) => void;
   onApplyActiveShading?: (meshes: AbstractMesh[]) => void;
   onInteractDoor?: (pos: Vector3) => void;
+  onInteractTv?: (pos: Vector3) => void;
   onToggleLights?: () => void;
   onCycleTime?: () => void;
   onToggleMinimap?: () => void;
@@ -104,6 +106,7 @@ export class ThirdPersonCharacterController {
   private containerPending = new Map<string, Promise<AssetContainer | null>>();
   private instantiatedRoots: Array<{ isDisposed: () => boolean; dispose: () => void }> = [];
   private stairZones: StairFlightZone[] = [];
+  private poolWaterBounds: PoolWaterBounds | null = null;
 
   // Procedural Mixamo Stair Foot-Lift & Torso-Lean IK bone transform nodes (ZERO shin stair intersection!)
   private ikBones: {
@@ -182,7 +185,7 @@ export class ThirdPersonCharacterController {
       try {
         const container = await SceneLoader.LoadAssetContainerAsync(
           spec.rootUrl,
-          `${spec.fileName}?v=3`,
+          `${spec.fileName}?v=4`,
           this.scene,
           undefined,
           '.glb'
@@ -204,6 +207,11 @@ export class ThirdPersonCharacterController {
   public setStairZones(zones: StairFlightZone[]): void {
     this.stairZones = zones.slice();
     this.refreshArchitectureCache();
+  }
+
+  /** Registers exact pool water AABB so the player's shoes can NEVER walk onto or overhang water surfaces! */
+  public setPoolWaterBounds(bounds: PoolWaterBounds | null): void {
+    this.poolWaterBounds = bounds;
   }
 
   public refreshArchitectureCache(): void {
@@ -231,7 +239,7 @@ export class ThirdPersonCharacterController {
         continue;
       }
 
-      // Ground / walkable floor / stair / pool meshes
+      // Ground / walkable floor / stair / pool coping meshes (poolRim is cleanly walkable — NEVER wall-blocked!)
       if (
         archType === 'floor' ||
         archType === 'exterior' ||
@@ -254,11 +262,12 @@ export class ThirdPersonCharacterController {
         this.cachedCeilingSet.add(m);
       }
 
-      // Solid architectural wall / door / joinery / guard meshes (furniture uses fast AABB bounds!)
+      // Solid architectural walls, doors, elevator doors, sealed windows, balcony rails & joinery!
       if (
         archType === 'wall' ||
         archType === 'door' ||
         archType === 'elevatorDoor' ||
+        archType === 'windowGlass' ||
         archType === 'joinery' ||
         archType === 'fixture' ||
         (!archType &&
@@ -267,7 +276,8 @@ export class ThirdPersonCharacterController {
         if (m.getTotalVertices() > 0) this.cachedWallSet.add(m);
       }
 
-      // Camera cutout occlusion candidates (architectural shell, walls, ceilings, closed doors — excludes floors/stairs/glass!)
+      // Camera cutout occlusion candidates (STRICTLY excludes doors, elevatorDoors, windowGlass, floors, stairs & pool!)
+      // Guarantees elevator doors & office doors NEVER turn invisible/transparent!
       if (
         m.getTotalVertices() > 0 &&
         archType !== 'floor' &&
@@ -277,13 +287,18 @@ export class ThirdPersonCharacterController {
         archType !== 'stair' &&
         archType !== 'stairRamp' &&
         archType !== 'trim' &&
+        archType !== 'door' &&
+        archType !== 'elevatorDoor' &&
+        archType !== 'windowGlass' &&
         !lname.includes('floor_') &&
         !lname.includes('site_aaa') &&
         !lname.includes('plot_land') &&
         !lname.includes('patio') &&
         !lname.includes('driveway') &&
         !lname.includes('pool_') &&
-        !lname.includes('glazing')
+        !lname.includes('glazing') &&
+        !lname.includes('door') &&
+        !lname.includes('elevcab')
       ) {
         this.cachedOcclusionSet.add(m);
       }
@@ -390,6 +405,8 @@ export class ThirdPersonCharacterController {
         this.toggleFirstPerson();
       } else if (k === 'q' && !e.ctrlKey && !e.metaKey) {
         this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
+      } else if (k === 'e' && !e.ctrlKey && !e.metaKey) {
+        this.callbacks.onInteractTv?.(this.position.clone());
       }
     });
 
@@ -604,9 +621,20 @@ export class ThirdPersonCharacterController {
 
       for (const m of allMeshes) {
         m.isPickable = false;
-        m.receiveShadows = true;
+        // Disable self-shadow receiving on curved character skins to eliminate 100% of face shadow acne artifacts!
+        // Character still casts crisp directional shadows onto floors, decks, stairs & terrain.
+        m.receiveShadows = false;
         if (m.getTotalVertices() > 0) {
           m.alwaysSelectAsActiveMesh = true;
+        }
+        // Zero-Specular Matte Skin & Fabric Calibration for BOTH Alex & Carla!
+        if (m.material && m.material instanceof PBRMaterial) {
+          m.material.metallic = 0.0;
+          m.material.roughness = 1.0;
+          m.material.metallicF0Factor = 0.0;
+          m.material.specularIntensity = 0.0;
+          m.material.environmentIntensity = 0.30;
+          m.material.clearCoat.isEnabled = false;
         }
         m.metadata = { ...(m.metadata || {}), isPlayerCharacter: true, label: spec.name };
         this.playerMeshes.push(m);
@@ -654,7 +682,7 @@ export class ThirdPersonCharacterController {
       if (Number.isFinite(minY) && Number.isFinite(maxY) && maxY - minY > 0.1) {
         const sc = spec.heightM / (maxY - minY);
         pivot.scaling.setAll(sc);
-        pivot.position.y = -minY * sc;
+        pivot.position.y = -minY * sc + (spec.groundOffsetM || 0);
       }
       if (spec.facingOffsetRad) {
         pivot.rotation.y = spec.facingOffsetRad;
@@ -843,6 +871,19 @@ export class ThirdPersonCharacterController {
     const candX = fromPos.x + moveDir.x * stepDist;
     const candZ = fromPos.z + moveDir.z * stepDist;
 
+    // Strict Pool Water Exclusion AABB with full 0.38m shoe/capsule margin so player NEVER walks onto or overhangs water!
+    if (this.poolWaterBounds && fromPos.y < 1.2) {
+      const m = 0.38;
+      if (
+        candX >= this.poolWaterBounds.minX - m &&
+        candX <= this.poolWaterBounds.maxX + m &&
+        candZ >= this.poolWaterBounds.minZ - m &&
+        candZ <= this.poolWaterBounds.maxZ + m
+      ) {
+        return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
+      }
+    }
+
     // O(1) Analytic StairZone OR fast cached ground raycast!
     const surf = this.probeSurfaceAt(candX, fromPos.y + 0.72, candZ, 2.4, moveDir.x, moveDir.z);
 
@@ -862,7 +903,8 @@ export class ThirdPersonCharacterController {
       }
     }
 
-    const elevatedBaseY = Math.max(fromPos.y, stepY);
+    // Smooth step-up clearance: raise capsule probe slightly (+0.08m) when stepping onto pool coping / raised decks so corners NEVER snag!
+    const elevatedBaseY = Math.max(fromPos.y, stepY) + (stepY > fromPos.y + 0.02 ? 0.08 : 0);
     if (!nextIsStair && this.isBlockedBySolidFurniture(candX, elevatedBaseY, candZ)) {
       return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
     }
@@ -1060,7 +1102,8 @@ export class ThirdPersonCharacterController {
       return cur && !prev;
     };
 
-    if (pressedNow(0) || pressedNow(2)) this.callbacks.onInteractDoor?.(this.position.clone());
+    if (pressedNow(0)) this.callbacks.onInteractDoor?.(this.position.clone());
+    if (pressedNow(2)) this.callbacks.onInteractTv?.(this.position.clone());
     if (pressedNow(3)) this.callbacks.onToggleLights?.();
     if (pressedNow(1)) this.toggleFirstPerson();
     if (pressedNow(4)) this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
