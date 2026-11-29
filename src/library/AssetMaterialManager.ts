@@ -296,6 +296,7 @@ export class AssetMaterialManager {
 
     const spec = this.materials.find((m) => m.id === matId) || this.materials[2];
     const mat = new PBRMaterial(`pbr_${spec.id}`, this.scene);
+    mat.maxSimultaneousLights = 8;
     mat.metallic = spec.metallic ?? 0.02;
     mat.roughness = spec.roughnessVal ?? 0.65;
     mat.environmentIntensity = 0.85;
@@ -402,7 +403,7 @@ export class AssetMaterialManager {
 
   /**
    * Forces a complete recursive world-matrix & bounding-info refresh across every descendant node/mesh
-   * so newly instantiated glTF/GLB models (including remote 3D Warehouse models) NEVER return stale bounds!
+   * so newly instantiated glTF/GLB models NEVER return stale bounds!
    */
   public static computeAccurateBounds(root: TransformNode): { min: Vector3; max: Vector3 } {
     root.computeWorldMatrix(true);
@@ -1145,21 +1146,6 @@ export class AssetMaterialManager {
     }
 
     return out;
-  }
-
-  public registerRemoteWarehouseModel(
-    id: string,
-    name: string,
-    category: string,
-    rootUrl: string,
-    fileName: string,
-    thumb: string
-  ): ModelLibraryItem {
-    const existing = this.models.find((m) => m.id === id);
-    if (existing) return existing;
-    const item: ModelLibraryItem = { id, name, category, rootUrl, fileName, thumb, defaultScale: 1.0 };
-    this.models.push(item);
-    return item;
   }
 
   public registerRemoteBlenderModel(url: string, name: string): ModelLibraryItem {

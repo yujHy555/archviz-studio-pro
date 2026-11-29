@@ -47,6 +47,7 @@ export class HdriSunRig {
   public hemiLight: HemisphericLight;
   public shadowGen: ShadowGenerator;
   public interiorLights: PointLight[] = [];
+  public interiorShadowRigs: Array<{ storey: number; light: DirectionalLight; sg: ShadowGenerator }> = [];
   public pipeline: DefaultRenderingPipeline | null = null;
   public ssaoPipeline: SSAO2RenderingPipeline | null = null;
   public ssrPipeline: SSRRenderingPipeline | null = null;
@@ -65,6 +66,9 @@ export class HdriSunRig {
   public colorTempK = 5300;
   public interiorLumensScale = 1.0;
   public indirectBounce = 1.1;
+  public exposureEv = 1.06;
+  public dofEnabled = false;
+  public shadowsEnabled = true;
 
   // Shadow & Raytracing / GI State (GI & Raytracing OFF by default for instant crisp performance!)
   public giMethod: GiMethodId = 'direct_only';
@@ -111,8 +115,9 @@ export class HdriSunRig {
     const sg = new ShadowGenerator(res, this.sunLight);
     sg.useContactHardeningShadow = this.shadowPcssEnabled;
     sg.usePercentageCloserFiltering = !this.shadowPcssEnabled;
-    sg.filteringQuality = ShadowGenerator.QUALITY_HIGH;
-    sg.contactHardeningLightSizeUVRatio = 0.045;
+    // Use QUALITY_MEDIUM for PCSS to prevent WebGL2 stalls; QUALITY_HIGH for fast PCF
+    sg.filteringQuality = this.shadowPcssEnabled ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_HIGH;
+    sg.contactHardeningLightSizeUVRatio = 0.035;
     sg.bias = this.shadowBias;
     sg.normalBias = 0.015;
     sg.transparencyShadow = true; // Cast crisp lacy leaf-cutout shadows from alpha foliage!
@@ -175,7 +180,7 @@ export class HdriSunRig {
   }
 
   /**
-   * Ensures newly placed, 3D Warehouse, InstancedMesh foliage, or Blender-imported models immediately match
+   * Ensures newly placed, App Model Library, InstancedMesh foliage, or Blender-imported models immediately match
    * the active 3D viewport shading mode (Clay / Wireframe) and restore cleanly back to PBR!
    */
   public applyActiveShadingToMeshes(meshes: AbstractMesh[], updateSaved = false): void {
@@ -226,7 +231,11 @@ export class HdriSunRig {
     this.scene.forceWireframe = false;
 
     if (mode === 'rendered') {
-      this.sunLight.shadowEnabled = true;
+      this.sunLight.shadowEnabled = this.shadowsEnabled;
+      for (const rig of this.interiorShadowRigs) {
+        rig.light.setEnabled(true);
+        rig.light.shadowEnabled = this.shadowsEnabled;
+      }
       this.updateSunAndHdri();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
@@ -237,6 +246,10 @@ export class HdriSunRig {
     if (mode === 'material') {
       // Uniform studio inspection lighting with shadows off so PBR textures read clearly everywhere
       this.sunLight.shadowEnabled = false;
+      for (const rig of this.interiorShadowRigs) {
+        rig.light.shadowEnabled = false;
+        rig.light.intensity = 0.55;
+      }
       this.sunLight.intensity = 1.4;
       this.hemiLight.intensity = 1.15;
       this.scene.environmentIntensity = 1.05;
@@ -248,7 +261,11 @@ export class HdriSunRig {
 
     if (mode === 'clay') {
       this.applyActiveShadingToMeshes(this.scene.meshes);
-      this.sunLight.shadowEnabled = true;
+      this.sunLight.shadowEnabled = this.shadowsEnabled;
+      for (const rig of this.interiorShadowRigs) {
+        rig.light.setEnabled(true);
+        rig.light.shadowEnabled = this.shadowsEnabled;
+      }
       this.updateSunAndHdri();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
       this.scene.clearColor = new Color4(0.11, 0.13, 0.17, 1);
@@ -259,6 +276,9 @@ export class HdriSunRig {
     if (mode === 'wireframe') {
       this.applyActiveShadingToMeshes(this.scene.meshes);
       this.sunLight.shadowEnabled = false;
+      for (const rig of this.interiorShadowRigs) {
+        rig.light.shadowEnabled = false;
+      }
       this.hemiLight.intensity = 1.0;
       if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
       this.scene.clearColor = new Color4(0.05, 0.08, 0.13, 1);
@@ -269,11 +289,17 @@ export class HdriSunRig {
   public setShadowDarkness(darkness: number): void {
     this.shadowDarkness = darkness;
     this.shadowGen.setDarkness(darkness);
+    for (const rig of this.interiorShadowRigs) {
+      rig.sg.setDarkness(Math.min(0.32, darkness));
+    }
   }
 
   public setShadowBias(bias: number): void {
     this.shadowBias = bias;
     this.shadowGen.bias = bias;
+    for (const rig of this.interiorShadowRigs) {
+      rig.sg.bias = Math.max(0.0003, bias);
+    }
   }
 
   public async loadHdriLibrary(): Promise<HdriLibraryItem[]> {
@@ -322,52 +348,145 @@ export class HdriSunRig {
 
   public initPostProcessing(cameras: Camera[]): void {
     this.activeCameras = cameras;
-    if (this.pipeline) this.pipeline.dispose();
+    this.rebuildPostProcessChain();
+  }
 
-    this.pipeline = new DefaultRenderingPipeline('archvizAAAPipeline', true, this.scene, cameras);
-    this.pipeline.samples = 4;
-    this.pipeline.fxaaEnabled = true;
-    this.pipeline.imageProcessingEnabled = true;
-    this.pipeline.imageProcessing.toneMappingEnabled = true;
-    this.pipeline.imageProcessing.toneMappingType = 1; // ACES Filmic
-    this.pipeline.imageProcessing.exposure = 1.06;
-    this.pipeline.imageProcessing.contrast = 1.15;
+  /**
+   * Deterministic, WebGL2-safe Post-Process Chain Builder:
+   * - Cleanly disposes & resets GeometryBuffer / PrePass before rebuilding so toggling SSAO2 / SSR / GI
+   *   NEVER causes WebGL2 FBO attachment errors or blank black 3D viewports!
+   * - Uses lightweight shared GeometryBufferRenderer (`forceGeometryBuffer = true`), half-res SSAO/SSR
+   *   downsampling (4x faster), and disables MSAA FBO blit when GeometryBuffer passes are active (using FXAA).
+   */
+  private rebuildPostProcessChain(): void {
+    if (this.ssrPipeline) {
+      try {
+        this.ssrPipeline.dispose();
+      } catch {
+        // ignore dispose errors
+      }
+      this.ssrPipeline = null;
+    }
+    if (this.ssaoPipeline) {
+      try {
+        this.ssaoPipeline.dispose();
+      } catch {
+        // ignore dispose errors
+      }
+      this.ssaoPipeline = null;
+    }
+    if (this.pipeline) {
+      try {
+        this.pipeline.dispose();
+      } catch {
+        // ignore dispose errors
+      }
+      this.pipeline = null;
+    }
 
-    this.pipeline.bloomEnabled = true;
-    this.pipeline.bloomThreshold = 0.88;
-    this.pipeline.bloomWeight = 0.22;
-    this.pipeline.bloomKernel = 48;
-    this.pipeline.bloomScale = 0.5;
+    // Reset internal Babylon geometry/prepass renderers cleanly before recreating
+    try {
+      this.scene.disableGeometryBufferRenderer();
+      this.scene.disablePrePassRenderer();
+    } catch {
+      // ignore if not active
+    }
 
-    this.setSsaoEnabled(this.ssaoEnabled);
+    if (this.activeCameras.length === 0) return;
+
+    const webgl2 = ((this.scene.getEngine() as { webGLVersion?: number }).webGLVersion ?? 2) >= 2;
+    let gbufActive = false;
+
+    // 1. Optional Real-Time SSAO2 Contact Occlusion (fast half-res, shared GeometryBuffer)
+    if (this.ssaoEnabled && webgl2) {
+      try {
+        const ssao = new SSAO2RenderingPipeline(
+          'archvizSSAO2',
+          this.scene,
+          { ssaoRatio: 0.5, blurRatio: 0.5 },
+          this.activeCameras,
+          true // forceGeometryBuffer: avoids PrePass + DefaultPipeline MSAA blank-screen conflicts!
+        );
+        ssao.radius = this.ssaoRadius;
+        ssao.totalStrength = this.ssaoStrength;
+        ssao.samples = 10;
+        ssao.maxZ = 75;
+        ssao.minZAspect = 0.2;
+        ssao.expensiveBlur = false;
+        this.ssaoPipeline = ssao;
+        gbufActive = true;
+      } catch (err) {
+        console.warn('[HdriSunRig] SSAO2 unavailable on this GPU:', err);
+        this.ssaoEnabled = false;
+      }
+    }
+
+    // 2. Optional Real-Time Screen-Space Reflections (half-res raymarch, reuses same GeometryBuffer!)
+    if (this.ssrEnabled && webgl2) {
+      try {
+        const ssr = new SSRRenderingPipeline(
+          'archvizSSR',
+          this.scene,
+          this.activeCameras,
+          true // forceGeometryBuffer: shares GeometryBuffer with SSAO2 (zero duplicate geometry pass!)
+        );
+        ssr.strength = this.ssrStrength;
+        ssr.reflectionSpecularFalloffExponent = 1.8;
+        ssr.ssrDownsample = 1; // Half-resolution raymarch = 4x smoother FPS!
+        ssr.blurDownsample = 1;
+        ssr.maxSteps = 20;
+        ssr.step = 1.4;
+        ssr.thickness = 0.15;
+        ssr.roughnessFactor = 0.16;
+        ssr.blurDispersionStrength = 0.02;
+        ssr.enableSmoothReflections = false;
+        ssr.enableAutomaticThicknessComputation = false;
+        ssr.clipToFrustum = true;
+        ssr.attenuateFacingCamera = true;
+        ssr.attenuateScreenBorders = true;
+        ssr.attenuateIntersectionDistance = true;
+        this.ssrPipeline = ssr;
+        gbufActive = true;
+      } catch (err) {
+        console.warn('[HdriSunRig] SSR unavailable on this GPU:', err);
+        this.ssrEnabled = false;
+      }
+    }
+
+    // 3. Final Tone-Mapping, Bloom, FXAA & Optional Depth of Field
+    try {
+      this.pipeline = new DefaultRenderingPipeline('archvizAAAPipeline', true, this.scene, this.activeCameras);
+      // Avoid MSAA FBO conflicts when GeometryBuffer post-processes (SSAO2/SSR) are active — FXAA stays crisp!
+      this.pipeline.samples = gbufActive ? 1 : 4;
+      this.pipeline.fxaaEnabled = true;
+      this.pipeline.imageProcessingEnabled = true;
+      this.pipeline.imageProcessing.toneMappingEnabled = true;
+      this.pipeline.imageProcessing.toneMappingType = 1; // ACES Filmic
+      this.pipeline.imageProcessing.exposure = this.exposureEv;
+      this.pipeline.imageProcessing.contrast = 1.15;
+
+      this.pipeline.bloomEnabled = true;
+      this.pipeline.bloomThreshold = 0.88;
+      this.pipeline.bloomWeight = 0.22;
+      this.pipeline.bloomKernel = 48;
+      this.pipeline.bloomScale = 0.5;
+
+      if (this.dofEnabled) {
+        this.pipeline.depthOfFieldEnabled = true;
+        this.pipeline.depthOfField.focalLength = 35;
+        this.pipeline.depthOfField.fStop = 2.8;
+        this.pipeline.depthOfField.focusDistance = 5500;
+      }
+    } catch (err) {
+      console.warn('[HdriSunRig] DefaultRenderingPipeline fallback:', err);
+    }
   }
 
   /** Real-time WebGL2 SSAO2 Screen-Space Ambient Occlusion for crisp AAA interior contact shadows! */
   public setSsaoEnabled(enabled: boolean): void {
+    if (this.ssaoEnabled === enabled && (enabled ? !!this.ssaoPipeline : !this.ssaoPipeline)) return;
     this.ssaoEnabled = enabled;
-    if (this.ssaoPipeline) {
-      this.ssaoPipeline.dispose();
-      this.ssaoPipeline = null;
-    }
-    if (!enabled || this.activeCameras.length === 0) return;
-
-    try {
-      const ssao = new SSAO2RenderingPipeline(
-        'archvizSSAO2',
-        this.scene,
-        { ssaoRatio: 0.5, blurRatio: 1.0 },
-        this.activeCameras,
-        false
-      );
-      ssao.radius = this.ssaoRadius;
-      ssao.totalStrength = this.ssaoStrength;
-      ssao.samples = 16;
-      ssao.maxZ = 140;
-      ssao.expensiveBlur = true;
-      this.ssaoPipeline = ssao;
-    } catch (err) {
-      console.warn('[HdriSunRig] SSAO2 unavailable on this GPU:', err);
-    }
+    this.rebuildPostProcessChain();
   }
 
   public updateSsaoParams(strength: number, radius: number): void {
@@ -381,25 +500,9 @@ export class HdriSunRig {
 
   /** Real-time Screen-Space Raytraced Reflections (SSR) for polished marble, glass & infinity pool! */
   public setSsrEnabled(enabled: boolean): void {
+    if (this.ssrEnabled === enabled && (enabled ? !!this.ssrPipeline : !this.ssrPipeline)) return;
     this.ssrEnabled = enabled;
-    if (this.ssrPipeline) {
-      this.ssrPipeline.dispose();
-      this.ssrPipeline = null;
-    }
-    if (!enabled || this.activeCameras.length === 0) return;
-
-    try {
-      const ssr = new SSRRenderingPipeline('archvizSSR', this.scene, this.activeCameras, false);
-      ssr.strength = this.ssrStrength;
-      ssr.reflectionSpecularFalloffExponent = 1.6;
-      ssr.maxSteps = 48;
-      ssr.step = 0.6;
-      ssr.roughnessFactor = 0.18;
-      ssr.blurDispersionStrength = 0.03;
-      this.ssrPipeline = ssr;
-    } catch (err) {
-      console.warn('[HdriSunRig] SSR unavailable on this GPU:', err);
-    }
+    this.rebuildPostProcessChain();
   }
 
   public setSsrStrength(strength: number): void {
@@ -411,32 +514,56 @@ export class HdriSunRig {
 
   public setGiMethod(method: GiMethodId): { enableBakedGi: boolean } {
     this.giMethod = method;
+    let enableBakedGi = false;
     if (method === 'hybrid_rtgi') {
-      this.setSsaoEnabled(true);
-      this.setSsrEnabled(true);
-      this.indirectBounce = 1.2;
-      this.updateSunAndHdri();
-      return { enableBakedGi: true };
+      this.ssaoEnabled = true;
+      this.ssrEnabled = true;
+      this.indirectBounce = 1.18;
+      enableBakedGi = true;
     } else if (method === 'baked_ssao') {
-      this.setSsaoEnabled(true);
-      this.setSsrEnabled(false);
+      this.ssaoEnabled = true;
+      this.ssrEnabled = false;
       this.indirectBounce = 1.1;
-      this.updateSunAndHdri();
-      return { enableBakedGi: true };
+      enableBakedGi = true;
     } else if (method === 'realtime_ibl') {
-      this.setSsaoEnabled(true);
-      this.setSsrEnabled(false);
-      this.indirectBounce = 1.0;
-      this.updateSunAndHdri();
-      return { enableBakedGi: false };
+      this.ssaoEnabled = true;
+      this.ssrEnabled = false;
+      this.indirectBounce = 1.05;
+      enableBakedGi = false;
     } else {
-      // Direct Sun Only
-      this.setSsaoEnabled(false);
-      this.setSsrEnabled(false);
-      this.indirectBounce = 0.45;
-      this.updateSunAndHdri();
-      return { enableBakedGi: false };
+      // Direct Sun + Crisp Interior Shadows (fast default!)
+      this.ssaoEnabled = false;
+      this.ssrEnabled = false;
+      this.indirectBounce = 0.85;
+      enableBakedGi = false;
     }
+    this.rebuildPostProcessChain();
+    this.updateSunAndHdri();
+    return { enableBakedGi };
+  }
+
+  /** Ensures every PBRMaterial supports enough simultaneous lights so shadow-casting lights are never dropped. */
+  public ensureSceneMaterialsLightLimit(minLights = 8): void {
+    for (const mat of this.scene.materials) {
+      if (mat instanceof PBRMaterial && mat.maxSimultaneousLights < minLights) {
+        mat.maxSimultaneousLights = minLights;
+      } else if (mat instanceof StandardMaterial && mat.maxSimultaneousLights < minLights) {
+        mat.maxSimultaneousLights = minLights;
+      }
+    }
+  }
+
+  /** Places sunLight, hemiLight, and interiorShadowRigs at the very front of scene.lights so they always evaluate first. */
+  private prioritizeShadowLights(): void {
+    const priority: Array<DirectionalLight | HemisphericLight> = [
+      this.sunLight,
+      this.hemiLight,
+      ...this.interiorShadowRigs.map((r) => r.light),
+    ];
+    const rest = this.scene.lights.filter((l) => !priority.includes(l as any));
+    this.scene.lights.length = 0;
+    for (const l of priority) this.scene.lights.push(l);
+    for (const l of rest) this.scene.lights.push(l);
   }
 
   public syncInteriorLightsForBlueprint(design: BlueprintDesign): void {
@@ -453,11 +580,148 @@ export class HdriSunRig {
       );
       const col = room.lightColor || [1.0, 0.9, 0.76];
       pl.diffuse = new Color3(col[0], col[1], col[2]);
-      pl.intensity = (room.lightIntensity ?? 1.2) * this.interiorLumensScale;
-      pl.range = Math.max(room.w, room.d) * 1.55;
-      pl.metadata = { baseIntensity: room.lightIntensity ?? 1.2 };
+      // Gentle warm ambient ceiling fill so per-storey interior floor shadows remain crisp & rich!
+      const baseInt = (room.lightIntensity ?? 1.2) * 0.42;
+      pl.intensity = baseInt * this.interiorLumensScale;
+      pl.range = Math.max(room.w, room.d) * 1.35;
+      pl.metadata = { baseIntensity: baseInt };
       this.interiorLights.push(pl);
     }
+
+    this.prioritizeShadowLights();
+  }
+
+  /**
+   * Builds per-storey real-time interior shadow-casting key lights so ALL furniture, beds, tables,
+   * chairs, appliances, stairs, doors & user-placed models cast unmistakable crisp shadows onto
+   * interior floors by default — with zero roof occlusion, zero cross-storey bleed, and zero outdoor double-shadows!
+   */
+  public syncInteriorShadowRigs(
+    design: BlueprintDesign,
+    archMeshes: AbstractMesh[],
+    placedGroups: Array<{ storey: number; meshes: AbstractMesh[] }>
+  ): void {
+    for (const rig of this.interiorShadowRigs) {
+      rig.sg.dispose();
+      rig.light.dispose();
+    }
+    this.interiorShadowRigs = [];
+
+    const storeyCount = Math.max(1, design.storeyCount || 1);
+    let cx = 0;
+    let cz = 0;
+    if (design.rooms.length > 0) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const r of design.rooms) {
+        minX = Math.min(minX, r.x - r.w * 0.5);
+        maxX = Math.max(maxX, r.x + r.w * 0.5);
+        minZ = Math.min(minZ, r.z - r.d * 0.5);
+        maxZ = Math.max(maxZ, r.z + r.d * 0.5);
+      }
+      cx = (minX + maxX) * 0.5;
+      cz = (minZ + maxZ) * 0.5;
+    }
+
+    for (let s = 0; s < storeyCount; s++) {
+      const baseY = s * (design.storeyHeightM || 3.15);
+      const light = new DirectionalLight(
+        `InteriorKeyShadow_L${s}`,
+        new Vector3(-0.24, -0.94, -0.24).normalize(),
+        this.scene
+      );
+      light.position = new Vector3(cx + 3.2, baseY + 12.5, cz + 3.2);
+      light.diffuse = new Color3(1.0, 0.96, 0.91);
+      light.specular = new Color3(0.85, 0.82, 0.78);
+      light.intensity = 1.45 * this.interiorLumensScale;
+      light.shadowMinZ = 1;
+      light.shadowMaxZ = 34;
+      light.autoCalcShadowZBounds = true;
+      light.shadowOrthoScale = 0.14;
+      light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
+
+      const sg = new ShadowGenerator(1024, light);
+      sg.usePercentageCloserFiltering = true;
+      sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+      sg.bias = 0.00055;
+      sg.normalBias = 0.014;
+      sg.transparencyShadow = true;
+      sg.enableSoftTransparentShadow = true;
+      sg.setDarkness(Math.min(0.22, this.shadowDarkness));
+
+      const included: AbstractMesh[] = [];
+      for (const m of archMeshes) {
+        if (!m || m.isDisposed()) continue;
+        const meta = (m.metadata || {}) as { archType?: string; storey?: number };
+        const mStorey = meta.storey ?? 0;
+        if (mStorey !== s) continue;
+        const archType = meta.archType || '';
+        const lname = m.name.toLowerCase();
+        // Exclude roofs/ceilings and outdoor sky-lit lawn/patio/driveway so only true interior rooms receive this rig!
+        if (
+          archType === 'ceiling' ||
+          archType === 'exterior' ||
+          lname.includes('patio') ||
+          lname.includes('pool') ||
+          lname.includes('driveway') ||
+          lname.includes('roof') ||
+          lname.includes('parapet')
+        ) {
+          continue;
+        }
+        m.receiveShadows = true;
+        included.push(m);
+        // Interior doors, stairs, counters, kitchen islands & partitions cast shadows onto the interior floor!
+        if (
+          archType === 'door' ||
+          archType === 'stair' ||
+          archType === 'fixture' ||
+          lname.includes('island') ||
+          lname.includes('desk') ||
+          lname.includes('stair') ||
+          lname.includes('door')
+        ) {
+          sg.addShadowCaster(m, false);
+        }
+      }
+
+      for (const group of placedGroups) {
+        if (group.storey !== s) continue;
+        for (const m of group.meshes) {
+          if (!m || m.isDisposed()) continue;
+          m.receiveShadows = true;
+          included.push(m);
+          sg.addShadowCaster(m, false);
+        }
+      }
+
+      light.includedOnlyMeshes = included;
+      this.interiorShadowRigs.push({ storey: s, light, sg });
+    }
+
+    this.prioritizeShadowLights();
+    this.ensureSceneMaterialsLightLimit(8);
+  }
+
+  /**
+   * Registers any newly placed/dropped/imported 3D object into its storey's real-time
+   * interior shadow rig so it immediately casts a crisp shadow onto the floor!
+   */
+  public registerInteriorShadowObject(meshes: AbstractMesh[], storey: number): void {
+    const rig =
+      this.interiorShadowRigs.find((r) => r.storey === storey) || this.interiorShadowRigs[0];
+    if (!rig) return;
+    for (const m of meshes) {
+      if (!m || m.isDisposed()) continue;
+      m.receiveShadows = true;
+      if (!rig.light.includedOnlyMeshes.includes(m)) {
+        rig.light.includedOnlyMeshes.push(m);
+      }
+      rig.sg.addShadowCaster(m, false);
+    }
+    this.ensureSceneMaterialsLightLimit(8);
   }
 
   public applyPreset(preset: LightingPresetId): void {
@@ -521,20 +785,29 @@ export class HdriSunRig {
 
     const dayFactor = isNight ? 0.08 : 0.5 + Math.sin(progress * Math.PI) * 0.95;
     this.sunLight.intensity = 3.2 * dayFactor * this.sunIntensityScale;
-    this.hemiLight.intensity = (0.26 + dayFactor * 0.28) * this.indirectBounce;
+    this.hemiLight.intensity = (0.22 + dayFactor * 0.22) * this.indirectBounce;
     this.scene.environmentIntensity = this.skyExposure;
 
     for (const l of this.interiorLights) {
-      const base = (l.metadata?.baseIntensity as number) ?? 1.2;
+      const base = (l.metadata?.baseIntensity as number) ?? 0.5;
       l.intensity = base * this.interiorLumensScale;
+    }
+    for (const rig of this.interiorShadowRigs) {
+      rig.light.intensity = 1.45 * this.interiorLumensScale;
     }
   }
 
   public setSoftShadows(enabled: boolean): void {
-    this.sunLight.shadowEnabled = enabled;
+    this.shadowsEnabled = enabled;
+    const allow = enabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
+    this.sunLight.shadowEnabled = allow;
+    for (const rig of this.interiorShadowRigs) {
+      rig.light.shadowEnabled = allow;
+    }
   }
 
   public setDepthOfField(enabled: boolean): void {
+    this.dofEnabled = enabled;
     if (!this.pipeline) return;
     this.pipeline.depthOfFieldEnabled = enabled;
     if (enabled) {
@@ -545,6 +818,7 @@ export class HdriSunRig {
   }
 
   public setExposureEV(ev: number): void {
+    this.exposureEv = ev;
     if (this.pipeline) {
       this.pipeline.imageProcessing.exposure = ev;
     }

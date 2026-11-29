@@ -80,7 +80,8 @@ export class GuidedBakingEngine {
     }
     this.reflectionProbe = new ReflectionProbe('ArchvizInteriorProbe', 256, this.scene, true);
     this.reflectionProbe.position = new Vector3(-1.5, 2.0, 2.5);
-    this.reflectionProbe.refreshRate = 6;
+    // Render reflection probe ONCE (0 = REFRESHRATE_RENDER_ONCE) so it NEVER stalls WebGL2 every few frames!
+    this.reflectionProbe.refreshRate = 0;
     if (this.reflectionProbe.renderList) {
       for (const m of meshes) {
         this.reflectionProbe.renderList.push(m);
@@ -139,11 +140,41 @@ export class GuidedBakingEngine {
   }
 
   /**
+   * Instant synchronous UV2 GI lightmap pass (~10ms) triggered automatically if the user
+   * turns on Baked UV2 Lightmaps / Hybrid RTGI before manually running Step 4 Bake.
+   */
+  public quickBakeIfNeeded(meshes: Mesh[], design: BlueprintDesign): void {
+    if (this.isBaked) return;
+    if (!this.steps[0].done) this.step1VerifyGeometry(meshes, design);
+    if (!this.steps[1].done) this.step2PackUv2(meshes);
+
+    for (const tex of this.bakedMaps.values()) tex.dispose();
+    this.bakedMaps.clear();
+
+    for (let i = 0; i < meshes.length; i++) {
+      const m = meshes[i];
+      if (!m || m.isDisposed()) continue;
+      const lm = this.generateArchitecturalLightmap(m, 128);
+      this.bakedMaps.set(m.uniqueId.toString(), lm);
+      if (m.material instanceof PBRMaterial) {
+        const matCopy = m.material.clone(`${m.material.name}_gi_${i}`);
+        matCopy.maxSimultaneousLights = Math.max(8, matCopy.maxSimultaneousLights);
+        matCopy.lightmapTexture = lm;
+        matCopy.useLightmapAsShadowmap = true;
+        m.material = matCopy;
+      }
+    }
+    this.isBaked = true;
+    this.bakedGiEnabled = true;
+    this.steps[3].done = true;
+    this.steps[3].detail = `Instant UV2 GI & Soft AO active across ${meshes.length} surfaces.`;
+  }
+
+  /**
    * Synthesizes a physically plausible architectural lightmap (warm overhead bounce pool,
    * soft wall-to-floor & corner ambient occlusion falloff, and sunlit window bounce gradient).
    */
-  private generateArchitecturalLightmap(mesh: Mesh): DynamicTexture {
-    const size = 256;
+  private generateArchitecturalLightmap(mesh: Mesh, size = 256): DynamicTexture {
     const tex = new DynamicTexture(`lm_${mesh.name}`, { width: size, height: size }, this.scene, false);
     tex.coordinatesIndex = 1; // Bind strictly to UV2!
     const ctx = tex.getContext();

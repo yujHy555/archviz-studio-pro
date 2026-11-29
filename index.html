@@ -216,47 +216,40 @@
       <section class="viewport-stage" id="viewportStage">
         <canvas id="renderCanvas"></canvas>
 
-        <!-- INTERACTIVE TECHNICAL CAD + LIVE 3D WAREHOUSE BROWSER LAYER -->
+        <!-- INTERACTIVE TECHNICAL CAD + APP 3D MODEL LIBRARY BROWSER LAYER -->
         <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 42%">
           <div class="cad-pane-tabs">
             <button class="cad-pane-tab active" data-cadtab="cad">📐 Technical CAD</button>
-            <button class="cad-pane-tab" data-cadtab="warehouse">🏛 3D Warehouse</button>
+            <button class="cad-pane-tab" data-cadtab="models">📦 Model Library</button>
           </div>
 
           <canvas id="blueprintCanvas"></canvas>
 
-          <!-- LIVE 3D WAREHOUSE MODEL BROWSER (DRAG OR CLICK TO PLACE IN 3D VIEW!) -->
-          <div id="warehouseBrowserPane" class="warehouse-pane hidden">
+          <!-- BUILT-IN APP MODEL LIBRARY BROWSER (DRAG OR CLICK TO PLACE IN 3D VIEW!) -->
+          <div id="cadModelLibraryPane" class="warehouse-pane hidden">
             <div class="wh-top-row">
               <input
-                id="warehouseSearch"
+                id="cadModelSearch"
                 type="text"
                 class="outliner-search"
                 style="margin-bottom: 0; flex: 1"
-                placeholder="Search 300+ CC0 3D models (sofa, lamp, stove, plant, chair...)"
+                placeholder="Search App Model Library (bed, sofa, stove, curtain, TV, umbrella, tree...)"
               />
-              <a
-                href="https://3dwarehouse.sketchup.com/"
-                target="_blank"
-                rel="noopener"
-                class="chip-btn accent-cyan"
-                title="Open SketchUp 3D Warehouse in browser — export .GLB and drop via + Import Mesh"
-              >
-                SketchUp ↗
-              </a>
             </div>
-            <div class="wh-cat-row">
-              <button class="wh-cat-btn active" data-whcat="All">All</button>
-              <button class="wh-cat-btn" data-whcat="furniture">Furniture</button>
-              <button class="wh-cat-btn" data-whcat="seating">Seating</button>
-              <button class="wh-cat-btn" data-whcat="table">Tables</button>
-              <button class="wh-cat-btn" data-whcat="appliances">Appliances</button>
-              <button class="wh-cat-btn" data-whcat="lighting">Lighting</button>
-              <button class="wh-cat-btn" data-whcat="plants">Plants</button>
-              <button class="wh-cat-btn" data-whcat="decorative">Decor</button>
+            <div class="wh-cat-row" id="cadModelCatRow">
+              <button class="wh-cat-btn active" data-cadcat="All">All</button>
+              <button class="wh-cat-btn" data-cadcat="Living">Living</button>
+              <button class="wh-cat-btn" data-cadcat="Bedroom">Bedroom</button>
+              <button class="wh-cat-btn" data-cadcat="Appliances">Appliances</button>
+              <button class="wh-cat-btn" data-cadcat="People">People</button>
+              <button class="wh-cat-btn" data-cadcat="Plants">Plants</button>
+              <button class="wh-cat-btn" data-cadcat="Trees">Trees</button>
+              <button class="wh-cat-btn" data-cadcat="Tech">Screens</button>
+              <button class="wh-cat-btn" data-cadcat="Corporate">Corporate</button>
+              <button class="wh-cat-btn" data-cadcat="Imported">Imported</button>
             </div>
-            <div id="warehouseStatus" class="wh-status">Click 3D Warehouse to browse live CC0 Archviz models...</div>
-            <div id="warehouseGrid" class="wh-grid"></div>
+            <div id="cadModelStatus" class="wh-status">Drag any model into the 3D Viewport or Click to Place!</div>
+            <div id="cadModelGrid" class="wh-grid"></div>
           </div>
         </div>
 
@@ -308,14 +301,14 @@
           <button id="btnSelDelete" class="sel-btn danger">Delete</button>
         </div>
 
-        <!-- LIVE 3D WAREHOUSE DOWNLOAD PROGRESS HUD -->
-        <div id="warehouseProgressHud" class="warehouse-progress-hud hidden">
+        <!-- MODEL LOADING PROGRESS HUD -->
+        <div id="modelProgressHud" class="warehouse-progress-hud hidden">
           <div class="wh-prog-head">
-            <span id="whProgTitle" class="wh-prog-title">Downloading 3D Model...</span>
+            <span id="whProgTitle" class="wh-prog-title">Loading 3D Model...</span>
             <span id="whProgPct" class="wh-prog-pct">0%</span>
           </div>
           <div class="wh-prog-track"><div id="whProgFill" class="wh-prog-fill"></div></div>
-          <div id="whProgSub" class="wh-prog-sub">Connecting to 3D Warehouse CDN...</div>
+          <div id="whProgSub" class="wh-prog-sub">Preparing 3D mesh &amp; PBR materials...</div>
         </div>
 
         <!-- LIVE 3D SURFACE PLACEMENT HUD -->

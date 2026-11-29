@@ -38,7 +38,6 @@ import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
 import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
 import { TourMinimap } from './viewport/TourMinimap';
-import { WarehouseBrowserPanel } from './viewport/WarehouseBrowserPanel';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
@@ -61,17 +60,17 @@ class ArchvizStudioProApp {
   private navGizmo: BlenderNavGizmo;
   private surfacePlacer: InteractiveSurfacePlacer;
   private tourMinimap: TourMinimap;
-  private warehousePanel: WarehouseBrowserPanel;
   private gizmoMgr: GizmoManager;
   private minimapVisible = false;
   private dragActiveName = '';
   private pendingDragPayload: {
-    type: 'material' | 'model' | 'ies' | 'warehouse';
+    type: 'material' | 'model' | 'ies';
     id: string;
     name: string;
     thumb?: string;
     category?: string;
   } | null = null;
+  private cadModelCategory = 'All';
   private progressHideTimer: number | null = null;
   private collapsedOutlinerGroups = new Set<string>();
   private highlightLayer: HighlightLayer;
@@ -217,45 +216,16 @@ class ArchvizStudioProApp {
       }
     };
 
-    this.warehousePanel = new WarehouseBrowserPanel(document.getElementById('warehouseBrowserPane') as HTMLElement);
-    this.warehousePanel.onDragStartModel = (entry) => {
-      this.dragActiveName = entry.name;
-      this.pendingDragPayload = {
-        type: 'warehouse',
-        id: entry.id,
-        name: entry.name,
-        thumb: entry.thumb,
-        category: entry.categories.find((c) => !c.startsWith('collection')) || 'Warehouse',
-      };
-    };
-    this.warehousePanel.onDragEndModel = () => {
-      this.dragActiveName = '';
-      this.surfacePlacer.hideDragReticle();
-      this.updatePlacementHud(null);
-    };
-    this.warehousePanel.onSelectModel = async (entry, rootUrl, fileName) => {
-      const lib = this.matMgr.registerRemoteWarehouseModel(
-        `wh_${entry.id}`,
-        entry.name,
-        entry.categories[0] || 'Warehouse',
-        rootUrl,
-        fileName,
-        entry.thumb
-      );
-      this.showModelDownloadProgress(`Loading "${entry.name}"`, 15, 'Downloading geometry & PBR textures...');
-      await this.beginInteractivePlacement('model', lib.id, lib.name, (pct, loaded, total) => {
-        const mbTxt =
-          total > 0
-            ? `${(loaded / 1048576).toFixed(2)} MB / ${(total / 1048576).toFixed(2)} MB`
-            : loaded > 0
-            ? `${(loaded / 1048576).toFixed(2)} MB downloaded...`
-            : 'Preparing mesh & PBR materials...';
-        this.showModelDownloadProgress(`Loading "${entry.name}"`, Math.max(15, pct), mbTxt);
+    // Built-in App Model Library browser inside the CAD split pane (search + category filters)
+    document.getElementById('cadModelSearch')?.addEventListener('input', () => this.renderCadModelLibraryUI());
+    document.querySelectorAll<HTMLButtonElement>('#cadModelCatRow .wh-cat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#cadModelCatRow .wh-cat-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.cadModelCategory = btn.dataset.cadcat || 'All';
+        this.renderCadModelLibraryUI();
       });
-      this.showModelDownloadProgress(`Ready: "${entry.name}"`, 100, 'Move mouse onto any 3D surface & click to place!');
-      this.hideModelDownloadProgress(900);
-      this.toast(`🏛 3D Warehouse "${entry.name}" ready — click any 3D surface to place! ([R] Rotate • [Esc] Cancel)`);
-    };
+    });
 
     this.gizmoMgr = new GizmoManager(this.scene);
     this.gizmoMgr.usePointerToAttachGizmos = false;
@@ -401,6 +371,9 @@ class ArchvizStudioProApp {
       this.matMgr.clearPlacedFurniture();
     }
 
+    // Build real-time per-storey interior floor shadow rigs so ALL interior objects cast crisp floor shadows by default!
+    this.syncInteriorFloorShadows();
+
     this.renderStoreyControls();
     this.renderRoomQuickButtons();
     this.tourMinimap.setDesign(design);
@@ -471,6 +444,7 @@ class ArchvizStudioProApp {
     for (const m of res.root.getChildMeshes()) {
       this.archDefaultMaterials.set(m.name, m.material);
     }
+    this.syncInteriorFloorShadows();
     this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
 
     const sub = document.getElementById('projectSubtitle');
@@ -498,13 +472,27 @@ class ArchvizStudioProApp {
     this.toast(`🪑 Received "${displayName}" from Blender — move mouse onto any 3D surface & click to place! ([R] Rotate • [Esc] Cancel)`);
   }
 
-  // ==================== DOWNLOAD PROGRESS & INTERACTIVE 3D SURFACE PLACEMENT ====================
+  // ==================== REAL-TIME INTERIOR FLOOR SHADOW SYNC ====================
+  private syncInteriorFloorShadows(): void {
+    const archMeshes = this.activeResult ? this.activeResult.root.getChildMeshes() : [];
+    const placedGroups = this.matMgr.placedModels.map((p) => ({
+      storey: p.storey,
+      meshes: p.meshes,
+    }));
+    for (const ies of this.iesSystem.placedLights) {
+      const s = Math.max(0, Math.floor(ies.root.position.y / Math.max(1, this.activeDesign.storeyHeightM)));
+      placedGroups.push({ storey: s, meshes: ies.fixtureMeshes });
+    }
+    this.sunRig.syncInteriorShadowRigs(this.activeDesign, archMeshes, placedGroups);
+  }
+
+  // ==================== MODEL LOADING PROGRESS & INTERACTIVE 3D SURFACE PLACEMENT ====================
   private showModelDownloadProgress(title: string, pct: number, sub: string): void {
     if (this.progressHideTimer !== null) {
       window.clearTimeout(this.progressHideTimer);
       this.progressHideTimer = null;
     }
-    const card = document.getElementById('warehouseProgressHud');
+    const card = document.getElementById('modelProgressHud');
     const titleEl = document.getElementById('whProgTitle');
     const pctEl = document.getElementById('whProgPct');
     const fillEl = document.getElementById('whProgFill');
@@ -520,11 +508,11 @@ class ArchvizStudioProApp {
   private hideModelDownloadProgress(delayMs = 0): void {
     if (this.progressHideTimer !== null) window.clearTimeout(this.progressHideTimer);
     if (delayMs <= 0) {
-      document.getElementById('warehouseProgressHud')?.classList.add('hidden');
+      document.getElementById('modelProgressHud')?.classList.add('hidden');
       this.progressHideTimer = null;
     } else {
       this.progressHideTimer = window.setTimeout(() => {
-        document.getElementById('warehouseProgressHud')?.classList.add('hidden');
+        document.getElementById('modelProgressHud')?.classList.add('hidden');
         this.progressHideTimer = null;
       }, delayMs);
     }
@@ -571,6 +559,7 @@ class ArchvizStudioProApp {
         this.activeDesign.storeyHeightM
       );
       if (placed) {
+        this.sunRig.registerInteriorShadowObject(placed.meshes, s);
         this.sunRig.applyActiveShadingToMeshes(placed.meshes);
         this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
         this.syncBlueprintOverlayCanvas();
@@ -591,6 +580,8 @@ class ArchvizStudioProApp {
       else iesPt.y += 0.12;
       const placed = this.iesSystem.spawnIesLight(active.id, iesPt);
       if (placed) {
+        const iesStorey = Math.max(0, Math.floor(iesPt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+        this.sunRig.registerInteriorShadowObject(placed.fixtureMeshes, iesStorey);
         this.sunRig.applyActiveShadingToMeshes(placed.fixtureMeshes);
         this.collapsedOutlinerGroups.delete('IES Photometric Lights');
         this.renderOutlinerTree();
@@ -815,6 +806,7 @@ class ArchvizStudioProApp {
       this.setActiveStorey(snap.activeStorey);
       this.explodedStoreys = snap.explodedStoreys;
       this.bpGen.setExplodedView(this.explodedStoreys);
+      this.syncInteriorFloorShadows();
       this.sunRig.applyActiveShadingToMeshes(this.scene.meshes, true);
       this.renderOutlinerTree();
       this.syncBlueprintOverlayCanvas();
@@ -1373,6 +1365,81 @@ class ArchvizStudioProApp {
       });
       grid.appendChild(card);
     }
+
+    // Keep the spacious CAD-pane App Model Library tab in sync too!
+    this.renderCadModelLibraryUI();
+  }
+
+  private renderCadModelLibraryUI(): void {
+    const grid = document.getElementById('cadModelGrid');
+    const statusEl = document.getElementById('cadModelStatus');
+    const searchEl = document.getElementById('cadModelSearch') as HTMLInputElement | null;
+    if (!grid) return;
+
+    const q = (searchEl?.value || '').trim().toLowerCase();
+    const cat = this.cadModelCategory;
+    const filtered = this.matMgr.models.filter((m) => {
+      const catOk = cat === 'All' || m.category === cat;
+      if (!catOk) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
+      );
+    });
+
+    if (statusEl) {
+      statusEl.textContent = `${filtered.length} App 3D Models • Drag into 3D View or Click to Place!`;
+    }
+
+    grid.innerHTML = '';
+    for (const m of filtered) {
+      const card = document.createElement('div');
+      card.className = 'wh-card';
+      card.draggable = true;
+      card.innerHTML = `
+        <div class="wh-thumb" style="background-image: url('${m.thumb}');">
+          <span class="asset-cat">${m.category}</span>
+        </div>
+        <div class="wh-meta">
+          <div class="wh-title" title="${m.name}">${m.name}</div>
+          <span class="wh-add-tag">+ Place</span>
+        </div>
+      `;
+
+      card.addEventListener('dragstart', (e) => {
+        this.dragActiveName = m.name;
+        const p = { type: 'model' as const, id: m.id, name: m.name };
+        this.pendingDragPayload = p;
+        const str = JSON.stringify(p);
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('application/x-archviz', str);
+          e.dataTransfer.setData('text/plain', str);
+          const blank = document.createElement('canvas');
+          blank.width = 1;
+          blank.height = 1;
+          e.dataTransfer.setDragImage(blank, 0, 0);
+        }
+      });
+
+      card.addEventListener('dragend', () => {
+        this.dragActiveName = '';
+        this.surfacePlacer.hideDragReticle();
+        this.updatePlacementHud(null);
+      });
+
+      card.addEventListener('click', () => {
+        void this.beginInteractivePlacement('model', m.id, m.name);
+      });
+
+      grid.appendChild(card);
+    }
+
+    if (filtered.length === 0) {
+      grid.innerHTML = `<div class="wh-empty">No models matching "${q}" in ${cat}. Try another search or "+ Import Mesh".</div>`;
+    }
   }
 
   private renderOutlinerTree(): void {
@@ -1819,7 +1886,7 @@ class ArchvizStudioProApp {
       }
       if (!payload) return;
 
-      // Ignore drops released back inside the left CAD/Warehouse panel
+      // Ignore drops released back inside the left CAD/Model Library panel
       const splitLayer = document.getElementById('blueprintSplitLayer');
       if (splitLayer && !splitLayer.classList.contains('hidden')) {
         const sRect = splitLayer.getBoundingClientRect();
@@ -1834,69 +1901,6 @@ class ArchvizStudioProApp {
 
       if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {
         this.toast('Drop directly onto a 3D wall, floor, desk, table, patio, or lawn surface!');
-        return;
-      }
-
-      if (payload.type === 'warehouse') {
-        const pt = pick.pickedPoint.clone();
-        const surfaceLabel = (pick.pickedMesh.metadata?.label as string) || pick.pickedMesh.name || '3D Surface';
-        if (this.snapEnabled) {
-          pt.x = Math.round(pt.x / this.snapGridM) * this.snapGridM;
-          pt.z = Math.round(pt.z / this.snapGridM) * this.snapGridM;
-        }
-        const s = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
-
-        this.showModelDownloadProgress(`Downloading "${payload.name}"`, 10, 'Resolving 3D Warehouse glTF manifest...');
-        const resolved = await this.warehousePanel.resolveGltfUrl(payload.id);
-        if (!resolved) {
-          this.hideModelDownloadProgress(0);
-          this.toast(`Could not fetch "${payload.name}" from 3D Warehouse`);
-          return;
-        }
-        const lib = this.matMgr.registerRemoteWarehouseModel(
-          `wh_${payload.id}`,
-          payload.name,
-          payload.category || 'Warehouse',
-          resolved.rootUrl,
-          resolved.fileName,
-          payload.thumb || ''
-        );
-
-        this.showModelDownloadProgress(`Downloading "${payload.name}"`, 20, 'Streaming 3D geometry & PBR textures...');
-        const placed = await this.matMgr.spawnLibraryModel(
-          lib.id,
-          pt,
-          0,
-          1.0,
-          s,
-          this.activeDesign.storeyHeightM,
-          (pct, loaded, total) => {
-            const scaledPct = 20 + pct * 0.78;
-            const mbTxt =
-              total > 0
-                ? `${(loaded / 1048576).toFixed(2)} MB / ${(total / 1048576).toFixed(2)} MB`
-                : loaded > 0
-                ? `${(loaded / 1048576).toFixed(2)} MB downloaded...`
-                : 'Loading textures & normals...';
-            this.showModelDownloadProgress(`Downloading "${payload.name}"`, scaledPct, mbTxt);
-          }
-        );
-
-        if (placed) {
-          this.sunRig.applyActiveShadingToMeshes(placed.meshes);
-          this.showModelDownloadProgress(`Added "${payload.name}"`, 100, `Placed flush on ${surfaceLabel} & added to Outliner!`);
-          this.hideModelDownloadProgress(1200);
-          this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
-          this.setGizmoMode('select');
-          this.selectFurnitureItem(placed);
-          this.syncBlueprintOverlayCanvas();
-          this.renderOutlinerTree();
-          this.recordUndoState();
-          this.toast(`🏛 Added 3D Warehouse "${payload.name}" onto ${surfaceLabel}`);
-        } else {
-          this.hideModelDownloadProgress(0);
-          this.toast(`Failed to load "${payload.name}" — please try another model.`);
-        }
         return;
       }
 
@@ -1924,6 +1928,7 @@ class ArchvizStudioProApp {
           (pct) => this.showModelDownloadProgress(`Loading "${payload.name}"`, Math.max(25, pct), 'Optimizing shadows & materials...')
         );
         if (placed) {
+          this.sunRig.registerInteriorShadowObject(placed.meshes, s);
           this.sunRig.applyActiveShadingToMeshes(placed.meshes);
           this.showModelDownloadProgress(`Added "${payload.name}"`, 100, 'Added to Scene & Outliner!');
           this.hideModelDownloadProgress(800);
@@ -1948,6 +1953,8 @@ class ArchvizStudioProApp {
         }
         const placed = this.iesSystem.spawnIesLight(payload.id, pt);
         if (placed) {
+          const iesStorey = Math.max(0, Math.floor(pt.y / Math.max(1, this.activeDesign.storeyHeightM)));
+          this.sunRig.registerInteriorShadowObject(placed.fixtureMeshes, iesStorey);
           this.sunRig.applyActiveShadingToMeshes(placed.fixtureMeshes);
           this.collapsedOutlinerGroups.delete('IES Photometric Lights');
           this.setGizmoMode('select');
@@ -2423,10 +2430,12 @@ class ArchvizStudioProApp {
           s,
           this.activeDesign.storeyHeightM
         );
+        this.sunRig.registerInteriorShadowObject(placed.meshes, s);
         this.sunRig.applyActiveShadingToMeshes(placed.meshes);
         this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
         this.setGizmoMode('select');
         this.selectFurnitureItem(placed);
+        this.renderModelLibraryUI();
         this.syncBlueprintOverlayCanvas();
         this.renderOutlinerTree();
         this.recordUndoState();
@@ -2604,15 +2613,25 @@ class ArchvizStudioProApp {
       (document.getElementById('togSsao') as HTMLInputElement).checked = this.sunRig.ssaoEnabled;
       (document.getElementById('togSsr') as HTMLInputElement).checked = this.sunRig.ssrEnabled;
       if (this.activeResult) {
+        if (enableBakedGi) {
+          this.bakingEngine.quickBakeIfNeeded(this.activeResult.bakeableMeshes, this.activeDesign);
+        }
         this.bakingEngine.setBakedGiVisible(enableBakedGi, this.activeResult.bakeableMeshes);
+        this.sunRig.ensureSceneMaterialsLightLimit(8);
       }
       this.refreshGuidedBakingUI();
       this.toast(`Raytracing / GI Method switched to ${method.toUpperCase()}`);
     });
 
     (document.getElementById('togBakedGi') as HTMLInputElement).addEventListener('change', (e) => {
+      const enabled = (e.target as HTMLInputElement).checked;
       if (this.activeResult) {
-        this.bakingEngine.setBakedGiVisible((e.target as HTMLInputElement).checked, this.activeResult.bakeableMeshes);
+        if (enabled) {
+          this.bakingEngine.quickBakeIfNeeded(this.activeResult.bakeableMeshes, this.activeDesign);
+        }
+        this.bakingEngine.setBakedGiVisible(enabled, this.activeResult.bakeableMeshes);
+        this.sunRig.ensureSceneMaterialsLightLimit(8);
+        this.refreshGuidedBakingUI();
       }
     });
     (document.getElementById('togSsao') as HTMLInputElement).addEventListener('change', (e) => {
@@ -2754,22 +2773,22 @@ class ArchvizStudioProApp {
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';
     });
 
-    // CAD Pane Tabs: Switch between Technical CAD Blueprint & Live 3D Warehouse Browser!
+    // CAD Pane Tabs: Switch between Technical CAD Blueprint & Built-in App Model Library!
     document.querySelectorAll<HTMLButtonElement>('.cad-pane-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.cad-pane-tab').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const tab = btn.dataset.cadtab;
-        const whPane = document.getElementById('warehouseBrowserPane');
-        if (tab === 'warehouse') {
-          whPane?.classList.remove('hidden');
-          // Ensure Split View is open so user can immediately drag & drop from 3D Warehouse into 3D View!
+        const modelPane = document.getElementById('cadModelLibraryPane');
+        if (tab === 'models') {
+          modelPane?.classList.remove('hidden');
+          // Ensure Split View is open so user can immediately drag & drop models into 3D View!
           if (this.splitPct >= 95) {
             this.setSplitView(true, 45);
           }
-          void this.warehousePanel.ensureLoaded();
+          this.renderCadModelLibraryUI();
         } else {
-          whPane?.classList.add('hidden');
+          modelPane?.classList.add('hidden');
           this.syncBlueprintOverlayCanvas();
         }
       });
