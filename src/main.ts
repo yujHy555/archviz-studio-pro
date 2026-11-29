@@ -173,6 +173,8 @@ class ArchvizStudioProApp {
       powerPreference: 'high-performance',
       antialias: true,
     });
+    // Crisp adaptive HiDPI resolution across 1080p, 1440p, 4K & ultrawide displays!
+    this.applyAdaptiveResolution();
     this.scene = new Scene(this.engine);
 
     // Surface discrete GPU badge when running inside the Standalone Desktop App
@@ -374,10 +376,22 @@ class ArchvizStudioProApp {
     });
 
     window.addEventListener('resize', () => {
-      this.engine.resize();
+      this.applyAdaptiveResolution();
       this.syncBlueprintOverlayCanvas();
       this.charSelector?.resize();
     });
+    // ResizeObserver guarantees instant adaptive resolution on window drag, monitor DPI switch, or split-pane resize!
+    if (typeof ResizeObserver !== 'undefined') {
+      const vpStage = document.getElementById('viewportStage');
+      const splitLayer = document.getElementById('blueprintSplitLayer');
+      const ro = new ResizeObserver(() => {
+        this.applyAdaptiveResolution();
+        this.syncBlueprintOverlayCanvas();
+        this.charSelector?.resize();
+      });
+      if (vpStage) ro.observe(vpStage);
+      if (splitLayer) ro.observe(splitLayer);
+    }
     window.addEventListener('orientationchange', () => {
       setTimeout(() => {
         this.engine.resize();
@@ -417,6 +431,12 @@ class ArchvizStudioProApp {
     };
     this.canvas.addEventListener('pointerup', endPan);
     this.canvas.addEventListener('pointercancel', endPan);
+  }
+
+  private applyAdaptiveResolution(): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.engine.setHardwareScalingLevel(1 / dpr);
+    this.engine.resize();
   }
 
   private toast(msg: string): void {
@@ -816,7 +836,8 @@ class ArchvizStudioProApp {
     await this.charController.activate(spec, spawnPos, lookTarget, this.activeDesign.storeyHeightM);
     this.scene.activeCamera = this.charController.camera;
 
-    document.getElementById('btnCamWalk')?.classList.add('active');
+    document.getElementById('btnCamPlayer')?.classList.add('active');
+    document.getElementById('btnCamWalk')?.classList.remove('active');
     document.getElementById('btnCamOrbit')?.classList.remove('active');
     document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
     const viewBtn = document.getElementById('btnWtViewMode');
@@ -932,6 +953,7 @@ class ArchvizStudioProApp {
 
     // Build real-time per-storey interior floor shadow rigs so ALL interior objects cast crisp floor shadows by default!
     this.syncInteriorFloorShadows();
+    this.charController.setSiteBounds(design.widthM, design.depthM);
 
     this.renderStoreyControls();
     this.renderRoomQuickButtons();
@@ -1262,6 +1284,7 @@ class ArchvizStudioProApp {
     this.setMinimapVisible(true);
 
     document.getElementById('btnCamWalk')?.classList.add('active');
+    document.getElementById('btnCamPlayer')?.classList.remove('active');
     document.getElementById('btnCamOrbit')?.classList.remove('active');
     this.toast(`🗺 Minimap → ${label} (WASD walk • [Z] open/close doors)`);
   }
@@ -2339,6 +2362,7 @@ class ArchvizStudioProApp {
     };
 
     document.getElementById('btnCamWalk')?.classList.add('active');
+    document.getElementById('btnCamPlayer')?.classList.remove('active');
     document.getElementById('btnCamOrbit')?.classList.remove('active');
     document.querySelectorAll<HTMLButtonElement>('#roomQuickButtons .cam-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.stopIdx === String(idx));
@@ -3547,7 +3571,16 @@ class ArchvizStudioProApp {
     document.getElementById('btnCamOrbit')?.addEventListener('click', () => this.switchToOrbit());
     document.getElementById('btnCamWalk')?.addEventListener('click', () => {
       this.autoTourPlaying = false;
+      this.usePlayerInTour = false;
+      this.charSelector.setPlayerTourActive(false);
+      this.charController.deactivate();
+      document.getElementById('btnCamPlayer')?.classList.remove('active');
+      document.getElementById('btnWtViewMode')?.classList.add('hidden');
       this.jumpToRoomStop(0);
+    });
+    document.getElementById('btnCamPlayer')?.addEventListener('click', () => {
+      const next = !this.charController.active;
+      void this.setPlayerTourMode(this.charSelector.selectedChar, next);
     });
     document.getElementById('btnToggleMinimap')?.addEventListener('click', () => {
       this.setMinimapVisible(!this.minimapVisible);
@@ -3712,6 +3745,7 @@ class ArchvizStudioProApp {
     this.orbitCam.attachControl(false, true, 2);
     document.getElementById('btnCamOrbit')?.classList.add('active');
     document.getElementById('btnCamWalk')?.classList.remove('active');
+    document.getElementById('btnCamPlayer')?.classList.remove('active');
     document.getElementById('doorPromptPill')?.classList.add('hidden');
     document.getElementById('walkthroughInteractiveBar')?.classList.add('hidden');
     document.getElementById('btnWtViewMode')?.classList.add('hidden');

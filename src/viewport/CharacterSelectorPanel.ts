@@ -32,7 +32,7 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
   {
     id: 'man_01',
     name: 'Alex — Casual Archviz',
-    subtitle: 'Mixamo Rig • 65 Bones • Idle & Walk • 2K Diffuse',
+    subtitle: 'Mixamo Rig • 65 Bones • Idle & In-Place Walk • 2K Diffuse',
     rootUrl: '/assets/characters/',
     fileName: 'man_01.glb',
     heightM: 1.82,
@@ -41,17 +41,25 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
 ];
 
 /**
- * Interactive 3D Character Selector Tab with Studio Turntable, Mixamo Idle/Walk Preview,
- * and embedded Blender-style 3D Navigation Gizmo!
+ * Interactive 3D Character Selector Studio Tab:
+ * - Adaptive HiDPI 3D Studio Turntable with ResizeObserver (adapts cleanly to any window/split size!)
+ * - Embedded Blender-style 3D Navigation Gizmo inside the Character Selector viewport
+ * - Smooth weighted Idle <-> In-Place Walk crossfade transitions (via UI buttons, Walk Speed slider, OR holding [W]/[↑]!)
+ * - 1-click "Spawn & Play in 3D Scene (3rd-Person)" handoff to the AAA Character Controller
  */
 export class CharacterSelectorPanel {
+  private container: HTMLElement;
+  private stageWrap: HTMLElement;
   private canvas: HTMLCanvasElement;
   private gizmoCanvas: HTMLCanvasElement;
   private rosterEl: HTMLElement;
   private statusEl: HTMLElement;
   private useBtn: HTMLButtonElement;
-  private animToggleBtn: HTMLButtonElement;
+  private idleBtn: HTMLButtonElement;
+  private walkBtn: HTMLButtonElement;
   private spinToggleBtn: HTMLButtonElement;
+  private speedSlider: HTMLInputElement | null;
+  private speedValEl: HTMLElement | null;
 
   private engine: Engine | null = null;
   private scene: Scene | null = null;
@@ -62,23 +70,35 @@ export class CharacterSelectorPanel {
   private loadedCharRoot: TransformNode | null = null;
   private loadedMeshes: AbstractMesh[] = [];
   private animGroups: AnimationGroup[] = [];
+  private idleAnim: AnimationGroup | null = null;
+  private walkAnim: AnimationGroup | null = null;
+  private resizeObs: ResizeObserver | null = null;
 
   private visible = false;
   private spinning = true;
-  private previewAnim: 'Idle' | 'Walk' = 'Idle';
+  private lockedWalkMode = false;
+  private holdWalkKey = false;
+  private walkBlend = 0; // 0 = Idle, 1 = Walk (In-Place)
+  private walkSpeedRatio = 1.0;
+
   public selectedChar: CharacterSpec = CHARACTER_ROSTER[0];
   public playerTourActive = false;
 
   public onUsePlayerForTour?: (spec: CharacterSpec, active: boolean) => void;
 
   constructor(container: HTMLElement) {
+    this.container = container;
+    this.stageWrap = container.querySelector('.char-stage-wrap') as HTMLElement;
     this.canvas = container.querySelector('#charTurntableCanvas') as HTMLCanvasElement;
     this.gizmoCanvas = container.querySelector('#charNavGizmo') as HTMLCanvasElement;
     this.rosterEl = container.querySelector('#charRosterList') as HTMLElement;
     this.statusEl = container.querySelector('#charPreviewStatus') as HTMLElement;
     this.useBtn = container.querySelector('#btnUsePlayerForTour') as HTMLButtonElement;
-    this.animToggleBtn = container.querySelector('#btnCharPreviewAnim') as HTMLButtonElement;
+    this.idleBtn = container.querySelector('#btnCharIdleMode') as HTMLButtonElement;
+    this.walkBtn = container.querySelector('#btnCharWalkMode') as HTMLButtonElement;
     this.spinToggleBtn = container.querySelector('#btnCharSpinToggle') as HTMLButtonElement;
+    this.speedSlider = container.querySelector('#slCharWalkSpeed') as HTMLInputElement | null;
+    this.speedValEl = container.querySelector('#valCharWalkSpeed') as HTMLElement | null;
 
     this.renderRoster();
 
@@ -88,17 +108,58 @@ export class CharacterSelectorPanel {
       this.onUsePlayerForTour?.(this.selectedChar, this.playerTourActive);
     });
 
-    this.animToggleBtn?.addEventListener('click', () => {
-      this.previewAnim = this.previewAnim === 'Idle' ? 'Walk' : 'Idle';
-      this.animToggleBtn.textContent = this.previewAnim === 'Idle' ? '🚶 Preview Walk' : '🧍 Preview Idle';
-      this.playPreviewAnimation(this.previewAnim);
+    this.idleBtn?.addEventListener('click', () => {
+      this.lockedWalkMode = false;
+      this.syncAnimButtons();
+    });
+
+    this.walkBtn?.addEventListener('click', () => {
+      this.lockedWalkMode = true;
+      this.syncAnimButtons();
     });
 
     this.spinToggleBtn?.addEventListener('click', () => {
       this.spinning = !this.spinning;
       this.spinToggleBtn.classList.toggle('active', this.spinning);
-      this.spinToggleBtn.textContent = this.spinning ? '⟳ Turntable: ON' : '⟳ Turntable: OFF';
+      this.spinToggleBtn.textContent = this.spinning ? '⟳ Spin: ON' : '⟳ Spin: OFF';
     });
+
+    this.speedSlider?.addEventListener('input', () => {
+      this.walkSpeedRatio = parseFloat(this.speedSlider!.value) || 1.0;
+      if (this.speedValEl) this.speedValEl.textContent = `${this.walkSpeedRatio.toFixed(1)}×`;
+    });
+
+    // Interactive Hold [W]/[↑] while Character Selector is open -> walk smoothly in place, release -> smooth transition to Idle!
+    window.addEventListener('keydown', (e) => {
+      if (!this.visible || this.playerTourActive) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const k = e.key.toLowerCase();
+      if (k === 'w' || k === 'arrowup') {
+        this.holdWalkKey = true;
+        this.syncAnimButtons();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'w' || k === 'arrowup') {
+        this.holdWalkKey = false;
+        this.syncAnimButtons();
+      }
+    });
+
+    // Adaptive Resolution ResizeObserver: stays crisp whenever window or split-divider resizes!
+    if (typeof ResizeObserver !== 'undefined' && this.stageWrap) {
+      this.resizeObs = new ResizeObserver(() => this.resize());
+      this.resizeObs.observe(this.stageWrap);
+    }
+    void this.container;
+  }
+
+  private syncAnimButtons(): void {
+    const walking = this.lockedWalkMode || this.holdWalkKey;
+    this.idleBtn?.classList.toggle('active', !walking);
+    this.walkBtn?.classList.toggle('active', walking);
   }
 
   public setPlayerTourActive(active: boolean): void {
@@ -110,8 +171,8 @@ export class CharacterSelectorPanel {
     if (!this.useBtn) return;
     this.useBtn.classList.toggle('active-player', this.playerTourActive);
     this.useBtn.textContent = this.playerTourActive
-      ? '✓ Player Active in Walkthrough (Click to Exit)'
-      : '🎮 Use Player for Walkthrough Tour';
+      ? '✓ Active in 3D Walkthrough (Click to Exit)'
+      : '🎮 Spawn & Play in 3D Scene (3rd-Person)';
   }
 
   private renderRoster(): void {
@@ -144,16 +205,16 @@ export class CharacterSelectorPanel {
     this.visible = v;
     if (v) {
       this.ensureInitialized();
-      setTimeout(() => {
-        this.engine?.resize();
-      }, 30);
+      requestAnimationFrame(() => this.resize());
+      setTimeout(() => this.resize(), 80);
     }
   }
 
   public resize(): void {
-    if (this.visible && this.engine) {
-      this.engine.resize();
-    }
+    if (!this.visible || !this.engine) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.engine.setHardwareScalingLevel(1 / dpr);
+    this.engine.resize();
   }
 
   private ensureInitialized(): void {
@@ -165,6 +226,8 @@ export class CharacterSelectorPanel {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.engine.setHardwareScalingLevel(1 / dpr);
 
     const scene = new Scene(this.engine);
     scene.clearColor = new Color4(0.055, 0.08, 0.125, 1.0);
@@ -173,8 +236,8 @@ export class CharacterSelectorPanel {
     const cam = new ArcRotateCamera(
       'charStudioCam',
       -Math.PI * 0.5,
-      Math.PI * 0.45,
-      3.15,
+      Math.PI * 0.46,
+      3.1,
       new Vector3(0, 0.96, 0),
       scene
     );
@@ -260,8 +323,22 @@ export class CharacterSelectorPanel {
       if (!this.visible || !this.scene) return;
       const dt = Math.min(0.05, this.engine!.getDeltaTime() / 1000);
       if (this.spinning && this.turntableRoot) {
-        this.turntableRoot.rotation.y += dt * 0.36;
+        this.turntableRoot.rotation.y += dt * 0.34;
       }
+
+      // Smooth AAA weighted crossfade between Idle and In-Place Walk right on the turntable!
+      const wantWalk = this.lockedWalkMode || this.holdWalkKey;
+      const targetBlend = wantWalk ? 1.0 : 0.0;
+      this.walkBlend += (targetBlend - this.walkBlend) * (1 - Math.exp(-8.5 * dt));
+
+      if (this.idleAnim) {
+        this.idleAnim.setWeightForAllAnimatables(1.0 - this.walkBlend);
+      }
+      if (this.walkAnim) {
+        this.walkAnim.setWeightForAllAnimatables(this.walkBlend);
+        this.walkAnim.speedRatio = this.walkSpeedRatio;
+      }
+
       this.scene.render();
       this.navGizmo?.render();
     });
@@ -273,9 +350,10 @@ export class CharacterSelectorPanel {
     if (!this.scene || !this.turntableRoot) return;
     if (this.statusEl) this.statusEl.textContent = `Loading ${spec.name}...`;
 
-    // Dispose previous character cleanly
     for (const ag of this.animGroups) ag.dispose();
     this.animGroups = [];
+    this.idleAnim = null;
+    this.walkAnim = null;
     for (const m of this.loadedMeshes) m.dispose();
     this.loadedMeshes = [];
     if (this.loadedCharRoot) {
@@ -296,7 +374,6 @@ export class CharacterSelectorPanel {
         this.loadedMeshes.push(m);
       }
 
-      // Compute vertical bounds so feet rest cleanly at Y = 0.000 on turntable
       holder.computeWorldMatrix(true);
       let minY = Infinity;
       let maxY = -Infinity;
@@ -315,32 +392,30 @@ export class CharacterSelectorPanel {
       }
 
       this.animGroups = result.animationGroups || [];
-      for (const ag of this.animGroups) {
-        ag.stop();
+      for (const ag of this.animGroups) ag.stop();
+
+      this.idleAnim =
+        this.animGroups.find((a) => a.name.toLowerCase().includes('idle')) || this.animGroups[0] || null;
+      this.walkAnim =
+        this.animGroups.find((a) => a.name.toLowerCase().includes('walk')) || this.animGroups[1] || null;
+
+      this.walkBlend = this.lockedWalkMode ? 1.0 : 0.0;
+      if (this.idleAnim) {
+        this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
+        this.idleAnim.setWeightForAllAnimatables(1.0 - this.walkBlend);
       }
-      this.playPreviewAnimation(this.previewAnim);
+      if (this.walkAnim) {
+        this.walkAnim.start(true, this.walkSpeedRatio, this.walkAnim.from, this.walkAnim.to, false);
+        this.walkAnim.setWeightForAllAnimatables(this.walkBlend);
+      }
 
       const animNames = this.animGroups.map((a) => a.name).join(' • ') || 'Static';
       if (this.statusEl) {
-        this.statusEl.textContent = `${spec.name} • Animations: ${animNames} • Drag to orbit`;
+        this.statusEl.textContent = `${spec.name} • Clips: ${animNames} • Hold [W] to test In-Place Walk ↔ Idle`;
       }
     } catch (err) {
       console.warn('[CharacterSelectorPanel] Failed to load character:', err);
       if (this.statusEl) this.statusEl.textContent = `Could not load ${spec.fileName}`;
-    }
-  }
-
-  private playPreviewAnimation(targetName: 'Idle' | 'Walk'): void {
-    if (this.animGroups.length === 0) return;
-    const match =
-      this.animGroups.find((a) => a.name.toLowerCase().includes(targetName.toLowerCase())) ||
-      this.animGroups[0];
-    for (const ag of this.animGroups) {
-      if (ag === match) {
-        ag.start(true, 1.0, ag.from, ag.to, false);
-      } else {
-        ag.stop();
-      }
     }
   }
 }

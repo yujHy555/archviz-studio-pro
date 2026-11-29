@@ -8,6 +8,9 @@ import {
   AnimationGroup,
   SceneLoader,
   LinesMesh,
+  Material,
+  PBRMaterial,
+  StandardMaterial,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { CharacterSpec } from './CharacterSelectorPanel';
@@ -24,12 +27,15 @@ export interface CharacterControllerCallbacks {
 }
 
 /**
- * Next-Gen Triple-AAA Third-Person Over-the-Shoulder Character Controller & Camera Occlusion System:
- * - Supports Mixamo-rigged .GLB characters with smooth weighted Idle <-> Walk crossfade blending
- * - Default Over-the-Shoulder Third-Person camera with smooth spring damping & mouse/right-stick orbit
- * - Next-Gen Camera Collision / Occlusion Transparency: any wall, ceiling, door or object obstructing
- *   or clipping the camera smoothly fades translucent (visibility ~0.20) ONLY while clipping, then restores to 1.0!
- * - Full WASD + Shift Sprint + Mouse Drag/Wheel + Standard Xbox/PlayStation Gamepad Controller support!
+ * Next-Gen Triple-AAA Third-Person Over-the-Shoulder Character Controller,
+ * Solid Multi-Tier Capsule Collision System & Per-Mesh Cutaway Camera Occlusion Transparency:
+ * - Smooth weighted Idle <-> Walk crossfade blending driven by keyboard or analog Gamepad stick
+ * - 3-Tier Cylindrical Capsule Collision (shin/furniture 0.35m, waist/counters 0.95m, head/lintels 1.55m)
+ *   with tangential wall sliding & automatic stair climbing (step-up up to 0.38m)
+ * - Next-Gen Camera Occlusion / Clipping Cutaway: ANY wall, ceiling, column, closed door or furniture
+ *   between the character and camera (or clipping within 0.45m of the lens) swaps cleanly to a translucent
+ *   cutaway material (alpha ~0.20) ONLY while clipping, and restores its exact opaque PBR material immediately!
+ * - Full WASD + Shift Sprint + Mouse Drag/Wheel + Xbox/PlayStation Gamepad Controller support!
  */
 export class ThirdPersonCharacterController {
   private scene: Scene;
@@ -54,11 +60,12 @@ export class ThirdPersonCharacterController {
   public position = new Vector3(0, 0.09, 2.0);
   private charYaw = 0;
   private camYaw = 0;
-  private camPitch = 0.22; // Slight downward architectural gaze
-  private followDistance = 2.75; // Generous cinematic space behind character
+  private camPitch = 0.22;
+  private followDistance = 2.85; // Generous cinematic space behind character
   private smoothCamPos = new Vector3(0, 2.0, -1.0);
   private smoothLookTarget = new Vector3(0, 1.5, 2.0);
   private storeyHeightM = 3.4;
+  private siteBounds = { minX: -55, maxX: 55, minZ: -55, maxZ: 55 };
 
   // Input State (Keyboard + Mouse + Gamepad)
   private keys = new Set<string>();
@@ -68,8 +75,12 @@ export class ThirdPersonCharacterController {
   private prevGamepadButtons: boolean[] = [];
   private gamepadConnected = false;
 
-  // Next-Gen Camera Occlusion / Clipping Transparency Tracker
-  private occludedMeshes = new Map<AbstractMesh, { originalVis: number; currentVis: number }>();
+  // Next-Gen Per-Mesh Camera Cutaway Transparency System (works 100% on opaque PBRMaterials!)
+  private cutawayMatCache = new Map<Material, Material>();
+  private occludedMeshes = new Map<
+    AbstractMesh,
+    { originalMat: Material | null; cutawayMat: Material | null; holdTimer: number }
+  >();
 
   constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CharacterControllerCallbacks = {}) {
     this.scene = scene;
@@ -79,9 +90,15 @@ export class ThirdPersonCharacterController {
     this.camera = new FreeCamera('aaaThirdPersonCam', new Vector3(0, 2.0, -1.0), scene);
     this.camera.minZ = 0.1;
     this.camera.maxZ = 1800;
-    this.camera.fov = 0.96; // ~24-28mm cinematic architectural lens
+    this.camera.fov = 0.96;
 
     this.bindInputs();
+  }
+
+  public setSiteBounds(widthM: number, depthM: number): void {
+    const padX = Math.max(24, widthM * 0.5 + 20);
+    const padZ = Math.max(24, depthM * 0.5 + 20);
+    this.siteBounds = { minX: -padX, maxX: padX, minZ: -padZ, maxZ: padZ };
   }
 
   private bindInputs(): void {
@@ -95,7 +112,6 @@ export class ThirdPersonCharacterController {
         e.preventDefault();
         this.toggleFirstPerson();
       } else if (k === 'q' && !e.ctrlKey && !e.metaKey) {
-        // Swap shoulder side smoothly when in 3rd person!
         this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
       }
     });
@@ -125,7 +141,7 @@ export class ThirdPersonCharacterController {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       this.camYaw += dx * 0.0046;
-      this.camPitch = Math.max(-0.48, Math.min(1.05, this.camPitch + dy * 0.0038));
+      this.camPitch = Math.max(-0.42, Math.min(1.02, this.camPitch + dy * 0.0038));
     });
 
     window.addEventListener('pointerup', () => {
@@ -157,21 +173,23 @@ export class ThirdPersonCharacterController {
     for (const m of this.playerMeshes) {
       m.isVisible = !this.isFirstPerson;
     }
+    if (this.isFirstPerson) {
+      this.restoreAllOccludedMeshesImmediate();
+    }
     this.callbacks.onViewPerspectiveChanged?.(this.isFirstPerson);
     return this.isFirstPerson;
   }
 
   public setPositionAndLook(pos: Vector3, lookAt: Vector3): void {
     this.position.set(pos.x, Math.max(0, pos.y - 1.55), pos.z);
-    // Ground cleanly onto floor right at spawn
-    const groundY = this.probeFloorHeight(this.position.x, this.position.y + 1.2, this.position.z);
+    const groundY = this.probeFloorHeight(this.position.x, this.position.y + 1.25, this.position.z);
     if (groundY !== null) this.position.y = groundY;
 
     const dir = lookAt.subtract(pos);
     const yaw = Math.atan2(dir.x, dir.z);
     this.charYaw = yaw;
     this.camYaw = yaw;
-    this.camPitch = 0.16;
+    this.camPitch = 0.18;
 
     if (this.playerRoot) {
       this.playerRoot.position.copyFrom(this.position);
@@ -209,7 +227,6 @@ export class ThirdPersonCharacterController {
 
     this.setPositionAndLook(spawnPos, lookTarget);
 
-    // Ensure Idle is playing smoothly
     this.walkBlend = 0;
     if (this.idleAnim) {
       this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
@@ -265,7 +282,6 @@ export class ThirdPersonCharacterController {
         this.playerMeshes.push(m);
       }
 
-      // Normalize height cleanly to spec.heightM with feet flush at Y = 0.000!
       pivot.computeWorldMatrix(true);
       let minY = Infinity;
       let maxY = -Infinity;
@@ -285,7 +301,6 @@ export class ThirdPersonCharacterController {
         pivot.rotation.y = spec.facingOffsetRad;
       }
 
-      // Register real-time shadows (both exterior sun + interior floor shadows!) & shading mode
       this.callbacks.onRegisterShadows?.(this.playerMeshes, 0);
       this.callbacks.onApplyActiveShading?.(this.playerMeshes);
 
@@ -311,14 +326,22 @@ export class ThirdPersonCharacterController {
     return Math.max(0, Math.floor((this.position.y + 0.35) / this.storeyHeightM));
   }
 
-  /** Probes floor / stair / patio height directly beneath (x, fromY, z) so the character walks smoothly up stairs! */
+  /** Probes walkable floor / stair / patio / terrain surface beneath (x, fromY, z). */
   private probeFloorHeight(x: number, fromY: number, z: number): number | null {
-    const ray = new Ray(new Vector3(x, fromY, z), new Vector3(0, -1, 0), 2.4);
+    const ray = new Ray(new Vector3(x, fromY, z), new Vector3(0, -1, 0), 2.5);
     const hit = this.scene.pickWithRay(ray, (m) => {
       if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
       if (m.metadata?.isPlayerCharacter) return false;
       const lname = m.name.toLowerCase();
-      if (lname.includes('skybox') || lname.includes('cloud') || lname.includes('gizmo') || lname.includes('pool_water')) {
+      if (
+        lname.includes('skybox') ||
+        lname.includes('cloud') ||
+        lname.includes('gizmo') ||
+        lname.includes('pool_water') ||
+        lname.includes('curtain') ||
+        lname.includes('iesbeam') ||
+        lname.includes('peg')
+      ) {
         return false;
       }
       return true;
@@ -329,31 +352,63 @@ export class ThirdPersonCharacterController {
     return null;
   }
 
-  /** Simple horizontal collision probe so character never clips blindly through closed walls or closed doors. */
-  private isBlockedHorizontally(fromPos: Vector3, moveDir: Vector3, dist: number): boolean {
-    const probeDist = dist + 0.34;
-    const origin = new Vector3(fromPos.x, fromPos.y + 0.92, fromPos.z);
-    const ray = new Ray(origin, moveDir, probeDist);
-    const hit = this.scene.pickWithRay(ray, (m) => {
-      if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
-      if (m.metadata?.isPlayerCharacter) return false;
-      const lname = m.name.toLowerCase();
-      if (
-        lname.includes('skybox') ||
-        lname.includes('cloud') ||
-        lname.includes('gizmo') ||
-        lname.includes('stair') ||
-        lname.includes('floor') ||
-        lname.includes('lawn') ||
-        lname.includes('patio') ||
-        lname.includes('driveway') ||
-        lname.includes('peg')
-      ) {
-        return false;
+  /**
+   * Solid Triple-AAA 3-Tier Cylindrical Capsule Collision Sweeper:
+   * Checks shin/furniture (0.42m), waist/counters (0.98m), and chest/lintels (1.52m)
+   * across center + left/right shoulder whisker rays (±30°), allowing smooth stair climbing
+   * while solidly blocking walls, closed doors, sofas, beds, tables, islands, and railings!
+   */
+  private isCapsuleBlocked(fromPos: Vector3, moveDir: Vector3, stepDist: number): boolean {
+    const radius = 0.36;
+    const probeDist = stepDist + radius;
+    const heights = [0.44, 0.98, 1.52];
+    const yawAngles = [0, 0.52, -0.52]; // 0°, +30°, -30° shoulder whiskers
+
+    const baseYaw = Math.atan2(moveDir.x, moveDir.z);
+
+    for (const h of heights) {
+      const origin = new Vector3(fromPos.x, fromPos.y + h, fromPos.z);
+      for (const aOff of yawAngles) {
+        const a = baseYaw + aOff;
+        const dir = new Vector3(Math.sin(a), 0, Math.cos(a));
+        const len = aOff === 0 ? probeDist : radius + stepDist * 0.7;
+        const ray = new Ray(origin, dir, len);
+        const hit = this.scene.pickWithRay(ray, (m) => {
+          if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
+          if (m.metadata?.isPlayerCharacter) return false;
+          if (m.getTotalVertices() === 0) return false;
+          const lname = m.name.toLowerCase();
+          if (
+            lname.includes('skybox') ||
+            lname.includes('cloud') ||
+            lname.includes('gizmo') ||
+            lname.includes('measureline') ||
+            lname.includes('placementfootprint') ||
+            lname.includes('iesbeam') ||
+            lname.includes('iesbulb') ||
+            lname.includes('peg') ||
+            lname.includes('curtain') ||
+            lname.includes('floor_') ||
+            lname.includes('site_aaa') ||
+            lname.includes('plot_land') ||
+            lname.includes('patio') ||
+            lname.includes('driveway')
+          ) {
+            return false;
+          }
+          // Allow climbing stair treads cleanly at shin level (h <= 0.5) while still blocking stair railings/walls!
+          if (h <= 0.5 && (lname.includes('stair') || lname.includes('step') || lname.includes('tread'))) {
+            return false;
+          }
+          return true;
+        });
+
+        if (hit && hit.hit && hit.distance < len) {
+          return true;
+        }
       }
-      return true;
-    });
-    return Boolean(hit && hit.hit && hit.distance < probeDist);
+    }
+    return false;
   }
 
   private computeDesiredCameraPose(): { camPos: Vector3; focusPos: Vector3 } {
@@ -372,24 +427,26 @@ export class ThirdPersonCharacterController {
       return { camPos: eyePos, focusPos: eyePos.add(lookDir.scale(5.0)) };
     }
 
-    // Over-the-Shoulder Third-Person Focus Point (head/upper torso + slight lateral shoulder offset)
+    // Over-the-Shoulder Third-Person Focus Point (head/shoulder + slight lateral offset)
     const shoulderOffset = 0.46 * this.shoulderSide;
     const focusPos = new Vector3(
       this.position.x + rightX * shoulderOffset,
-      this.position.y + 1.5,
+      this.position.y + 1.52,
       this.position.z + rightZ * shoulderOffset
     );
 
     const horizDist = Math.cos(this.camPitch) * this.followDistance;
     const vertOffset = Math.sin(this.camPitch) * this.followDistance;
 
-    const camPos = new Vector3(
-      focusPos.x - fwdX * horizDist,
-      Math.max(this.position.y + 0.45, focusPos.y + vertOffset + 0.16),
-      focusPos.z - fwdZ * horizDist
-    );
+    let camY = focusPos.y + vertOffset + 0.14;
+    // Keep camera safely above the floor directly underneath the camera lens so it NEVER clips under floors!
+    const camX = focusPos.x - fwdX * horizDist;
+    const camZ = focusPos.z - fwdZ * horizDist;
+    const camFloor = this.probeFloorHeight(camX, focusPos.y + 0.4, camZ);
+    const minCamY = Math.max(this.position.y + 0.42, camFloor !== null ? camFloor + 0.36 : 0.36);
+    camY = Math.max(minCamY, camY);
 
-    return { camPos, focusPos };
+    return { camPos: new Vector3(camX, camY, camZ), focusPos };
   }
 
   private isOcclusionCandidate(m: AbstractMesh): boolean {
@@ -398,7 +455,7 @@ export class ThirdPersonCharacterController {
     if (m.getTotalVertices() === 0) return false;
     const archType = (m.metadata?.archType as string) || '';
     const lname = m.name.toLowerCase();
-    // Never fade the ground/floor the character walks on, skybox, clouds, water, or UI gizmos!
+    // Never fade the floor/ground/patio the character walks on, skybox, clouds, water, or gizmos
     if (
       archType === 'floor' ||
       lname.includes('floor_') ||
@@ -409,7 +466,8 @@ export class ThirdPersonCharacterController {
       lname.includes('skybox') ||
       lname.includes('cloud') ||
       lname.includes('gizmo') ||
-      lname.includes('pool_water')
+      lname.includes('pool_water') ||
+      lname.includes('glazing')
     ) {
       return false;
     }
@@ -417,10 +475,44 @@ export class ThirdPersonCharacterController {
   }
 
   /**
-   * Super Next-Gen Camera Occlusion / Clipping Transparency System:
-   * Casts a multi-ray bundle from character focus -> camera lens; any wall, ceiling, column, door or
-   * furniture clipping or blocking the view smoothly fades translucent (visibility = 0.20) ONLY while
-   * clipping, then smoothly restores back to 1.0 the instant the camera clears it!
+   * Creates or returns a cached translucent cutaway twin of any opaque PBR/Standard material
+   * so ONLY the exact wall/ceiling/object clipping the camera turns translucent (~20% opacity)
+   * while all other walls sharing the base material remain 100% crisp solid opaque!
+   */
+  private getOrCreateCutawayMaterial(origMat: Material | null): Material | null {
+    if (!origMat) return null;
+    const cached = this.cutawayMatCache.get(origMat);
+    if (cached) return cached;
+
+    let cut: Material | null = null;
+    if (origMat instanceof PBRMaterial) {
+      const c = origMat.clone(`${origMat.name}_camCutaway`);
+      c.alpha = 0.2;
+      c.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      c.backFaceCulling = false;
+      c.needDepthPrePass = false;
+      c.disableDepthWrite = true;
+      cut = c;
+    } else if (origMat instanceof StandardMaterial) {
+      const c = origMat.clone(`${origMat.name}_camCutaway`);
+      c.alpha = 0.2;
+      c.backFaceCulling = false;
+      c.disableDepthWrite = true;
+      cut = c;
+    }
+
+    if (cut) {
+      this.cutawayMatCache.set(origMat, cut);
+    }
+    return cut;
+  }
+
+  /**
+   * Super Next-Gen Camera Collision & Clipping Cutaway System:
+   * Casts a 5-ray lens bundle from character focus -> camera lens (+45cm past lens for clip detection).
+   * Any wall, ceiling, pillar, door, or furniture obstructing or clipping the camera smoothly switches
+   * to its translucent ghost cutaway twin (alpha 0.20) for the exact duration of clipping, with a short
+   * 0.14s anti-flicker hysteresis before snapping cleanly back to its exact original opaque PBR material!
    */
   private updateCameraOcclusionTransparency(focusPos: Vector3, camPos: Vector3, dt: number): void {
     const activeSet = new Set<AbstractMesh>();
@@ -433,25 +525,25 @@ export class ThirdPersonCharacterController {
         const right = Vector3.Cross(Vector3.Up(), dir).normalize();
         const up = Vector3.Cross(dir, right).normalize();
 
-        // 5-ray bundle (center + 4 lens-margin rays) catches wall edges & ceiling soffits cleanly!
+        // 5-ray bundle (center + 4 lens-margin rays) catches walls, ceilings & furniture edges reliably!
         const offsets = [
           Vector3.Zero(),
-          right.scale(0.18),
-          right.scale(-0.18),
-          up.scale(0.16),
-          up.scale(-0.14),
+          right.scale(0.22),
+          right.scale(-0.22),
+          up.scale(0.18),
+          up.scale(-0.16),
         ];
 
         for (const off of offsets) {
-          const origin = focusPos.add(off.scale(0.35));
+          const origin = focusPos.add(off.scale(0.3));
           const target = camPos.add(off);
           const seg = target.subtract(origin);
-          const segLen = seg.length() + 0.35; // Extend 35cm past lens to catch clipping surfaces!
+          const segLen = seg.length() + 0.45; // 45cm clip buffer around camera lens!
           const ray = new Ray(origin, seg.normalize(), segLen);
           const hits = this.scene.multiPickWithRay(ray, (m) => this.isOcclusionCandidate(m));
           if (hits) {
             for (const h of hits) {
-              if (h.hit && h.pickedMesh && h.distance > 0.15 && h.distance <= segLen) {
+              if (h.hit && h.pickedMesh && h.distance > 0.12 && h.distance <= segLen) {
                 activeSet.add(h.pickedMesh);
               }
             }
@@ -460,32 +552,34 @@ export class ThirdPersonCharacterController {
       }
     }
 
-    const fadeRate = 1 - Math.exp(-14 * dt);
-
-    // Register newly occluding meshes and smoothly fade them translucent (0.20)
+    // Apply cutaway translucent material to newly obstructing/clipping meshes
     for (const m of activeSet) {
-      let entry = this.occludedMeshes.get(m);
-      if (!entry) {
-        entry = { originalVis: m.visibility, currentVis: m.visibility };
-        this.occludedMeshes.set(m, entry);
+      const existing = this.occludedMeshes.get(m);
+      if (existing) {
+        existing.holdTimer = 0.14; // Smooth anti-flicker hold while clipping
+      } else {
+        const origMat = m.material;
+        const cutMat = this.getOrCreateCutawayMaterial(origMat);
+        if (cutMat) {
+          m.material = cutMat;
+          this.occludedMeshes.set(m, { originalMat: origMat, cutawayMat: cutMat, holdTimer: 0.14 });
+        }
       }
-      entry.currentVis += (0.2 - entry.currentVis) * fadeRate;
-      m.visibility = entry.currentVis;
     }
 
-    // Smoothly restore cleared meshes back to their original opacity (1.0)
+    // Restore cleared meshes back to their exact original opaque PBR material once clear
     for (const [m, entry] of Array.from(this.occludedMeshes.entries())) {
       if (m.isDisposed()) {
         this.occludedMeshes.delete(m);
         continue;
       }
       if (!activeSet.has(m)) {
-        entry.currentVis += (entry.originalVis - entry.currentVis) * fadeRate;
-        if (Math.abs(entry.originalVis - entry.currentVis) < 0.015) {
-          m.visibility = entry.originalVis;
+        entry.holdTimer -= dt;
+        if (entry.holdTimer <= 0) {
+          if (m.material === entry.cutawayMat) {
+            m.material = entry.originalMat;
+          }
           this.occludedMeshes.delete(m);
-        } else {
-          m.visibility = entry.currentVis;
         }
       }
     }
@@ -493,8 +587,8 @@ export class ThirdPersonCharacterController {
 
   private restoreAllOccludedMeshesImmediate(): void {
     for (const [m, entry] of this.occludedMeshes.entries()) {
-      if (!m.isDisposed()) {
-        m.visibility = entry.originalVis;
+      if (!m.isDisposed() && m.material === entry.cutawayMat) {
+        m.material = entry.originalMat;
       }
     }
     this.occludedMeshes.clear();
@@ -533,18 +627,15 @@ export class ThirdPersonCharacterController {
     const ry = Math.abs(pad.axes[3] || 0) > dead ? pad.axes[3] : 0;
 
     moveX = lx;
-    moveZ = -ly; // Push stick forward (-1) -> move forward (+1)
+    moveZ = -ly;
 
-    // Smooth Right-Stick Camera Orbit
     if (rx !== 0 || ry !== 0) {
       this.camYaw += rx * 2.35 * dt;
-      this.camPitch = Math.max(-0.48, Math.min(1.05, this.camPitch + ry * 1.65 * dt));
+      this.camPitch = Math.max(-0.42, Math.min(1.02, this.camPitch + ry * 1.65 * dt));
     }
 
-    // L3 (button 10) or RT (button 7) sprints
     sprint = Boolean(pad.buttons[10]?.pressed || (pad.buttons[7]?.value ?? 0) > 0.35);
 
-    // Rising-edge button actions
     const pressedNow = (idx: number): boolean => {
       const cur = Boolean(pad!.buttons[idx]?.pressed);
       const prev = Boolean(this.prevGamepadButtons[idx]);
@@ -552,30 +643,12 @@ export class ThirdPersonCharacterController {
       return cur && !prev;
     };
 
-    if (pressedNow(0) || pressedNow(2)) {
-      // A / Cross or X / Square -> Open/Close Door
-      this.callbacks.onInteractDoor?.(this.position.clone());
-    }
-    if (pressedNow(3)) {
-      // Y / Triangle -> Toggle Interior Lights
-      this.callbacks.onToggleLights?.();
-    }
-    if (pressedNow(1)) {
-      // B / Circle -> Toggle 3rd-Person / 1st-Person
-      this.toggleFirstPerson();
-    }
-    if (pressedNow(4)) {
-      // LB -> Swap Over-the-Shoulder Side
-      this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
-    }
-    if (pressedNow(5)) {
-      // RB -> Cycle Time of Day
-      this.callbacks.onCycleTime?.();
-    }
-    if (pressedNow(9)) {
-      // Start -> Toggle Minimap
-      this.callbacks.onToggleMinimap?.();
-    }
+    if (pressedNow(0) || pressedNow(2)) this.callbacks.onInteractDoor?.(this.position.clone());
+    if (pressedNow(3)) this.callbacks.onToggleLights?.();
+    if (pressedNow(1)) this.toggleFirstPerson();
+    if (pressedNow(4)) this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
+    if (pressedNow(5)) this.callbacks.onCycleTime?.();
+    if (pressedNow(9)) this.callbacks.onToggleMinimap?.();
 
     return { moveX, moveZ, sprint };
   }
@@ -602,13 +675,14 @@ export class ThirdPersonCharacterController {
 
     const mag = Math.min(1.0, Math.hypot(inX, inZ));
     let movingSpeedRatio = 0;
+    let actuallyMoved = false;
 
     if (mag > 0.04) {
       const fwd = new Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
       const right = new Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
       const moveDir = fwd.scale(inZ).add(right.scale(inX)).normalize();
 
-      // Smoothly rotate character to face travel direction
+      // Smoothly turn character toward travel direction
       const targetYaw = Math.atan2(moveDir.x, moveDir.z);
       let diff = targetYaw - this.charYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -617,36 +691,44 @@ export class ThirdPersonCharacterController {
 
       const speedMps = (sprint ? 3.85 : 2.15) * mag;
       const stepDist = speedMps * clampedDt;
+      const prevX = this.position.x;
+      const prevZ = this.position.z;
 
-      // Slide cleanly along walls by testing full vector then independent X / Z axes
-      if (!this.isBlockedHorizontally(this.position, moveDir, stepDist)) {
+      // Solid 3-Tier Capsule Collision + Tangential Wall Sliding!
+      if (!this.isCapsuleBlocked(this.position, moveDir, stepDist)) {
         this.position.x += moveDir.x * stepDist;
         this.position.z += moveDir.z * stepDist;
       } else {
         const dirX = new Vector3(Math.sign(moveDir.x), 0, 0);
         const dirZ = new Vector3(0, 0, Math.sign(moveDir.z));
-        if (Math.abs(moveDir.x) > 0.1 && !this.isBlockedHorizontally(this.position, dirX, Math.abs(moveDir.x) * stepDist)) {
+        if (Math.abs(moveDir.x) > 0.08 && !this.isCapsuleBlocked(this.position, dirX, Math.abs(moveDir.x) * stepDist)) {
           this.position.x += moveDir.x * stepDist;
         }
-        if (Math.abs(moveDir.z) > 0.1 && !this.isBlockedHorizontally(this.position, dirZ, Math.abs(moveDir.z) * stepDist)) {
+        if (Math.abs(moveDir.z) > 0.08 && !this.isCapsuleBlocked(this.position, dirZ, Math.abs(moveDir.z) * stepDist)) {
           this.position.z += moveDir.z * stepDist;
         }
       }
 
-      // Smoothly snap onto floor / stairs / patio elevation!
-      const floorY = this.probeFloorHeight(this.position.x, this.position.y + 1.05, this.position.z);
-      if (floorY !== null && Math.abs(floorY - this.position.y) < 1.35) {
+      // Clamp cleanly inside architectural site bounds
+      this.position.x = Math.max(this.siteBounds.minX, Math.min(this.siteBounds.maxX, this.position.x));
+      this.position.z = Math.max(this.siteBounds.minZ, Math.min(this.siteBounds.maxZ, this.position.z));
+
+      actuallyMoved = Math.hypot(this.position.x - prevX, this.position.z - prevZ) > 0.0005;
+
+      // Smoothly climb stairs (up to 0.38m step height) and follow floor / patio / terrain elevation!
+      const floorY = this.probeFloorHeight(this.position.x, this.position.y + 0.9, this.position.z);
+      if (floorY !== null && floorY - this.position.y <= 0.42 && this.position.y - floorY <= 1.2) {
         this.position.y += (floorY - this.position.y) * (1 - Math.exp(-16 * clampedDt));
       }
 
-      movingSpeedRatio = sprint ? 1.45 : mag;
+      movingSpeedRatio = sprint ? 1.42 : mag;
     }
 
-    // 2. Apply Character Transform & Smooth Idle <-> Walk Animation Crossfade
+    // 2. Apply Character Transform & Smooth Idle <-> Walk Crossfade
     this.playerRoot.position.copyFrom(this.position);
     this.playerRoot.rotation.y = this.charYaw;
 
-    const targetBlend = mag > 0.04 ? 1.0 : 0.0;
+    const targetBlend = actuallyMoved ? 1.0 : 0.0;
     this.walkBlend += (targetBlend - this.walkBlend) * (1 - Math.exp(-10 * clampedDt));
     if (this.idleAnim) {
       this.idleAnim.setWeightForAllAnimatables(1.0 - this.walkBlend);
@@ -665,7 +747,7 @@ export class ThirdPersonCharacterController {
     this.camera.position.copyFrom(this.smoothCamPos);
     this.camera.setTarget(this.smoothLookTarget);
 
-    // 4. Super Next-Gen Camera Occlusion / Clipping Transparency System!
+    // 4. Super Next-Gen Per-Mesh Cutaway Camera Occlusion Transparency!
     this.updateCameraOcclusionTransparency(focusPos, this.smoothCamPos, clampedDt);
   }
 }

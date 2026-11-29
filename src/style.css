@@ -2098,24 +2098,59 @@ body {
   display: none;
 }
 
-/* CHARACTER SELECTOR TURNTABLE TAB */
+/* CHARACTER SELECTOR TURNTABLE TAB — ALWAYS PINNED & ADAPTIVE AT ALL WINDOW SIZES! */
 .char-selector-pane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 10px;
+  padding-bottom: 58px; /* Keep clear of bottom camera bar overlay! */
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .char-selector-pane.hidden {
   display: none;
 }
 .char-stage-wrap {
   position: relative;
-  flex: 1;
-  min-height: 290px;
+  flex: 1 1 0;
+  min-height: 180px;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid rgba(56, 189, 248, 0.3);
   background: #0b111d;
+}
+.char-bottom-panel {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+.char-speed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+.cam-btn.accent-player {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+.cam-btn.accent-player.active,
+.cam-btn.accent-player:hover {
+  background: rgba(16, 185, 129, 0.34);
+  border-color: #34d399;
+  color: #ecfdf5;
 }
 .char-turntable-canvas {
   width: 100%;

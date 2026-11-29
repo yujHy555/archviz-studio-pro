@@ -302,19 +302,27 @@
               <canvas id="charTurntableCanvas" class="char-turntable-canvas"></canvas>
               <canvas id="charNavGizmo" class="char-nav-gizmo" width="84" height="84" title="Click axis to snap character view"></canvas>
               <div class="char-stage-controls">
-                <button id="btnCharPreviewAnim" type="button" class="chip-btn">🚶 Preview Walk</button>
-                <button id="btnCharSpinToggle" type="button" class="chip-btn active">⟳ Turntable: ON</button>
+                <button id="btnCharIdleMode" type="button" class="chip-btn active">🧍 Idle</button>
+                <button id="btnCharWalkMode" type="button" class="chip-btn">🚶 Walk (In-Place)</button>
+                <button id="btnCharSpinToggle" type="button" class="chip-btn active">⟳ Spin: ON</button>
               </div>
               <div id="charPreviewStatus" class="char-stage-status">Loading Character Studio...</div>
             </div>
-            <div class="char-roster-head">SELECT WALKTHROUGH CHARACTER (MIXAMO RIGGED)</div>
-            <div id="charRosterList" class="char-roster-list"></div>
-            <div class="char-action-bar">
-              <button id="btnUsePlayerForTour" type="button" class="btn-primary-blue full-w char-use-btn">
-                🎮 Use Player for Walkthrough Tour
-              </button>
-              <div class="char-controls-hint">
-                WASD / Left Stick Move • Mouse Drag / Right Stick Look • [V]/[B] 3rd/1st Person • [Q]/[LB] Shoulder • [Z]/[A] Doors • [L]/[Y] Lights
+            <div class="char-bottom-panel">
+              <div class="char-speed-row">
+                <span>In-Place Walk Speed (or Hold <strong>[W]</strong>)</span>
+                <input id="slCharWalkSpeed" type="range" min="0.5" max="1.8" step="0.1" value="1.0" class="studio-range" style="flex: 1; max-width: 150px" />
+                <span id="valCharWalkSpeed" class="slider-val">1.0×</span>
+              </div>
+              <div class="char-roster-head">SELECT WALKTHROUGH CHARACTER (MIXAMO RIGGED)</div>
+              <div id="charRosterList" class="char-roster-list"></div>
+              <div class="char-action-bar">
+                <button id="btnUsePlayerForTour" type="button" class="btn-primary-blue full-w char-use-btn">
+                  🎮 Spawn &amp; Play in 3D Scene (3rd-Person)
+                </button>
+                <div class="char-controls-hint">
+                  WASD / Left Stick Move • Mouse Drag / Right Stick Look • [V]/[B] 3rd/1st Person • [Q]/[LB] Shoulder • [Z]/[A] Doors
+                </div>
               </div>
             </div>
           </div>
@@ -436,6 +444,9 @@
             <button id="btnTourPlayPause" class="cam-btn primary">▶ Auto Tour</button>
             <button id="btnCamOrbit" class="cam-btn active">Orbit</button>
             <button id="btnCamWalk" class="cam-btn">WASD Walk</button>
+            <button id="btnCamPlayer" class="cam-btn accent-player" title="Spawn & Control Selected Mixamo Character in Third-Person Over-the-Shoulder View (WASD / Gamepad)">
+              🧑 3rd-Person Player
+            </button>
             <button id="btnToggleMinimap" class="cam-btn" title="Toggle Interactive Tour Minimap">🗺 Minimap</button>
           </div>
           <div id="roomQuickButtons" class="room-pills"></div>
