@@ -534,7 +534,7 @@ class ArchvizStudioProApp {
     this.clearSelection();
     if (this.splitPct > 65) this.setSplitView(false);
     await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
-    this.updatePlacementHud(`📍 Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
+    this.updatePlacementHud(`Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
   }
 
   private updatePlacementHud(html: string | null): void {
@@ -1258,6 +1258,10 @@ class ArchvizStudioProApp {
           e.dataTransfer.effectAllowed = 'copy';
           e.dataTransfer.setData('application/x-archviz', str);
           e.dataTransfer.setData('text/plain', str);
+          const blank = document.createElement('canvas');
+          blank.width = 1;
+          blank.height = 1;
+          e.dataTransfer.setDragImage(blank, 0, 0);
         }
       });
       card.addEventListener('dragend', () => {
@@ -1296,6 +1300,10 @@ class ArchvizStudioProApp {
           e.dataTransfer.effectAllowed = 'copy';
           e.dataTransfer.setData('application/x-archviz', str);
           e.dataTransfer.setData('text/plain', str);
+          const blank = document.createElement('canvas');
+          blank.width = 1;
+          blank.height = 1;
+          e.dataTransfer.setDragImage(blank, 0, 0);
         }
       });
       card.addEventListener('click', () => {
@@ -1341,6 +1349,10 @@ class ArchvizStudioProApp {
           e.dataTransfer.effectAllowed = 'copy';
           e.dataTransfer.setData('application/x-archviz', str);
           e.dataTransfer.setData('text/plain', str);
+          const blank = document.createElement('canvas');
+          blank.width = 1;
+          blank.height = 1;
+          e.dataTransfer.setDragImage(blank, 0, 0);
         }
       });
       card.addEventListener('dragend', () => {
@@ -1762,7 +1774,7 @@ class ArchvizStudioProApp {
       if (hit) {
         dropInd.classList.add('hidden');
         this.updatePlacementHud(
-          `📍 Drop <strong>${this.dragActiveName || 'Asset'}</strong> onto <strong>${hit.surfaceLabel}</strong> (X: ${hit.point.x.toFixed(2)}m, Y: ${hit.point.y.toFixed(2)}m, Z: ${hit.point.z.toFixed(2)}m)`
+          `Drop <strong>${this.dragActiveName || 'Asset'}</strong> onto <strong>${hit.surfaceLabel}</strong> (X: ${hit.point.x.toFixed(2)}m, Y: ${hit.point.y.toFixed(2)}m, Z: ${hit.point.z.toFixed(2)}m)`
         );
       } else {
         dropInd.classList.remove('hidden');
@@ -1952,7 +1964,7 @@ class ArchvizStudioProApp {
         if (act && hit) {
           const deg = Math.round(((act.rotationY * 180) / Math.PI + 360) % 360);
           this.updatePlacementHud(
-            `📍 <strong>${act.name}</strong> → <strong>${hit.surfaceLabel}</strong> (Y: ${hit.point.y.toFixed(2)}m • ${deg}°) • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Done`
+            `<strong>${act.name}</strong> → <strong>${hit.surfaceLabel}</strong> (Y: ${hit.point.y.toFixed(2)}m • ${deg}°) • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Done`
           );
         }
         return;

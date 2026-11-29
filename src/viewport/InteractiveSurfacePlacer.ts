@@ -1,10 +1,7 @@
 import {
   Scene,
-  Mesh,
-  MeshBuilder,
   PBRMaterial,
   Color3,
-  TransformNode,
   Vector3,
   AbstractMesh,
   PickingInfo,
@@ -21,17 +18,15 @@ export interface ActivePlacementState {
 }
 
 /**
- * Triple-AAA Interactive 3D Surface Placement System (Lumion / D5 Render / Unreal style):
- * - Real-time glowing 3D Surface Reticle + Alignment Crosshair during BOTH Drag-and-Drop AND Click-to-Place
- * - Live translucent 3D Model Ghost Preview that snaps flush onto ANY surface (floors, desks, tables, islands, patio, lawn!)
+ * Clean Interactive 3D Surface Placement System:
+ * - Translucent 3D Model Ghost Preview that snaps flush onto ANY surface (floors, desks, tables, islands, patio, lawn!)
+ * - Clean placement without cluttering target/ring icons
  * - [R] or Right-Click rotates preview 45°, Left-Click places flush, Shift+Click multi-stamps, [Esc] cancels!
  */
 export class InteractiveSurfacePlacer {
   private scene: Scene;
   private matMgr: AssetMaterialManager;
 
-  private reticleRoot: TransformNode;
-  private reticleMeshes: AbstractMesh[] = [];
   private ghostItem: PlacedFurnitureItem | null = null;
   private ghostMat: PBRMaterial;
 
@@ -42,51 +37,11 @@ export class InteractiveSurfacePlacer {
     this.scene = scene;
     this.matMgr = matMgr;
 
-    this.reticleRoot = new TransformNode('ArchvizPlacementReticle', scene);
-    const ringMat = new PBRMaterial('archvizReticleMat', scene);
-    ringMat.albedoColor = Color3.FromHexString('#38bdf8');
-    ringMat.emissiveColor = Color3.FromHexString('#38bdf8');
-    ringMat.emissiveIntensity = 1.6;
-    ringMat.roughness = 0.2;
-    ringMat.metallic = 0.0;
-    ringMat.alpha = 0.88;
-
-    const outerRing = MeshBuilder.CreateTorus(
-      'placementReticleOuter',
-      { diameter: 0.92, thickness: 0.04, tessellation: 36 },
-      scene
-    );
-    outerRing.position.y = 0.025;
-    outerRing.material = ringMat;
-    outerRing.isPickable = false;
-    outerRing.parent = this.reticleRoot;
-
-    const innerDot = MeshBuilder.CreateDisc('placementReticleDot', { radius: 0.11, tessellation: 20 }, scene);
-    innerDot.rotation.x = Math.PI * 0.5;
-    innerDot.position.y = 0.028;
-    innerDot.material = ringMat;
-    innerDot.isPickable = false;
-    innerDot.parent = this.reticleRoot;
-
-    const arrowTip = MeshBuilder.CreateCylinder(
-      'placementReticleDir',
-      { diameterTop: 0, diameterBottom: 0.18, height: 0.24, tessellation: 4 },
-      scene
-    );
-    arrowTip.rotation.x = Math.PI * 0.5;
-    arrowTip.position.set(0, 0.035, 0.58);
-    arrowTip.material = ringMat;
-    arrowTip.isPickable = false;
-    arrowTip.parent = this.reticleRoot;
-
-    this.reticleMeshes = [outerRing, innerDot, arrowTip];
-    this.reticleRoot.setEnabled(false);
-
     this.ghostMat = new PBRMaterial('archvizGhostPreviewMat', scene);
     this.ghostMat.albedoColor = Color3.FromHexString('#38bdf8');
     this.ghostMat.emissiveColor = Color3.FromHexString('#0ea5e9');
-    this.ghostMat.emissiveIntensity = 0.45;
-    this.ghostMat.alpha = 0.52;
+    this.ghostMat.emissiveIntensity = 0.42;
+    this.ghostMat.alpha = 0.5;
     this.ghostMat.roughness = 0.35;
     this.ghostMat.metallic = 0.0;
     this.ghostMat.backFaceCulling = false;
@@ -113,10 +68,8 @@ export class InteractiveSurfacePlacer {
       lastHitPoint: null,
       lastSurfaceLabel: 'Surface',
     };
-    this.reticleRoot.setEnabled(true);
 
     if (kind === 'model') {
-      // Spawn instant cached ghost preview (removed from placedModels so it's purely a visual ghost!)
       const preview = await this.matMgr.spawnLibraryModel(
         id,
         new Vector3(0, -100, 0),
@@ -141,13 +94,12 @@ export class InteractiveSurfacePlacer {
   public rotateStep(rad = Math.PI * 0.25): void {
     if (!this.active) return;
     this.active.rotationY = (this.active.rotationY + rad) % (Math.PI * 2);
-    this.reticleRoot.rotation.y = this.active.rotationY;
     if (this.ghostItem) {
       this.ghostItem.root.rotation.y = this.active.rotationY;
     }
   }
 
-  /** Raycasts cleanly against all 3D surfaces (ignoring skybox, gizmos, reticle & ghost itself). */
+  /** Raycasts cleanly against all 3D surfaces (ignoring skybox, gizmos & ghost itself). */
   public pickSurface(canvasX: number, canvasY: number): PickingInfo | null {
     const ghostUid = this.ghostItem?.uid;
     return this.scene.pick(canvasX, canvasY, (mesh: AbstractMesh) => {
@@ -155,19 +107,18 @@ export class InteractiveSurfacePlacer {
       const lname = mesh.name.toLowerCase();
       if (
         lname.includes('skybox') ||
+        lname.includes('cloud') ||
         lname.includes('gizmo') ||
-        lname.includes('measureline') ||
-        lname.includes('placementreticle')
+        lname.includes('measureline')
       ) {
         return false;
       }
       if (ghostUid && mesh.metadata?.furnitureUid === ghostUid) return false;
-      if (this.reticleMeshes.includes(mesh)) return false;
       return true;
     });
   }
 
-  /** Updates reticle + ghost preview position on any picked 3D surface (floors, desks, tables, patio, lawn). */
+  /** Updates ghost preview position cleanly on any picked 3D surface (floors, desks, tables, patio, lawn). */
   public updateAtPointer(
     canvasX: number,
     canvasY: number,
@@ -177,7 +128,6 @@ export class InteractiveSurfacePlacer {
   ): { point: Vector3; surfaceLabel: string } | null {
     const pick = this.pickSurface(canvasX, canvasY);
     if (!pick || !pick.hit || !pick.pickedPoint || !pick.pickedMesh) {
-      this.reticleRoot.setEnabled(false);
       if (this.ghostItem) this.ghostItem.root.setEnabled(false);
       return null;
     }
@@ -190,10 +140,7 @@ export class InteractiveSurfacePlacer {
 
     const surfaceLabel = (pick.pickedMesh.metadata?.label as string) || pick.pickedMesh.name || '3D Surface';
 
-    this.reticleRoot.setEnabled(true);
-    this.reticleRoot.position.copyFrom(pt);
     if (this.active) {
-      this.reticleRoot.rotation.y = this.active.rotationY;
       this.active.lastHitPoint = pt.clone();
       this.active.lastSurfaceLabel = surfaceLabel;
     }
@@ -227,15 +174,11 @@ export class InteractiveSurfacePlacer {
 
   public hideDragReticle(): void {
     this.dragPreviewActive = false;
-    if (!this.active) {
-      this.reticleRoot.setEnabled(false);
-    }
   }
 
   public cancel(): void {
     this.active = null;
     this.dragPreviewActive = false;
-    this.reticleRoot.setEnabled(false);
     if (this.ghostItem) {
       for (const m of this.ghostItem.meshes) m.dispose();
       this.ghostItem.root.dispose();

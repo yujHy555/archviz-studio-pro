@@ -77,23 +77,67 @@ export class WarehouseBrowserPanel {
     }
   }
 
-  public async resolveGltfUrl(modelId: string): Promise<{ rootUrl: string; fileName: string } | null> {
+  public async resolveGltfUrl(
+    modelId: string
+  ): Promise<{ rootUrl: string; fileName: string; totalBytes?: number } | null> {
     if (this.fileUrlCache.has(modelId)) return this.fileUrlCache.get(modelId)!;
     try {
       const resp = await fetch(`https://api.polyhaven.com/files/${modelId}`);
       if (!resp.ok) return null;
       const data = await resp.json();
-      const gltfUrl: string | undefined =
-        data?.gltf?.['1k']?.gltf?.url || data?.gltf?.['2k']?.gltf?.url;
+      const gltfInfo = data?.gltf?.['1k']?.gltf || data?.gltf?.['2k']?.gltf || data?.gltf?.['4k']?.gltf;
+      const gltfUrl: string | undefined = gltfInfo?.url;
       if (!gltfUrl) return null;
-      const idx = gltfUrl.lastIndexOf('/');
-      const resolved = {
-        rootUrl: gltfUrl.slice(0, idx + 1),
-        fileName: gltfUrl.slice(idx + 1),
+
+      // Fetch the lightweight .gltf JSON and rewrite relative .bin & texture URIs to Poly Haven's
+      // exact CORS-enabled CDN URLs from gltfInfo.include (fixes 404 on relative textures/... paths!).
+      const gltfResp = await fetch(gltfUrl);
+      if (!gltfResp.ok) return null;
+      const gltfJson = (await gltfResp.json()) as {
+        buffers?: Array<{ uri?: string }>;
+        images?: Array<{ uri?: string }>;
       };
+
+      const includeMap: Record<string, { url?: string; size?: number }> = gltfInfo.include || {};
+      const baseDir = gltfUrl.slice(0, gltfUrl.lastIndexOf('/') + 1);
+      let totalBytes = 0;
+
+      const lookupUrl = (relUri: string): string => {
+        if (/^https?:\/\//i.test(relUri) || relUri.startsWith('data:')) return relUri;
+        const direct = includeMap[relUri];
+        if (direct?.url) {
+          totalBytes += direct.size || 0;
+          return direct.url;
+        }
+        // Fallback match by basename in case of path separator / casing differences
+        const baseName = relUri.split('/').pop()?.toLowerCase() || '';
+        for (const [k, v] of Object.entries(includeMap)) {
+          if (k.toLowerCase() === relUri.toLowerCase() || (k.split('/').pop()?.toLowerCase() === baseName && v?.url)) {
+            totalBytes += v.size || 0;
+            return v.url!;
+          }
+        }
+        return baseDir + relUri;
+      };
+
+      if (Array.isArray(gltfJson.buffers)) {
+        for (const b of gltfJson.buffers) {
+          if (b.uri) b.uri = lookupUrl(b.uri);
+        }
+      }
+      if (Array.isArray(gltfJson.images)) {
+        for (const img of gltfJson.images) {
+          if (img.uri) img.uri = lookupUrl(img.uri);
+        }
+      }
+
+      const blob = new Blob([JSON.stringify(gltfJson)], { type: 'model/gltf+json' });
+      const blobUrl = URL.createObjectURL(blob);
+      const resolved = { rootUrl: '', fileName: blobUrl, totalBytes };
       this.fileUrlCache.set(modelId, resolved);
       return resolved;
-    } catch {
+    } catch (err) {
+      console.warn(`[WarehouseBrowserPanel] resolveGltfUrl failed for ${modelId}:`, err);
       return null;
     }
   }
@@ -148,6 +192,10 @@ export class WarehouseBrowserPanel {
           e.dataTransfer.effectAllowed = 'copy';
           e.dataTransfer.setData('application/x-archviz', str);
           e.dataTransfer.setData('text/plain', str);
+          const blank = document.createElement('canvas');
+          blank.width = 1;
+          blank.height = 1;
+          e.dataTransfer.setDragImage(blank, 0, 0);
         }
         this.onDragStartModel?.(entry);
       });

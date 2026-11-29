@@ -363,6 +363,7 @@ export class AssetMaterialManager {
 
     const p = (async () => {
       try {
+        const pluginExt = spec.fileName.startsWith('blob:') ? '.gltf' : undefined;
         const container = await SceneLoader.LoadAssetContainerAsync(
           spec.rootUrl,
           spec.fileName,
@@ -375,7 +376,8 @@ export class AssetMaterialManager {
             } else {
               onProgress(55, evt.loaded, 0);
             }
-          }
+          },
+          pluginExt
         );
         const isFoliageCategory = spec.category === 'Plants' || spec.category === 'Trees';
         for (const mat of container.materials) {
