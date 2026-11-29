@@ -191,6 +191,10 @@ class ArchvizStudioProApp {
       this.matMgr.setShadowGenerator(sg);
       this.bpGen.setShadowGenerator(sg);
     };
+    this.sunRig.onShadingModeChanged = (mode) => {
+      const cloudsChecked = (document.getElementById('togDynamicClouds') as HTMLInputElement | null)?.checked ?? true;
+      this.skyClouds.setEnabled(cloudsChecked && (mode === 'rendered' || mode === 'material'));
+    };
     this.bakingEngine = new GuidedBakingEngine(this.scene);
     this.historyMgr = new ProjectHistoryManager();
 
@@ -467,6 +471,7 @@ class ArchvizStudioProApp {
     for (const m of res.root.getChildMeshes()) {
       this.archDefaultMaterials.set(m.name, m.material);
     }
+    this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
 
     const sub = document.getElementById('projectSubtitle');
     if (sub) sub.textContent = `Project: ${res.blueprint.name} • ${res.blueprint.subtitle}`;
@@ -566,6 +571,7 @@ class ArchvizStudioProApp {
         this.activeDesign.storeyHeightM
       );
       if (placed) {
+        this.sunRig.applyActiveShadingToMeshes(placed.meshes);
         this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
         this.syncBlueprintOverlayCanvas();
         this.renderOutlinerTree();
@@ -585,6 +591,7 @@ class ArchvizStudioProApp {
       else iesPt.y += 0.12;
       const placed = this.iesSystem.spawnIesLight(active.id, iesPt);
       if (placed) {
+        this.sunRig.applyActiveShadingToMeshes(placed.fixtureMeshes);
         this.collapsedOutlinerGroups.delete('IES Photometric Lights');
         this.renderOutlinerTree();
         this.recordUndoState();
@@ -808,6 +815,7 @@ class ArchvizStudioProApp {
       this.setActiveStorey(snap.activeStorey);
       this.explodedStoreys = snap.explodedStoreys;
       this.bpGen.setExplodedView(this.explodedStoreys);
+      this.sunRig.applyActiveShadingToMeshes(this.scene.meshes, true);
       this.renderOutlinerTree();
       this.syncBlueprintOverlayCanvas();
       this.syncUndoRedoButtons();
@@ -1875,6 +1883,7 @@ class ArchvizStudioProApp {
         );
 
         if (placed) {
+          this.sunRig.applyActiveShadingToMeshes(placed.meshes);
           this.showModelDownloadProgress(`Added "${payload.name}"`, 100, `Placed flush on ${surfaceLabel} & added to Outliner!`);
           this.hideModelDownloadProgress(1200);
           this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
@@ -1915,6 +1924,7 @@ class ArchvizStudioProApp {
           (pct) => this.showModelDownloadProgress(`Loading "${payload.name}"`, Math.max(25, pct), 'Optimizing shadows & materials...')
         );
         if (placed) {
+          this.sunRig.applyActiveShadingToMeshes(placed.meshes);
           this.showModelDownloadProgress(`Added "${payload.name}"`, 100, 'Added to Scene & Outliner!');
           this.hideModelDownloadProgress(800);
           this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
@@ -1938,6 +1948,7 @@ class ArchvizStudioProApp {
         }
         const placed = this.iesSystem.spawnIesLight(payload.id, pt);
         if (placed) {
+          this.sunRig.applyActiveShadingToMeshes(placed.fixtureMeshes);
           this.collapsedOutlinerGroups.delete('IES Photometric Lights');
           this.setGizmoMode('select');
           this.selectIesLight(placed);
@@ -2412,6 +2423,7 @@ class ArchvizStudioProApp {
           s,
           this.activeDesign.storeyHeightM
         );
+        this.sunRig.applyActiveShadingToMeshes(placed.meshes);
         this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
         this.setGizmoMode('select');
         this.selectFurnitureItem(placed);
@@ -2655,6 +2667,7 @@ class ArchvizStudioProApp {
         this.activeDesign.depthM,
         this.activeDesign.hasPool
       );
+      this.sunRig.applyActiveShadingToMeshes(this.foliageSystem.root.getChildMeshes());
       (document.getElementById('togFoliage') as HTMLInputElement).checked = true;
       this.foliageSystem.setVisible(true);
       this.toast('Estate Landscaping Populated with Crisp Foliage Shadows & Wind!');

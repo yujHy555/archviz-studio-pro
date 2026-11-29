@@ -14,8 +14,10 @@ import {
   Camera,
   Mesh,
   AbstractMesh,
+  InstancedMesh,
   Material,
   PBRMaterial,
+  StandardMaterial,
 } from '@babylonjs/core';
 import { BlueprintDesign } from '../blueprint/BlueprintSchema';
 
@@ -80,7 +82,9 @@ export class HdriSunRig {
   public shadingMode: ViewportShadingMode = 'rendered';
   private savedMaterials = new Map<AbstractMesh, Material | null>();
   private clayMat: PBRMaterial | null = null;
+  private wireframeMat: StandardMaterial | null = null;
   public onShadowGeneratorRebuilt?: (sg: ShadowGenerator) => void;
+  public onShadingModeChanged?: (mode: ViewportShadingMode) => void;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -136,8 +140,68 @@ export class HdriSunRig {
     mat.roughness = 0.9;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.55;
+    mat.backFaceCulling = false;
     this.clayMat = mat;
     return mat;
+  }
+
+  private getWireframeMaterial(): StandardMaterial {
+    if (this.wireframeMat) return this.wireframeMat;
+    const mat = new StandardMaterial('archvizViewportWireframeMat', this.scene);
+    mat.wireframe = true;
+    mat.disableLighting = true;
+    mat.emissiveColor = Color3.FromHexString('#7dd3fc');
+    mat.backFaceCulling = false;
+    this.wireframeMat = mat;
+    return mat;
+  }
+
+  private shouldSkipShadingOverride(m: AbstractMesh): boolean {
+    if (!m || m.isDisposed()) return true;
+    if (m === this.skyboxMesh) return true;
+    const lname = m.name.toLowerCase();
+    if (
+      lname.includes('skybox') ||
+      lname.includes('cloud') ||
+      lname.includes('gizmo') ||
+      lname.includes('measureline') ||
+      lname.includes('placementreticle') ||
+      lname.includes('highlight')
+    ) {
+      return true;
+    }
+    if (m.material?.name === 'archvizGhostPreviewMat') return true;
+    return false;
+  }
+
+  /**
+   * Ensures newly placed, 3D Warehouse, InstancedMesh foliage, or Blender-imported models immediately match
+   * the active 3D viewport shading mode (Clay / Wireframe) and restore cleanly back to PBR!
+   */
+  public applyActiveShadingToMeshes(meshes: AbstractMesh[], updateSaved = false): void {
+    if (this.shadingMode !== 'clay' && this.shadingMode !== 'wireframe') return;
+    const overrideMat = this.shadingMode === 'clay' ? this.getClayMaterial() : this.getWireframeMaterial();
+    for (const m of meshes) {
+      if (!m || m.isDisposed()) continue;
+      // InstancedMesh shares its material with sourceMesh; override sourceMesh so trees/instances work too!
+      const target: AbstractMesh = m instanceof InstancedMesh ? m.sourceMesh : m;
+      if (this.shouldSkipShadingOverride(target)) continue;
+      if (target.getTotalVertices() === 0) continue;
+
+      const curMat = target.material;
+      const isAlreadyOverride = curMat === this.clayMat || curMat === this.wireframeMat;
+      const origMat = isAlreadyOverride ? (this.savedMaterials.get(target) ?? curMat) : curMat;
+
+      // Keep architectural glazing transparent in Clay mode; show ALL geometry edges in Wireframe!
+      if (this.shadingMode === 'clay' && origMat instanceof PBRMaterial && origMat.alpha < 0.85) {
+        continue;
+      }
+
+      if (!isAlreadyOverride && (!this.savedMaterials.has(target) || updateSaved)) {
+        this.savedMaterials.set(target, curMat);
+      }
+      target.material = overrideMat;
+    }
   }
 
   private restoreSavedMaterials(): void {
@@ -154,18 +218,19 @@ export class HdriSunRig {
    * - 'rendered': Full AAA PBR + 2K HDRI + Crisp Sun/Foliage Shadows + Post-Processing
    * - 'material': Clean unshadowed flat PBR material inspection view (true albedo & textures)
    * - 'clay': Architectural matte warm-white clay massing render with real-time sun shadows
-   * - 'wireframe': Clean technical 3D mesh topology wireframe view
+   * - 'wireframe': Crisp luminous technical CAD 3D wireframe across ALL architecture & placed models!
    */
   public setViewportShadingMode(mode: ViewportShadingMode): void {
     this.shadingMode = mode;
     this.restoreSavedMaterials();
-    this.scene.forceWireframe = mode === 'wireframe';
+    this.scene.forceWireframe = false;
 
     if (mode === 'rendered') {
       this.sunLight.shadowEnabled = true;
       this.updateSunAndHdri();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
+      this.onShadingModeChanged?.(mode);
       return;
     }
 
@@ -177,33 +242,27 @@ export class HdriSunRig {
       this.scene.environmentIntensity = 1.05;
       if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
+      this.onShadingModeChanged?.(mode);
       return;
     }
 
     if (mode === 'clay') {
-      const clay = this.getClayMaterial();
-      for (const m of this.scene.meshes) {
-        if (!m || m.isDisposed()) continue;
-        if (m === this.skyboxMesh) continue;
-        const lname = m.name.toLowerCase();
-        if (lname.includes('skybox') || lname.includes('cloud') || lname.includes('gizmo') || lname.includes('measureline') || lname.includes('placementreticle')) continue;
-        // Skip transparent architectural glass so windows remain clear in Clay mode!
-        if (m.material instanceof PBRMaterial && m.material.alpha < 0.85) continue;
-        this.savedMaterials.set(m, m.material);
-        m.material = clay;
-      }
+      this.applyActiveShadingToMeshes(this.scene.meshes);
       this.sunLight.shadowEnabled = true;
       this.updateSunAndHdri();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
       this.scene.clearColor = new Color4(0.11, 0.13, 0.17, 1);
+      this.onShadingModeChanged?.(mode);
       return;
     }
 
     if (mode === 'wireframe') {
+      this.applyActiveShadingToMeshes(this.scene.meshes);
       this.sunLight.shadowEnabled = false;
-      this.hemiLight.intensity = 1.2;
+      this.hemiLight.intensity = 1.0;
       if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
-      this.scene.clearColor = new Color4(0.06, 0.08, 0.12, 1);
+      this.scene.clearColor = new Color4(0.05, 0.08, 0.13, 1);
+      this.onShadingModeChanged?.(mode);
     }
   }
 
