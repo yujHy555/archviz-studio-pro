@@ -127,8 +127,34 @@ class ArchvizStudioProApp {
 
   constructor() {
     this.canvas = document.getElementById('renderCanvas') as HTMLCanvasElement;
-    this.engine = new Engine(this.canvas, true, { preserveDrawingBuffer: true, stencil: true });
+    this.engine = new Engine(this.canvas, true, {
+      preserveDrawingBuffer: true,
+      stencil: true,
+      powerPreference: 'high-performance',
+      antialias: true,
+    });
     this.scene = new Scene(this.engine);
+
+    // Surface discrete GPU badge when running inside the Standalone Desktop App
+    const desktopBridge = (window as unknown as {
+      archvizDesktop?: {
+        isDesktop?: boolean;
+        platform?: string;
+        getGpuInfo?: () => Promise<{ bridgeUrl?: string; renderer?: string }>;
+      };
+    }).archvizDesktop;
+    if (desktopBridge?.isDesktop) {
+      const sub = document.getElementById('projectSubtitle');
+      const glInfo = this.engine.getGlInfo();
+      const gpuName = (glInfo?.renderer || 'Hardware GPU').replace(/^ANGLE \(([^,]+),\s*/i, '').replace(/ Direct3D11.*$/i, '');
+      const badge = document.createElement('span');
+      badge.className = 'desktop-gpu-badge';
+      badge.textContent = '⚡ DESKTOP GPU';
+      badge.title = `Standalone Desktop Mode • ${gpuName}`;
+      badge.style.cssText =
+        'margin-left:8px;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:0.06em;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.5);color:#6ee7b7;vertical-align:middle;';
+      sub?.parentElement?.appendChild(badge);
+    }
 
     this.orbitCam = new ArcRotateCamera(
       'studioOrbitCam',
@@ -526,8 +552,12 @@ class ArchvizStudioProApp {
   ): Promise<void> {
     this.clearSelection();
     if (this.splitPct > 65) this.setSplitView(false);
+    this.updatePlacementHud(`Loading <strong>${name}</strong> preview...`);
     await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
     this.updatePlacementHud(`Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
+    if (this.scene.pointerX > 0 && this.scene.pointerY > 0) {
+      this.surfacePlacer.updateAtPointer(this.scene.pointerX, this.scene.pointerY, this.snapEnabled, this.snapGridM, false);
+    }
   }
 
   private updatePlacementHud(html: string | null): void {
@@ -1344,6 +1374,7 @@ class ArchvizStudioProApp {
         this.dragActiveName = m.name;
         const p = { type: 'model' as const, id: m.id, name: m.name };
         this.pendingDragPayload = p;
+        void this.surfacePlacer.startDragPreview(m.id, m.name, this.activeDesign.storeyHeightM);
         const str = JSON.stringify(p);
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'copy';
@@ -1357,7 +1388,7 @@ class ArchvizStudioProApp {
       });
       card.addEventListener('dragend', () => {
         this.dragActiveName = '';
-        this.surfacePlacer.hideDragReticle();
+        this.surfacePlacer.hideDragReticle(true);
         this.updatePlacementHud(null);
       });
       card.addEventListener('click', () => {
@@ -1412,6 +1443,7 @@ class ArchvizStudioProApp {
         this.dragActiveName = m.name;
         const p = { type: 'model' as const, id: m.id, name: m.name };
         this.pendingDragPayload = p;
+        void this.surfacePlacer.startDragPreview(m.id, m.name, this.activeDesign.storeyHeightM);
         const str = JSON.stringify(p);
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'copy';
@@ -1426,7 +1458,7 @@ class ArchvizStudioProApp {
 
       card.addEventListener('dragend', () => {
         this.dragActiveName = '';
-        this.surfacePlacer.hideDragReticle();
+        this.surfacePlacer.hideDragReticle(true);
         this.updatePlacementHud(null);
       });
 
@@ -1865,7 +1897,7 @@ class ArchvizStudioProApp {
     stage.addEventListener('drop', async (e) => {
       e.preventDefault();
       dropInd.classList.add('hidden');
-      this.surfacePlacer.hideDragReticle();
+      this.surfacePlacer.hideDragReticle(true);
       this.updatePlacementHud(null);
       this.dragActiveName = '';
 

@@ -171,6 +171,7 @@ export class HdriSunRig {
       lname.includes('gizmo') ||
       lname.includes('measureline') ||
       lname.includes('placementreticle') ||
+      lname.includes('placementfootprint') ||
       lname.includes('highlight')
     ) {
       return true;

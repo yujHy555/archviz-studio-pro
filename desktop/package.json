@@ -1,0 +1,47 @@
+{
+  "name": "archviz-studio-pro-desktop",
+  "productName": "Archviz Studio Pro",
+  "version": "1.0.0",
+  "description": "Standalone GPU-Accelerated Archviz Studio Pro Desktop Application (Babylon.js + Blender Live Bridge)",
+  "main": "main.cjs",
+  "scripts": {
+    "icon": "node generate_icon.mjs",
+    "start": "electron .",
+    "pack": "node generate_icon.mjs && electron-builder --win dir",
+    "dist:portable": "node generate_icon.mjs && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.1.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.steyncity.archvizstudiopro",
+    "productName": "Archviz Studio Pro",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "icon.png",
+      "icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "app_dist"
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "asar": true
+  }
+}

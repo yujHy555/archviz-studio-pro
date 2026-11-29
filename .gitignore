@@ -9,3 +9,6 @@ public/assets/blender_imports/
 
 models_add_rm/
 blender_addon/__pycache__/
+desktop/node_modules/
+desktop/release/
+desktop/dist_app/

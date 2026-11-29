@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop:run": "npm run build && npm --prefix desktop run start",
+    "desktop:build": "npm run build && npm --prefix desktop run pack"
   },
   "dependencies": {
     "@babylonjs/core": "^7.54.3",
