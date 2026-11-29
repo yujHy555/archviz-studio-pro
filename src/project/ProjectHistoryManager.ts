@@ -32,6 +32,13 @@ export interface ProjectSnapshot {
   iesLights: SavedIesLightEntry[];
   meshMaterialOverrides: Record<string, string>;
   hiddenArchMeshNames?: string[];
+  customPlotSpec?: {
+    name: string;
+    widthM: number;
+    depthM: number;
+    groundMaterial: string;
+    showBoundary: boolean;
+  };
 }
 
 /**

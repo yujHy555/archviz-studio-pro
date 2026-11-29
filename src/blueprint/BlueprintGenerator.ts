@@ -271,6 +271,96 @@ export class BlueprintGenerator {
       this.storeyRoofMeshes.set(s, []);
     }
 
+    // CLEAN EMPTY LAND PLOT MODE: exact widthM × depthM 2K PBR ground parcel with top flush at Y = 0.000m!
+    if (design.isEmptyPlot) {
+      const plotW = Math.max(8, design.widthM);
+      const plotD = Math.max(8, design.depthM);
+      const matId = design.plotGroundMaterial || 'garden_lawn_pbr';
+      const groundParent = this.storeyNodes.get(0) || root;
+
+      const landThickness = 0.36;
+      const landMesh = MeshBuilder.CreateBox(
+        'Plot_Land_Surface',
+        { width: plotW, height: landThickness, depth: plotD },
+        this.scene
+      );
+      landMesh.position.set(0, -landThickness * 0.5, 0); // Top strictly at Y = 0.000m!
+      landMesh.material = this.matMgr.getMaterial(matId);
+      landMesh.parent = groundParent;
+      landMesh.receiveShadows = true;
+      landMesh.isPickable = true;
+      landMesh.metadata = {
+        archType: 'floor',
+        storey: 0,
+        label: `Plot Land (${plotW.toFixed(1)}m × ${plotD.toFixed(1)}m)`,
+        bakeable: true,
+      };
+      BlueprintGenerator.prepareMeshForBaking(landMesh, Math.max(1, plotW / 2.8), Math.max(1, plotD / 2.8));
+      this.bakeableMeshes.push(landMesh);
+
+      // Sleek architectural stand perimeter curb + corner survey markers (optional)
+      if (design.showPlotBoundary !== false) {
+        const curbMat = this.matMgr.getMaterial('arch_concrete');
+        const curbW = 0.22;
+        const curbH = 0.08;
+        const halfW = plotW * 0.5;
+        const halfD = plotD * 0.5;
+
+        const makeCurb = (name: string, w: number, d: number, x: number, z: number) => {
+          const c = MeshBuilder.CreateBox(name, { width: w, height: curbH, depth: d }, this.scene);
+          c.position.set(x, curbH * 0.5 - 0.02, z);
+          c.material = curbMat;
+          c.parent = groundParent;
+          c.receiveShadows = true;
+          c.metadata = { archType: 'exterior', storey: 0, label: 'Plot Boundary Curb', bakeable: false };
+          BlueprintGenerator.prepareMeshForBaking(c, Math.max(1, w / 2), Math.max(1, d / 2));
+          this.shadowGen.addShadowCaster(c, false);
+        };
+
+        makeCurb('Plot_Curb_North', plotW + curbW * 2, curbW, 0, halfD + curbW * 0.5);
+        makeCurb('Plot_Curb_South', plotW + curbW * 2, curbW, 0, -halfD - curbW * 0.5);
+        makeCurb('Plot_Curb_East', curbW, plotD, halfW + curbW * 0.5, 0);
+        makeCurb('Plot_Curb_West', curbW, plotD, -halfW - curbW * 0.5, 0);
+
+        // Crisp luminous architectural boundary corner pegs
+        const pegMat = new PBRMaterial('plotSurveyPegMat', this.scene);
+        pegMat.albedoColor = Color3.FromHexString('#38bdf8');
+        pegMat.emissiveColor = Color3.FromHexString('#0ea5e9');
+        pegMat.emissiveIntensity = 0.45;
+        pegMat.roughness = 0.3;
+        pegMat.metallic = 0.2;
+
+        const corners: Array<[string, number, number]> = [
+          ['SW', -halfW, -halfD],
+          ['SE', halfW, -halfD],
+          ['NE', halfW, halfD],
+          ['NW', -halfW, halfD],
+        ];
+        for (const [tag, cx, cz] of corners) {
+          const peg = MeshBuilder.CreateCylinder(
+            `Plot_Corner_Peg_${tag}`,
+            { diameter: 0.14, height: 0.42, tessellation: 12 },
+            this.scene
+          );
+          peg.position.set(cx, 0.21, cz);
+          peg.material = pegMat;
+          peg.parent = groundParent;
+          peg.isPickable = false;
+          peg.metadata = { archType: 'exterior', storey: 0, label: `Boundary Corner ${tag}`, bakeable: false };
+        }
+      }
+
+      return {
+        root,
+        storeyNodes: this.storeyNodes,
+        storeyRoofMeshes: this.storeyRoofMeshes,
+        bakeableMeshes: this.bakeableMeshes,
+        roofMeshes: this.roofMeshes,
+        doors: this.interactiveDoors,
+        blueprint: design,
+      };
+    }
+
     // Compute exact per-storey exterior wall bounds so slabs, roofs, walls, balconies & patios are 100% watertight!
     const storeyBounds = new Map<
       number,

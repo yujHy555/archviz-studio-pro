@@ -26,6 +26,7 @@ import {
   RESIDENTIAL_4BED_DOUBLE_BLUEPRINT,
   CORPORATE_4STOREY_TOWER_BLUEPRINT,
   BLUEPRINT_PRESETS,
+  createEmptyPlotBlueprint,
 } from './blueprint/BlueprintSchema';
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
 import { parseDxfFloorplan } from './blueprint/CadSketchupImporter';
@@ -384,7 +385,8 @@ class ArchvizStudioProApp {
       document.getElementById('btnOpenLocalModelsDir')?.classList.remove('hidden');
       document.getElementById('btnRefreshLocalModels')?.classList.remove('hidden');
       desk.onMenuAction?.((action) => {
-        if (action === 'save-project') void this.saveProjectNative(false);
+        if (action === 'new-project') this.openNewPlotDialog();
+        else if (action === 'save-project') void this.saveProjectNative(false);
         else if (action === 'save-project-as') void this.saveProjectNative(true);
         else if (action === 'open-project') void this.openProjectNative();
         else if (action === 'capture-4k') void this.capture4KCinemaStill();
@@ -413,6 +415,73 @@ class ArchvizStudioProApp {
     } catch {
       // ignore
     }
+  }
+
+  private openNewPlotDialog(): void {
+    const modal = document.getElementById('newPlotModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    this.updateNewPlotAreaReadout();
+    (document.getElementById('inpPlotName') as HTMLInputElement | null)?.focus();
+  }
+
+  private closeNewPlotDialog(): void {
+    document.getElementById('newPlotModal')?.classList.add('hidden');
+  }
+
+  private updateNewPlotAreaReadout(): void {
+    const w = Math.max(8, Math.min(300, Number((document.getElementById('inpPlotWidth') as HTMLInputElement | null)?.value) || 25));
+    const d = Math.max(8, Math.min(300, Number((document.getElementById('inpPlotDepth') as HTMLInputElement | null)?.value) || 40));
+    const area = Math.round(w * d);
+    const ha = area / 10000;
+    const areaEl = document.getElementById('valPlotArea');
+    const haEl = document.getElementById('valPlotHa');
+    if (areaEl) areaEl.textContent = `${area.toLocaleString()} m²`;
+    if (haEl) haEl.textContent = `${ha.toFixed(3)} ha`;
+
+    document.querySelectorAll<HTMLButtonElement>('#plotPresetGrid .plot-preset-card').forEach((card) => {
+      const cw = Number(card.dataset.w);
+      const cd = Number(card.dataset.d);
+      card.classList.toggle('active', cw === w && cd === d);
+    });
+  }
+
+  private async createNewCleanPlotScene(): Promise<void> {
+    const name = ((document.getElementById('inpPlotName') as HTMLInputElement | null)?.value || 'Custom Estate Plot').trim();
+    const widthM = Math.max(8, Math.min(300, Number((document.getElementById('inpPlotWidth') as HTMLInputElement | null)?.value) || 25));
+    const depthM = Math.max(8, Math.min(300, Number((document.getElementById('inpPlotDepth') as HTMLInputElement | null)?.value) || 40));
+    const groundMaterial =
+      (document.getElementById('selPlotGroundMat') as HTMLSelectElement | null)?.value || 'garden_lawn_pbr';
+    const showBoundary =
+      (document.getElementById('chkPlotBoundary') as HTMLInputElement | null)?.checked ?? true;
+
+    const plotDesign = createEmptyPlotBlueprint({
+      name,
+      widthM,
+      depthM,
+      groundMaterial,
+      showBoundary,
+    });
+
+    this.closeNewPlotDialog();
+    this.activeProjectFilePath = null;
+    ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) =>
+      document.getElementById(id)?.classList.remove('active')
+    );
+
+    await this.loadBlueprint(plotDesign, false);
+    this.setSplitView(false);
+    // Frame the exact plot cleanly from an elevated 3/4 architectural angle
+    const span = Math.max(widthM, depthM);
+    this.orbitCam.setTarget(new Vector3(0, 0.3, 0));
+    this.orbitCam.alpha = -Math.PI * 0.32;
+    this.orbitCam.beta = Math.PI * 0.34;
+    this.orbitCam.radius = Math.max(18, Math.min(180, span * 1.18));
+    this.orbitCam.upperRadiusLimit = Math.max(120, span * 3.0);
+
+    this.toast(
+      `🌱 Created clean ${widthM}m × ${depthM}m (${Math.round(widthM * depthM).toLocaleString()} m²) land plot — drag models, trees, or send a building from Blender!`
+    );
   }
 
   private async saveProjectNative(forceDialog = false): Promise<void> {
@@ -988,6 +1057,15 @@ class ArchvizStudioProApp {
       })),
       meshMaterialOverrides: { ...this.meshMaterialOverrides },
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
+      customPlotSpec: this.activeDesign.isEmptyPlot
+        ? {
+            name: this.activeDesign.name,
+            widthM: this.activeDesign.widthM,
+            depthM: this.activeDesign.depthM,
+            groundMaterial: this.activeDesign.plotGroundMaterial || 'garden_lawn_pbr',
+            showBoundary: this.activeDesign.showPlotBoundary !== false,
+          }
+        : undefined,
     };
   }
 
@@ -1007,9 +1085,23 @@ class ArchvizStudioProApp {
   private async restoreSnapshot(snap: ProjectSnapshot): Promise<void> {
     this.isRestoringSnapshot = true;
     try {
-      const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId) || RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
-      if (preset.id !== this.activeDesign.id) {
-        await this.loadBlueprint(preset, false, true);
+      if (snap.customPlotSpec) {
+        const samePlot =
+          this.activeDesign.isEmptyPlot &&
+          this.activeDesign.widthM === snap.customPlotSpec.widthM &&
+          this.activeDesign.depthM === snap.customPlotSpec.depthM &&
+          this.activeDesign.plotGroundMaterial === snap.customPlotSpec.groundMaterial &&
+          this.activeDesign.showPlotBoundary === snap.customPlotSpec.showBoundary;
+        if (!samePlot) {
+          const restoredPlot = createEmptyPlotBlueprint(snap.customPlotSpec);
+          restoredPlot.id = snap.blueprintId;
+          await this.loadBlueprint(restoredPlot, false, true);
+        }
+      } else {
+        const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId) || RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
+        if (preset.id !== this.activeDesign.id) {
+          await this.loadBlueprint(preset, false, true);
+        }
       }
 
       this.clearSelection();
@@ -2388,6 +2480,13 @@ class ArchvizStudioProApp {
 
   private bindKeyboardShortcuts(): void {
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const plotModal = document.getElementById('newPlotModal');
+        if (plotModal && !plotModal.classList.contains('hidden')) {
+          this.closeNewPlotDialog();
+          return;
+        }
+      }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
@@ -2403,6 +2502,11 @@ class ArchvizStudioProApp {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        this.openNewPlotDialog();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void this.saveProjectNative(e.shiftKey);
@@ -2415,6 +2519,13 @@ class ArchvizStudioProApp {
       }
 
       const key = e.key.toLowerCase();
+      if (key === 'escape') {
+        const plotModal = document.getElementById('newPlotModal');
+        if (plotModal && !plotModal.classList.contains('hidden')) {
+          this.closeNewPlotDialog();
+          return;
+        }
+      }
       if (key === 'escape' && this.surfacePlacer.isPlacing()) {
         this.surfacePlacer.cancel();
         this.updatePlacementHud(null);
@@ -2640,7 +2751,28 @@ class ArchvizStudioProApp {
   }
 
   private bindUI(): void {
-    // Save / Open / Undo / Redo + 4K Render & 60fps Walkthrough Video
+    // New Clean Plot Dialog + Save / Open / Undo / Redo + 4K Render & 60fps Walkthrough Video
+    document.getElementById('btnProjNew')?.addEventListener('click', () => this.openNewPlotDialog());
+    document.getElementById('btnCloseNewPlot')?.addEventListener('click', () => this.closeNewPlotDialog());
+    document.getElementById('btnCancelNewPlot')?.addEventListener('click', () => this.closeNewPlotDialog());
+    document.getElementById('newPlotModal')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.closeNewPlotDialog();
+    });
+    document.querySelectorAll<HTMLButtonElement>('#plotPresetGrid .plot-preset-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const wInp = document.getElementById('inpPlotWidth') as HTMLInputElement | null;
+        const dInp = document.getElementById('inpPlotDepth') as HTMLInputElement | null;
+        if (wInp && card.dataset.w) wInp.value = card.dataset.w;
+        if (dInp && card.dataset.d) dInp.value = card.dataset.d;
+        this.updateNewPlotAreaReadout();
+      });
+    });
+    document.getElementById('inpPlotWidth')?.addEventListener('input', () => this.updateNewPlotAreaReadout());
+    document.getElementById('inpPlotDepth')?.addEventListener('input', () => this.updateNewPlotAreaReadout());
+    document.getElementById('btnCreateNewPlot')?.addEventListener('click', () => {
+      void this.createNewCleanPlotScene();
+    });
+
     document.getElementById('btnProjSave')?.addEventListener('click', () => {
       void this.saveProjectNative(false);
     });

@@ -41,7 +41,8 @@
 
       <!-- PROJECT FILE SYSTEM & UNDO/REDO -->
       <div class="file-actions">
-        <button id="btnProjSave" class="chip-btn" title="Save Project (.archvizproj.json)">💾 Save</button>
+        <button id="btnProjNew" class="chip-btn accent-cyan" title="New Clean Plot / Land Canvas (Ctrl+N)">📄 New</button>
+        <button id="btnProjSave" class="chip-btn" title="Save Project (.archviz)">💾 Save</button>
         <label class="chip-btn file-chip" for="projOpenInput" title="Open Saved Project">
           📂 Open
           <input id="projOpenInput" type="file" accept=".json,.archvizproj.json" class="hidden" />
@@ -692,6 +693,96 @@
         </div>
       </aside>
     </main>
+
+    <!-- NEW PROJECT / PLOT SIZE DIALOG MODAL -->
+    <div id="newPlotModal" class="plot-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="newPlotModalTitle">
+      <div class="plot-modal-card">
+        <div class="plot-modal-head">
+          <div>
+            <div id="newPlotModalTitle" class="plot-modal-title">New Project — Select Plot Size</div>
+            <div class="plot-modal-sub">Start with a clean 1:1 metric land canvas ready to build, import from Blender, or populate.</div>
+          </div>
+          <button id="btnCloseNewPlot" class="plot-modal-close" title="Close (Esc)">✕</button>
+        </div>
+
+        <div class="plot-modal-body">
+          <label class="plot-field">
+            <span class="plot-label">Project / Stand Name</span>
+            <input id="inpPlotName" type="text" class="plot-input" value="Stand 01 — Custom Estate Plot" />
+          </label>
+
+          <div class="plot-field">
+            <span class="plot-label">Quick Plot Size Presets</span>
+            <div class="plot-preset-grid" id="plotPresetGrid">
+              <button type="button" class="plot-preset-card" data-w="20" data-d="25">
+                <strong>Compact Stand</strong>
+                <span>20 m × 25 m</span>
+                <em>500 m²</em>
+              </button>
+              <button type="button" class="plot-preset-card active" data-w="25" data-d="40">
+                <strong>Residential Stand</strong>
+                <span>25 m × 40 m</span>
+                <em>1,000 m²</em>
+              </button>
+              <button type="button" class="plot-preset-card" data-w="35" data-d="45">
+                <strong>Luxury Estate</strong>
+                <span>35 m × 45 m</span>
+                <em>1,575 m²</em>
+              </button>
+              <button type="button" class="plot-preset-card" data-w="50" data-d="60">
+                <strong>Grand Mansion</strong>
+                <span>50 m × 60 m</span>
+                <em>3,000 m²</em>
+              </button>
+              <button type="button" class="plot-preset-card" data-w="80" data-d="80">
+                <strong>Estate / Commercial</strong>
+                <span>80 m × 80 m</span>
+                <em>6,400 m²</em>
+              </button>
+            </div>
+          </div>
+
+          <div class="plot-dims-row">
+            <label class="plot-field">
+              <span class="plot-label">Plot Width (X, meters)</span>
+              <input id="inpPlotWidth" type="number" class="plot-input" min="8" max="300" step="1" value="25" />
+            </label>
+            <label class="plot-field">
+              <span class="plot-label">Plot Depth (Z, meters)</span>
+              <input id="inpPlotDepth" type="number" class="plot-input" min="8" max="300" step="1" value="40" />
+            </label>
+            <div class="plot-area-readout">
+              <span class="plot-label">Total Land Area</span>
+              <div id="valPlotArea" class="plot-area-num">1,000 m²</div>
+              <div id="valPlotHa" class="plot-area-sub">0.100 ha</div>
+            </div>
+          </div>
+
+          <div class="plot-options-row">
+            <label class="plot-field" style="flex: 1">
+              <span class="plot-label">Ground / Land Surface (2K PBR)</span>
+              <select id="selPlotGroundMat" class="plot-input">
+                <option value="garden_lawn_pbr" selected>Emerald Garden Lawn (2K PBR)</option>
+                <option value="exterior_grass_ground">Natural Grass &amp; Earth (2K PBR)</option>
+                <option value="exterior_stone_paver">Exterior Stone Pavers (2K PBR)</option>
+                <option value="arch_concrete">Fair-Faced Concrete Pad (2K PBR)</option>
+                <option value="travertine_marble">Calacatta Travertine (2K PBR)</option>
+                <option value="sandstone_cladding">Honed Sandstone Terrain (2K PBR)</option>
+              </select>
+            </label>
+            <label class="plot-check-row">
+              <input id="chkPlotBoundary" type="checkbox" checked />
+              <span>Show Plot Perimeter Curb &amp; Survey Pegs</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="plot-modal-foot">
+          <button id="btnCancelNewPlot" type="button" class="chip-btn">Cancel</button>
+          <button id="btnCreateNewPlot" type="button" class="btn-primary-blue">🌱 Create Clean Plot Scene</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

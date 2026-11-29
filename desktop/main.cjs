@@ -282,6 +282,11 @@ function buildAppMenu() {
       label: 'File',
       submenu: [
         {
+          label: 'New Project / Plot...',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => sendMenuAction('new-project'),
+        },
+        {
           label: 'Open Project (.archviz)...',
           accelerator: 'CmdOrCtrl+O',
           click: () => sendMenuAction('open-project'),

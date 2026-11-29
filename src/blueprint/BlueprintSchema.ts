@@ -47,6 +47,9 @@ export interface BlueprintDesign {
   storeyHeightM: number;
   hasPool: boolean;
   hasGarage?: boolean;
+  isEmptyPlot?: boolean;
+  plotGroundMaterial?: string;
+  showPlotBoundary?: boolean;
   rooms: RoomSpec[];
   walls: WallSegmentSpec[];
   tourStops: Array<{
@@ -740,3 +743,70 @@ export const BLUEPRINT_PRESETS: BlueprintDesign[] = [
   RESIDENTIAL_4BED_DOUBLE_BLUEPRINT,
   CORPORATE_4STOREY_TOWER_BLUEPRINT,
 ];
+
+export interface EmptyPlotOptions {
+  name: string;
+  widthM: number;
+  depthM: number;
+  groundMaterial: string;
+  showBoundary: boolean;
+}
+
+/**
+ * Generates a clean empty land parcel BlueprintDesign at exact 1:1 metric scale
+ * with zero pre-built walls/buildings so the user can populate or import freely.
+ */
+export function createEmptyPlotBlueprint(opts: EmptyPlotOptions): BlueprintDesign {
+  const w = Math.max(8, Math.min(300, Number(opts.widthM) || 25));
+  const d = Math.max(8, Math.min(300, Number(opts.depthM) || 40));
+  const area = Math.round(w * d);
+  const safeName = (opts.name || 'Custom Land Plot').trim();
+  const safeId = `custom-plot-${w}x${d}-${Date.now().toString(36)}`;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+
+  return {
+    id: safeId,
+    name: safeName,
+    category: 'residential',
+    subtitle: `Clean Plot • ${w.toFixed(1)} m × ${d.toFixed(1)} m (${area.toLocaleString()} m²)`,
+    totalAreaSqm: area,
+    widthM: w,
+    depthM: d,
+    storeyCount: 1,
+    storeyHeightM: 3.4,
+    hasPool: false,
+    hasGarage: false,
+    isEmptyPlot: true,
+    plotGroundMaterial: opts.groundMaterial || 'garden_lawn_pbr',
+    showPlotBoundary: opts.showBoundary !== false,
+    rooms: [],
+    walls: [],
+    tourStops: [
+      {
+        name: 'Front Stand Entry',
+        storey: 0,
+        pos: [0, 1.72, -halfD * 0.85],
+        look: [0, 1.5, 0],
+      },
+      {
+        name: 'Center Plot (Eye-Level)',
+        storey: 0,
+        pos: [-halfW * 0.25, 1.72, -halfD * 0.15],
+        look: [halfW * 0.2, 1.4, halfD * 0.2],
+      },
+      {
+        name: 'North-East Corner View',
+        storey: 0,
+        pos: [halfW * 0.72, 1.72, halfD * 0.72],
+        look: [0, 1.3, 0],
+      },
+      {
+        name: 'Elevated Stand Overview',
+        storey: 0,
+        pos: [-halfW * 0.78, Math.max(5.5, Math.min(18, Math.max(w, d) * 0.28)), -halfD * 0.78],
+        look: [0, 0.5, 0],
+      },
+    ],
+  };
+}
