@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, dialog, session } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -243,10 +243,11 @@ function startLocalStudioServer() {
       const ext = path.extname(targetFile).toLowerCase();
       const mime = MIME_TYPES[ext] || 'application/octet-stream';
       const stat = fs.statSync(targetFile);
+      const noCache = ext === '.html' || ext === '.glb' || ext === '.gltf' || ext === '.json';
       res.writeHead(200, {
         'Content-Type': mime,
         'Content-Length': stat.size,
-        'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+        'Cache-Control': noCache ? 'no-store, no-cache, must-revalidate' : 'public, max-age=300',
       });
       fs.createReadStream(targetFile).pipe(res);
     });
@@ -620,7 +621,12 @@ if (!gotLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    try {
+      await session.defaultSession.clearCache();
+    } catch {
+      // ignore cache clear failures
+    }
     createMainWindow().catch((err) => {
       console.error('[Archviz Desktop] Startup error:', err);
       dialog.showErrorBox('Archviz Studio Pro Startup Error', String(err?.message || err));

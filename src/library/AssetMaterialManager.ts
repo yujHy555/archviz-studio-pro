@@ -296,7 +296,7 @@ export class AssetMaterialManager {
 
     const spec = this.materials.find((m) => m.id === matId) || this.materials[2];
     const mat = new PBRMaterial(`pbr_${spec.id}`, this.scene);
-    mat.maxSimultaneousLights = 8;
+    mat.maxSimultaneousLights = 5;
     mat.metallic = spec.metallic ?? 0.02;
     mat.roughness = spec.roughnessVal ?? 0.65;
     mat.environmentIntensity = 0.85;
@@ -1297,8 +1297,8 @@ export class AssetMaterialManager {
 
     if (blueprintId === 'villa-verano-3bed') {
       list.push(
-        // Great Room — Next-Gen OLED TV (with our ref render!), Sofa, Curtains (ZERO auto-placed plants/foliage!)
-        { id: 'aaa_oled_wall_tv', pos: [-2.5, 0.09, -0.35], rot: 0, scale: 0.92, s: 0 },
+        // Great Room — Next-Gen OLED TV cleanly centered on solid spine wall (100% clear of all doors!)
+        { id: 'aaa_oled_wall_tv', pos: [-1.5, 0.09, -0.58], rot: 0, scale: 0.92, s: 0 },
         { id: 'sofa_02', pos: [-2.5, 0.09, 3.3], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'modern_coffee_table_01', pos: [-2.5, 0.09, 1.85], rot: 0, scale: 1.0, s: 0, tag: 'v3_coffee' },
         { id: 'classic_laptop', pos: [-2.5, 0.5, 1.85], rot: 0.4, scale: 1.0, s: 0, onTopOf: 'v3_coffee', dx: 0.15, dz: 0.0 },
@@ -1330,8 +1330,8 @@ export class AssetMaterialManager {
     } else if (blueprintId === 'steyn-4bed-double-storey') {
       const y1 = storeyHeightM + 0.09;
       list.push(
-        // Ground Floor — Clean architectural layout with Appliances, Curtains, Umbrella, 1 Person & ZERO auto-foliage!
-        { id: 'aaa_oled_wall_tv', pos: [-3.2, 0.09, -1.15], rot: 0, scale: 0.95, s: 0 },
+        // Ground Floor — Clean architectural layout with OLED TV clear of Door 1 & ZERO blocked doorways!
+        { id: 'aaa_oled_wall_tv', pos: [-1.25, 0.09, -1.15], rot: 0, scale: 0.92, s: 0 },
         { id: 'sofa_02', pos: [-3.2, 0.09, 3.2], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'modern_coffee_table_01', pos: [-3.2, 0.09, 1.75], rot: 0, scale: 1.0, s: 0, tag: 'ds_coffee' },
         { id: 'classic_laptop', pos: [-3.2, 0.5, 1.75], rot: 0.3, scale: 1.0, s: 0, onTopOf: 'ds_coffee', dx: 0.14, dz: 0.0 },
@@ -1358,8 +1358,8 @@ export class AssetMaterialManager {
         { id: 'dining_chair_02', pos: [5.2, 0.09, -3.6], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'classic_laptop', pos: [5.2, 0.8, -4.5], rot: Math.PI, scale: 1.0, s: 0, onTopOf: 'ds_desk', dx: -0.05, dz: 0.02 },
         { id: 'desk_lamp_arm_01', pos: [5.7, 0.8, -4.6], rot: -0.5, scale: 1.0, s: 0, onTopOf: 'ds_desk', dx: 0.52, dz: -0.18 },
-        // Level 1 Upper Floor (User's Exact Dimanche Beds + Master Curtains + Pyjama Lounge clear of Stairwell!)
-        { id: 'dimanche_bed', pos: [-4.8, y1, 0.5], rot: 0, scale: 1.0, s: 1 },
+        // Level 1 Upper Floor (Master Dimanche Bed set cleanly back so L1 Door 1 & Pyjama Lounge Door stay 100% unobstructed!)
+        { id: 'dimanche_bed', pos: [-5.4, y1, 1.85], rot: 0, scale: 1.0, s: 1 },
         { id: 'aaa_ripple_curtains', pos: [-4.8, y1, 5.42], rot: Math.PI, scale: 0.98, s: 1 },
         { id: 'sofa_03', pos: [4.8, y1, 2.2], rot: Math.PI * 0.5, scale: 1.0, s: 1 },
         { id: 'modern_coffee_table_01', pos: [6.4, y1, 2.2], rot: Math.PI * 0.5, scale: 0.92, s: 1 },

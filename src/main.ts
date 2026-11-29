@@ -160,6 +160,7 @@ class ArchvizStudioProApp {
   private recordedChunks: Blob[] = [];
   private timeCycleIndex = 0;
   private initialBootComplete = false;
+  private lastInteriorShadowStorey = 0;
 
   private getDesktopBridge(): ArchvizDesktopBridge | undefined {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
@@ -362,6 +363,7 @@ class ArchvizStudioProApp {
     };
 
     this.bindSplitSlider();
+    this.applyAdaptiveSplitLayout(this.splitPct);
     this.bindDragAndDrop();
     this.bindViewportPointer();
     this.bindKeyboardShortcuts();
@@ -394,8 +396,9 @@ class ArchvizStudioProApp {
     }
     window.addEventListener('orientationchange', () => {
       setTimeout(() => {
-        this.engine.resize();
+        this.applyAdaptiveResolution();
         this.syncBlueprintOverlayCanvas();
+        this.charSelector?.resize();
       }, 180);
     });
   }
@@ -436,7 +439,7 @@ class ArchvizStudioProApp {
   private applyAdaptiveResolution(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.engine.setHardwareScalingLevel(1 / dpr);
-    this.engine.resize();
+    this.engine.resize(true);
   }
 
   private toast(msg: string): void {
@@ -847,7 +850,9 @@ class ArchvizStudioProApp {
     }
     const badge = document.getElementById('wtRoomBadge');
     if (badge) badge.textContent = `🧑 ${spec.name} • 3rd-Person Tour`;
-    this.setMinimapVisible(true);
+    const initialStorey = this.charController.getCurrentStorey();
+    this.lastInteriorShadowStorey = initialStorey;
+    this.sunRig.setActiveInteriorShadowStorey(initialStorey);
     this.toast(
       `🎮 ${spec.name} active! WASD/Left-Stick move • Mouse/Right-Stick look • [V] 3rd/1st Person • [Q] Shoulder • [Z]/[A] Doors`
     );
@@ -1254,7 +1259,8 @@ class ArchvizStudioProApp {
         });
       this.tourMinimap.setStorey(storey);
       this.renderMinimapStoreyTabs();
-      this.setMinimapVisible(true);
+      this.lastInteriorShadowStorey = storey;
+      this.sunRig.setActiveInteriorShadowStorey(storey);
       document.getElementById('btnCamWalk')?.classList.add('active');
       document.getElementById('btnCamOrbit')?.classList.remove('active');
       document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
@@ -1281,7 +1287,8 @@ class ArchvizStudioProApp {
     this.camGlide = { startPos, endPos, startLook, endLook: lookTarget, t: 0, dur: 0.55 };
     this.tourMinimap.setStorey(storey);
     this.renderMinimapStoreyTabs();
-    this.setMinimapVisible(true);
+    this.lastInteriorShadowStorey = storey;
+    this.sunRig.setActiveInteriorShadowStorey(storey);
 
     document.getElementById('btnCamWalk')?.classList.add('active');
     document.getElementById('btnCamPlayer')?.classList.remove('active');
@@ -1702,6 +1709,10 @@ class ArchvizStudioProApp {
     this.bpOverlay.setActiveStorey(storey);
     this.matMgr.syncFurnitureForStoreyFilter(storey, this.explodedStoreys, this.activeDesign.storeyHeightM);
     this.renderStoreyControls();
+
+    const shadowStorey = storey === 'all' ? 0 : storey;
+    this.lastInteriorShadowStorey = shadowStorey;
+    this.sunRig.setActiveInteriorShadowStorey(shadowStorey);
 
     if (storey !== 'all') {
       const y = storey * this.activeDesign.storeyHeightM + 1.4;
@@ -2332,7 +2343,8 @@ class ArchvizStudioProApp {
       this.tourMinimap.setStorey(targetStorey);
       this.tourMinimap.setActiveStop(idx);
       this.renderMinimapStoreyTabs();
-      this.setMinimapVisible(true);
+      this.lastInteriorShadowStorey = targetStorey;
+      this.sunRig.setActiveInteriorShadowStorey(targetStorey);
       this.toast(`🧑 Player → ${stop.name} (WASD/Gamepad • [V] 3rd/1st Person • [Z]/[A] Doors)`);
       return;
     }
@@ -2370,7 +2382,8 @@ class ArchvizStudioProApp {
     this.tourMinimap.setStorey(targetStorey);
     this.tourMinimap.setActiveStop(idx);
     this.renderMinimapStoreyTabs();
-    this.setMinimapVisible(true);
+    this.lastInteriorShadowStorey = targetStorey;
+    this.sunRig.setActiveInteriorShadowStorey(targetStorey);
     document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
     const badge = document.getElementById('wtRoomBadge');
     if (badge) badge.textContent = `🏠 ${stop.name}`;
@@ -2446,13 +2459,50 @@ class ArchvizStudioProApp {
   }
 
   private syncBlueprintOverlayCanvas(): void {
-    const stage = document.getElementById('viewportStage');
+    const splitLayer = document.getElementById('blueprintSplitLayer');
     const bpCanvas = document.getElementById('blueprintCanvas') as HTMLCanvasElement | null;
-    if (stage && bpCanvas) {
-      bpCanvas.style.width = `${stage.clientWidth}px`;
+    if (splitLayer && bpCanvas && !splitLayer.classList.contains('hidden')) {
+      const w = Math.max(120, splitLayer.clientWidth);
+      bpCanvas.style.width = `${w}px`;
       this.bpOverlay.snap = { enabled: this.snapEnabled, gridStepM: this.snapGridM };
       this.bpOverlay.render(this.activeDesign, this.matMgr.placedModels);
     }
+  }
+
+  private applyAdaptiveSplitLayout(effectivePct: number): void {
+    const clamped = Math.max(0, Math.min(100, effectivePct));
+    const rightWidth = Math.max(0, 100 - clamped);
+    const hide3d = clamped >= 99;
+
+    // Side-by-side layout: 3D canvas occupies the exact visible right pane so 3D scene & 3rd-person character stay 100% centered!
+    this.canvas.style.left = `${clamped}%`;
+    this.canvas.style.width = hide3d ? '0%' : `${rightWidth}%`;
+    this.canvas.style.visibility = hide3d ? 'hidden' : 'visible';
+
+    // Center floating 3D HUD bars cleanly within the active 3D viewport!
+    const center3d = hide3d ? '50%' : `${clamped + rightWidth * 0.5}%`;
+    for (const id of [
+      'selectionBar',
+      'walkthroughInteractiveBar',
+      'placementHudPill',
+      'doorPromptPill',
+      'viewportToast',
+    ]) {
+      const el = document.getElementById(id);
+      if (el) el.style.left = center3d;
+    }
+
+    const navDock = document.getElementById('navGizmoDock');
+    const shadingBar = document.getElementById('shadingModeBar');
+    navDock?.classList.toggle('hidden', hide3d);
+    shadingBar?.classList.toggle('hidden', hide3d);
+
+    // Trigger instant crisp adaptive resize across 3D Viewport, Character Selector & Technical CAD!
+    if (!hide3d) {
+      this.applyAdaptiveResolution();
+    }
+    this.syncBlueprintOverlayCanvas();
+    this.charSelector?.resize();
   }
 
   private bindSplitSlider(): void {
@@ -2461,10 +2511,12 @@ class ArchvizStudioProApp {
     let dragging = false;
 
     const applyPct = (pct: number) => {
-      this.splitPct = Math.max(0, Math.min(100, pct));
+      // Clamp between 12% and 88% when dragging divider so both views always stay usable & crisp
+      this.splitPct = Math.max(12, Math.min(88, pct));
       const layer = document.getElementById('blueprintSplitLayer');
       if (layer) layer.style.width = `${this.splitPct}%`;
       divider.style.left = `${this.splitPct}%`;
+      this.applyAdaptiveSplitLayout(this.splitPct);
     };
 
     divider.addEventListener('pointerdown', (e) => {
@@ -2477,27 +2529,27 @@ class ArchvizStudioProApp {
       applyPct(((e.clientX - rect.left) / rect.width) * 100);
     });
     window.addEventListener('pointerup', () => {
-      dragging = false;
+      if (dragging) {
+        dragging = false;
+        this.applyAdaptiveSplitLayout(this.splitPct);
+      }
     });
   }
 
   private setSplitView(enabled: boolean, pct = 42): void {
     const layer = document.getElementById('blueprintSplitLayer');
     const divider = document.getElementById('splitDivider');
-    const navDock = document.getElementById('navGizmoDock');
-    const shadingBar = document.getElementById('shadingModeBar');
     layer?.classList.toggle('hidden', !enabled);
     divider?.classList.toggle('hidden', !enabled || pct >= 99);
-    navDock?.classList.toggle('hidden', enabled && pct >= 99);
-    shadingBar?.classList.toggle('hidden', enabled && pct >= 99);
 
     if (enabled && layer && divider) {
       this.splitPct = pct;
       layer.style.width = `${pct}%`;
       divider.style.left = `${pct}%`;
-      this.syncBlueprintOverlayCanvas();
+      this.applyAdaptiveSplitLayout(pct);
     } else if (!enabled) {
       this.splitPct = 0;
+      this.applyAdaptiveSplitLayout(0);
     }
   }
 
@@ -2969,6 +3021,21 @@ class ArchvizStudioProApp {
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
     this.charController.update(dt);
 
+    // Keep the single active-storey interior shadow rig locked to whichever floor the player or walk camera is exploring!
+    if (this.charController.active) {
+      const playerStorey = this.charController.getCurrentStorey();
+      if (playerStorey !== this.lastInteriorShadowStorey) {
+        this.lastInteriorShadowStorey = playerStorey;
+        this.sunRig.setActiveInteriorShadowStorey(playerStorey);
+      }
+    } else if (this.scene.activeCamera === this.walkCam) {
+      const camStorey = Math.max(0, Math.floor((this.walkCam.position.y + 0.1) / Math.max(2.5, this.activeDesign.storeyHeightM)));
+      if (camStorey !== this.lastInteriorShadowStorey) {
+        this.lastInteriorShadowStorey = camStorey;
+        this.sunRig.setActiveInteriorShadowStorey(camStorey);
+      }
+    }
+
     const doorPill = document.getElementById('doorPromptPill');
     if (doorPill) {
       if (this.charController.active || this.scene.activeCamera === this.walkCam) {
@@ -3436,7 +3503,7 @@ class ArchvizStudioProApp {
           this.bakingEngine.quickBakeIfNeeded(this.activeResult.bakeableMeshes, this.activeDesign);
         }
         this.bakingEngine.setBakedGiVisible(enableBakedGi, this.activeResult.bakeableMeshes);
-        this.sunRig.ensureSceneMaterialsLightLimit(8);
+        this.sunRig.ensureSceneMaterialsLightLimit(5);
       }
       this.refreshGuidedBakingUI();
       this.toast(`Raytracing / GI Method switched to ${method.toUpperCase()}`);
@@ -3449,7 +3516,7 @@ class ArchvizStudioProApp {
           this.bakingEngine.quickBakeIfNeeded(this.activeResult.bakeableMeshes, this.activeDesign);
         }
         this.bakingEngine.setBakedGiVisible(enabled, this.activeResult.bakeableMeshes);
-        this.sunRig.ensureSceneMaterialsLightLimit(8);
+        this.sunRig.ensureSceneMaterialsLightLimit(5);
         this.refreshGuidedBakingUI();
       }
     });
@@ -3595,7 +3662,6 @@ class ArchvizStudioProApp {
         this.orbitCam.detachControl();
         this.scene.activeCamera = this.walkCam;
         this.walkCam.attachControl(this.canvas, true);
-        this.setMinimapVisible(true);
       }
       const btn = document.getElementById('btnTourPlayPause');
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';

@@ -325,11 +325,8 @@ export class HdriSunRig {
   }
 
   public setShadowDarkness(darkness: number): void {
-    this.shadowDarkness = darkness;
-    this.shadowGen.setDarkness(darkness);
-    for (const rig of this.interiorShadowRigs) {
-      rig.sg.setDarkness(Math.min(0.32, darkness));
-    }
+    this.shadowDarkness = Math.max(0, Math.min(0.9, darkness));
+    this.applyContactAoVisuals();
   }
 
   public setShadowBias(bias: number): void {
@@ -536,16 +533,14 @@ export class HdriSunRig {
    */
   private applyContactAoVisuals(): void {
     const aoFactor = this.ssaoEnabled ? Math.max(0.2, Math.min(2.5, this.ssaoStrength)) : 0;
-    const sunDark = this.ssaoEnabled
-      ? Math.max(0.06, this.shadowDarkness - aoFactor * 0.08)
+    // Apply exact matched shadow darkness identically to BOTH exterior sun shadows AND interior floor shadows!
+    const matchedDarkness = this.ssaoEnabled
+      ? Math.max(0.0, this.shadowDarkness - aoFactor * 0.07)
       : this.shadowDarkness;
-    const intDark = this.ssaoEnabled
-      ? Math.max(0.05, Math.min(0.22, this.shadowDarkness) - aoFactor * 0.09)
-      : Math.min(0.22, this.shadowDarkness);
 
-    this.shadowGen.setDarkness(sunDark);
+    this.shadowGen.setDarkness(matchedDarkness);
     for (const rig of this.interiorShadowRigs) {
-      rig.sg.setDarkness(intDark);
+      rig.sg.setDarkness(matchedDarkness);
     }
 
     if (this.pipeline) {
@@ -672,18 +667,23 @@ export class HdriSunRig {
     return { enableBakedGi };
   }
 
-  /** Ensures every PBRMaterial supports enough simultaneous lights so shadow-casting lights are never dropped. */
-  public ensureSceneMaterialsLightLimit(minLights = 8): void {
+  private cachedArchMeshes: AbstractMesh[] = [];
+  private cachedPlacedGroups: Array<{ storey: number; meshes: AbstractMesh[] }> = [];
+  private cachedDesign: BlueprintDesign | null = null;
+  public activeShadowStorey = 0;
+
+  /** Keeps PBRMaterial simultaneous light count strictly within WebGL2's 16 texture-unit budget on all GPUs! */
+  public ensureSceneMaterialsLightLimit(maxLights = 5): void {
     for (const mat of this.scene.materials) {
-      if (mat instanceof PBRMaterial && mat.maxSimultaneousLights < minLights) {
-        mat.maxSimultaneousLights = minLights;
-      } else if (mat instanceof StandardMaterial && mat.maxSimultaneousLights < minLights) {
-        mat.maxSimultaneousLights = minLights;
+      if (mat instanceof PBRMaterial) {
+        mat.maxSimultaneousLights = maxLights;
+      } else if (mat instanceof StandardMaterial) {
+        mat.maxSimultaneousLights = maxLights;
       }
     }
   }
 
-  /** Places sunLight, hemiLight, and interiorShadowRigs at the very front of scene.lights so they always evaluate first. */
+  /** Places sunLight, hemiLight, and the active interiorShadowRig at the very front of scene.lights. */
   private prioritizeShadowLights(): void {
     const priority: Array<DirectionalLight | HemisphericLight> = [
       this.sunLight,
@@ -700,21 +700,31 @@ export class HdriSunRig {
     for (const l of this.interiorLights) l.dispose();
     this.interiorLights = [];
 
+    // Use 1 warm ambient ceiling bounce PointLight per storey (max 2 active) so WebGL2 texture units NEVER overflow!
+    const storeyCenters = new Map<number, { x: number; z: number; count: number; ceil: number }>();
     for (const room of design.rooms) {
       const s = room.storey ?? 0;
+      const cur = storeyCenters.get(s) || { x: 0, z: 0, count: 0, ceil: 3.1 };
+      cur.x += room.x;
+      cur.z += room.z;
+      cur.ceil = Math.max(cur.ceil, room.ceilingHeightM);
+      cur.count++;
+      storeyCenters.set(s, cur);
+    }
+
+    for (const [s, info] of storeyCenters.entries()) {
       const baseY = s * design.storeyHeightM;
       const pl = new PointLight(
-        `RoomLight_${room.id}`,
-        new Vector3(room.x, baseY + Math.max(2.5, room.ceilingHeightM - 0.55), room.z),
+        `StoreyFillLight_L${s}`,
+        new Vector3(info.x / info.count, baseY + Math.max(2.4, info.ceil - 0.55), info.z / info.count),
         this.scene
       );
-      const col = room.lightColor || [1.0, 0.9, 0.76];
-      pl.diffuse = new Color3(col[0], col[1], col[2]);
-      // Gentle warm ambient ceiling fill so per-storey interior floor shadows remain crisp & rich!
-      const baseInt = (room.lightIntensity ?? 1.2) * 0.42;
+      pl.diffuse = new Color3(1.0, 0.92, 0.8);
+      // Subtle warm bounce fill so interior floor shadows stay JUST as dark & crisp as exterior sun shadows!
+      const baseInt = 0.28;
       pl.intensity = baseInt * this.interiorLumensScale;
-      pl.range = Math.max(room.w, room.d) * 1.35;
-      pl.metadata = { baseIntensity: baseInt };
+      pl.range = Math.max(design.widthM, design.depthM) * 1.1;
+      pl.metadata = { baseIntensity: baseInt, storey: s };
       this.interiorLights.push(pl);
     }
 
@@ -722,22 +732,36 @@ export class HdriSunRig {
   }
 
   /**
-   * Builds per-storey real-time interior shadow-casting key lights so ALL furniture, beds, tables,
-   * chairs, appliances, stairs, doors & user-placed models cast unmistakable crisp shadows onto
-   * interior floors by default — with zero roof occlusion, zero cross-storey bleed, and zero outdoor double-shadows!
+   * Builds STRICTLY ONE high-definition active-storey Interior Shadow Rig (total shadow maps in scene = 2:
+   * Sun + Interior Key!). Eliminates WebGL2 16-texture-unit overflow on 4-storey towers while casting
+   * razor-crisp interior shadows on furniture & 3D characters that match exterior shadow definition 1:1!
    */
   public syncInteriorShadowRigs(
     design: BlueprintDesign,
     archMeshes: AbstractMesh[],
-    placedGroups: Array<{ storey: number; meshes: AbstractMesh[] }>
+    placedGroups: Array<{ storey: number; meshes: AbstractMesh[] }>,
+    targetStorey = 0
   ): void {
+    this.cachedDesign = design;
+    this.cachedArchMeshes = archMeshes;
+    this.cachedPlacedGroups = placedGroups;
+    const maxStorey = Math.max(0, (design.storeyCount || 1) - 1);
+    const s = Math.max(0, Math.min(maxStorey, targetStorey));
+    this.activeShadowStorey = s;
+
     for (const rig of this.interiorShadowRigs) {
       rig.sg.dispose();
       rig.light.dispose();
     }
     this.interiorShadowRigs = [];
 
-    const storeyCount = Math.max(1, design.storeyCount || 1);
+    // Empty open plots are 100% sky-lit by sunLight — no interior key rig needed!
+    if (design.isEmptyPlot) {
+      this.prioritizeShadowLights();
+      this.ensureSceneMaterialsLightLimit(5);
+      return;
+    }
+
     let cx = 0;
     let cz = 0;
     if (design.rooms.length > 0) {
@@ -755,103 +779,114 @@ export class HdriSunRig {
       cz = (minZ + maxZ) * 0.5;
     }
 
-    for (let s = 0; s < storeyCount; s++) {
-      const baseY = s * (design.storeyHeightM || 3.15);
-      const light = new DirectionalLight(
-        `InteriorKeyShadow_L${s}`,
-        new Vector3(-0.24, -0.94, -0.24).normalize(),
-        this.scene
-      );
-      light.position = new Vector3(cx + 3.2, baseY + 12.5, cz + 3.2);
-      light.diffuse = new Color3(1.0, 0.96, 0.91);
-      light.specular = new Color3(0.85, 0.82, 0.78);
-      light.intensity = 1.45 * this.interiorLumensScale;
-      light.shadowMinZ = 1;
-      light.shadowMaxZ = 34;
-      light.autoCalcShadowZBounds = true;
-      light.shadowOrthoScale = 0.14;
-      light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
+    const baseY = s * (design.storeyHeightM || 3.15);
+    const light = new DirectionalLight(
+      `InteriorKeyShadow_L${s}`,
+      new Vector3(-0.26, -0.93, -0.25).normalize(),
+      this.scene
+    );
+    light.position = new Vector3(cx + 3.4, baseY + 12.5, cz + 3.4);
+    light.diffuse = new Color3(1.0, 0.96, 0.91);
+    light.specular = new Color3(0.88, 0.85, 0.8);
+    light.intensity = 2.15 * this.interiorLumensScale;
+    light.shadowMinZ = 1;
+    light.shadowMaxZ = 34;
+    light.autoCalcShadowZBounds = true;
+    light.shadowOrthoScale = 0.14;
+    light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
 
-      const sg = new ShadowGenerator(1536, light);
-      sg.usePercentageCloserFiltering = true;
-      sg.filteringQuality = ShadowGenerator.QUALITY_HIGH;
-      sg.bias = 0.0005;
-      sg.normalBias = 0.013;
-      sg.transparencyShadow = true;
-      sg.enableSoftTransparentShadow = true;
-      sg.setDarkness(Math.min(0.22, this.shadowDarkness));
+    const sg = new ShadowGenerator(1536, light);
+    sg.usePercentageCloserFiltering = true;
+    sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    sg.bias = 0.00045;
+    sg.normalBias = 0.012;
+    sg.transparencyShadow = true;
+    sg.enableSoftTransparentShadow = true;
+    sg.setDarkness(this.shadowDarkness);
 
-      const included: AbstractMesh[] = [];
-      for (const m of archMeshes) {
-        if (!m || m.isDisposed()) continue;
-        const meta = (m.metadata || {}) as { archType?: string; storey?: number };
-        const mStorey = meta.storey ?? 0;
-        if (mStorey !== s) continue;
-        const archType = meta.archType || '';
-        const lname = m.name.toLowerCase();
-        // Exclude roofs/ceilings and outdoor sky-lit lawn/patio/driveway so only true interior rooms receive this rig!
-        if (
-          archType === 'ceiling' ||
-          archType === 'exterior' ||
-          lname.includes('patio') ||
-          lname.includes('pool') ||
-          lname.includes('driveway') ||
-          lname.includes('roof') ||
-          lname.includes('parapet')
-        ) {
-          continue;
-        }
-        m.receiveShadows = true;
-        included.push(m);
-        // Interior doors, stairs, counters, kitchen islands & partitions cast shadows onto the interior floor!
-        if (
-          archType === 'door' ||
-          archType === 'stair' ||
-          archType === 'fixture' ||
-          lname.includes('island') ||
-          lname.includes('desk') ||
-          lname.includes('stair') ||
-          lname.includes('door')
-        ) {
-          sg.addShadowCaster(m, false);
-        }
+    const included: AbstractMesh[] = [];
+    for (const m of archMeshes) {
+      if (!m || m.isDisposed()) continue;
+      const meta = (m.metadata || {}) as { archType?: string; storey?: number };
+      const mStorey = meta.storey ?? 0;
+      if (mStorey !== s) continue;
+      const archType = meta.archType || '';
+      const lname = m.name.toLowerCase();
+      if (
+        archType === 'ceiling' ||
+        archType === 'exterior' ||
+        lname.includes('patio') ||
+        lname.includes('pool') ||
+        lname.includes('driveway') ||
+        lname.includes('roof') ||
+        lname.includes('parapet')
+      ) {
+        continue;
       }
-
-      for (const group of placedGroups) {
-        if (group.storey !== s) continue;
-        for (const m of group.meshes) {
-          if (!m || m.isDisposed()) continue;
-          m.receiveShadows = true;
-          included.push(m);
-          sg.addShadowCaster(m, false);
-        }
+      m.receiveShadows = true;
+      included.push(m);
+      if (
+        archType === 'door' ||
+        archType === 'stair' ||
+        archType === 'fixture' ||
+        lname.includes('island') ||
+        lname.includes('desk') ||
+        lname.includes('stair') ||
+        lname.includes('door')
+      ) {
+        sg.addShadowCaster(m, false);
       }
-
-      light.includedOnlyMeshes = included;
-      this.interiorShadowRigs.push({ storey: s, light, sg });
     }
 
+    for (const group of placedGroups) {
+      if (group.storey !== s) continue;
+      for (const m of group.meshes) {
+        if (!m || m.isDisposed()) continue;
+        m.receiveShadows = true;
+        included.push(m);
+        sg.addShadowCaster(m, false);
+      }
+    }
+
+    light.includedOnlyMeshes = included;
+    this.interiorShadowRigs.push({ storey: s, light, sg });
+
     this.prioritizeShadowLights();
-    this.ensureSceneMaterialsLightLimit(8);
+    this.ensureSceneMaterialsLightLimit(5);
+    this.applyContactAoVisuals();
+  }
+
+  /** Dynamically retargets the single crisp interior shadow rig whenever user switches/walks to another storey! */
+  public setActiveInteriorShadowStorey(storey: number): void {
+    if (!this.cachedDesign || this.cachedDesign.isEmptyPlot) return;
+    const maxStorey = Math.max(0, (this.cachedDesign.storeyCount || 1) - 1);
+    const clamped = Math.max(0, Math.min(maxStorey, storey));
+    if (clamped === this.activeShadowStorey && this.interiorShadowRigs.length > 0) return;
+    this.syncInteriorShadowRigs(this.cachedDesign, this.cachedArchMeshes, this.cachedPlacedGroups, clamped);
   }
 
   /**
-   * Registers any newly placed/dropped/imported 3D object into its storey's real-time
-   * interior shadow rig so it immediately casts a crisp shadow onto the floor!
+   * Registers any newly placed/dropped/imported 3D object or player character into the active
+   * interior shadow rig so it immediately casts crisp, defined floor shadows!
    */
   public registerInteriorShadowObject(meshes: AbstractMesh[], storey: number): void {
-    const rig =
-      this.interiorShadowRigs.find((r) => r.storey === storey) || this.interiorShadowRigs[0];
-    if (!rig) return;
-    for (const m of meshes) {
-      if (!m || m.isDisposed()) continue;
-      m.receiveShadows = true;
-      if (!rig.light.includedOnlyMeshes.includes(m)) {
-        rig.light.includedOnlyMeshes.push(m);
-      }
-      rig.sg.addShadowCaster(m, false);
+    this.cachedPlacedGroups.push({ storey, meshes });
+    const rig = this.interiorShadowRigs[0];
+    if (!rig) {
+      this.ensureSceneMaterialsLightLimit(5);
+      return;
     }
-    this.ensureSceneMaterialsLightLimit(8);
+    if (rig.storey === storey) {
+      for (const m of meshes) {
+        if (!m || m.isDisposed()) continue;
+        m.receiveShadows = true;
+        if (!rig.light.includedOnlyMeshes.includes(m)) {
+          rig.light.includedOnlyMeshes.push(m);
+        }
+        rig.sg.addShadowCaster(m, false);
+      }
+    }
+    this.ensureSceneMaterialsLightLimit(5);
   }
 
   public applyPreset(preset: LightingPresetId): void {
@@ -915,16 +950,16 @@ export class HdriSunRig {
 
     const dayFactor = isNight ? 0.08 : 0.5 + Math.sin(progress * Math.PI) * 0.95;
     this.sunLight.intensity = 3.2 * dayFactor * this.sunIntensityScale;
-    this.hemiLight.intensity = (0.22 + dayFactor * 0.22) * this.indirectBounce;
+    this.hemiLight.intensity = (0.18 + dayFactor * 0.16) * this.indirectBounce;
     this.scene.environmentIntensity = this.skyExposure;
 
-    const intMult = this.interiorLightsOn ? this.interiorLumensScale : 0.14;
+    const intMult = this.interiorLightsOn ? this.interiorLumensScale : 0.12;
     for (const l of this.interiorLights) {
-      const base = (l.metadata?.baseIntensity as number) ?? 0.5;
+      const base = (l.metadata?.baseIntensity as number) ?? 0.28;
       l.intensity = base * intMult;
     }
     for (const rig of this.interiorShadowRigs) {
-      rig.light.intensity = (this.interiorLightsOn ? 1.45 : 0.35) * this.interiorLumensScale;
+      rig.light.intensity = (this.interiorLightsOn ? 2.15 : 0.45) * this.interiorLumensScale;
     }
   }
 

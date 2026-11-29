@@ -13,6 +13,7 @@ import {
   SceneLoader,
   TransformNode,
   AnimationGroup,
+  AnimationPropertiesOverride,
   AbstractMesh,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
@@ -75,10 +76,10 @@ export class CharacterSelectorPanel {
   private resizeObs: ResizeObserver | null = null;
 
   private visible = false;
-  private spinning = true;
+  private spinning = false;
   private lockedWalkMode = false;
   private holdWalkKey = false;
-  private walkBlend = 0; // 0 = Idle, 1 = Walk (In-Place)
+  private currentClip: 'Idle' | 'Walk' = 'Idle';
   private walkSpeedRatio = 1.0;
 
   public selectedChar: CharacterSpec = CHARACTER_ROSTER[0];
@@ -118,11 +119,26 @@ export class CharacterSelectorPanel {
       this.syncAnimButtons();
     });
 
+    this.spinToggleBtn?.classList.remove('active');
+    if (this.spinToggleBtn) this.spinToggleBtn.textContent = '⟳ Spin: OFF';
+
     this.spinToggleBtn?.addEventListener('click', () => {
       this.spinning = !this.spinning;
       this.spinToggleBtn.classList.toggle('active', this.spinning);
       this.spinToggleBtn.textContent = this.spinning ? '⟳ Spin: ON' : '⟳ Spin: OFF';
     });
+
+    // Ensure dragging on the turntable canvas rotates the character freely without parent interference!
+    this.canvas.style.touchAction = 'none';
+    this.canvas.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      if (this.spinning) {
+        this.spinning = false;
+        this.spinToggleBtn?.classList.remove('active');
+        if (this.spinToggleBtn) this.spinToggleBtn.textContent = '⟳ Spin: OFF';
+      }
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.speedSlider?.addEventListener('input', () => {
       this.walkSpeedRatio = parseFloat(this.speedSlider!.value) || 1.0;
@@ -211,10 +227,12 @@ export class CharacterSelectorPanel {
   }
 
   public resize(): void {
-    if (!this.visible || !this.engine) return;
+    if (!this.visible || !this.engine || !this.stageWrap) return;
+    const rect = this.stageWrap.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.engine.setHardwareScalingLevel(1 / dpr);
-    this.engine.resize();
+    this.engine.resize(true);
   }
 
   private ensureInitialized(): void {
@@ -231,6 +249,12 @@ export class CharacterSelectorPanel {
 
     const scene = new Scene(this.engine);
     scene.clearColor = new Color4(0.055, 0.08, 0.125, 1.0);
+    // Native GPU skeletal crossfade blending — smoothly transitions Idle <-> Walk with ZERO arm twisting!
+    const blendOverride = new AnimationPropertiesOverride();
+    blendOverride.enableBlending = true;
+    blendOverride.blendingSpeed = 0.08;
+    blendOverride.loopMode = 1;
+    scene.animationPropertiesOverride = blendOverride;
     this.scene = scene;
 
     const cam = new ArcRotateCamera(
@@ -241,10 +265,12 @@ export class CharacterSelectorPanel {
       new Vector3(0, 0.96, 0),
       scene
     );
-    cam.attachControl(this.canvas, true);
+    cam.attachControl(this.canvas, false);
+    cam.angularSensibilityX = 420;
+    cam.angularSensibilityY = 420;
     cam.lowerRadiusLimit = 1.25;
     cam.upperRadiusLimit = 6.5;
-    cam.lowerBetaLimit = 0.15;
+    cam.lowerBetaLimit = 0.12;
     cam.upperBetaLimit = Math.PI * 0.49;
     cam.wheelDeltaPercentage = 0.05;
     cam.inertia = 0.78;
@@ -326,16 +352,13 @@ export class CharacterSelectorPanel {
         this.turntableRoot.rotation.y += dt * 0.34;
       }
 
-      // Smooth AAA weighted crossfade between Idle and In-Place Walk right on the turntable!
+      // Smooth GPU skeletal crossfade between Idle and In-Place Walk (never runs both clips simultaneously!)
       const wantWalk = this.lockedWalkMode || this.holdWalkKey;
-      const targetBlend = wantWalk ? 1.0 : 0.0;
-      this.walkBlend += (targetBlend - this.walkBlend) * (1 - Math.exp(-8.5 * dt));
-
-      if (this.idleAnim) {
-        this.idleAnim.setWeightForAllAnimatables(1.0 - this.walkBlend);
+      const desiredClip: 'Idle' | 'Walk' = wantWalk && this.walkAnim ? 'Walk' : 'Idle';
+      if (desiredClip !== this.currentClip) {
+        this.switchClip(desiredClip);
       }
-      if (this.walkAnim) {
-        this.walkAnim.setWeightForAllAnimatables(this.walkBlend);
+      if (this.currentClip === 'Walk' && this.walkAnim) {
         this.walkAnim.speedRatio = this.walkSpeedRatio;
       }
 
@@ -344,6 +367,17 @@ export class CharacterSelectorPanel {
     });
 
     void this.loadCharacterOnTurntable(this.selectedChar);
+  }
+
+  private switchClip(target: 'Idle' | 'Walk'): void {
+    this.currentClip = target;
+    if (target === 'Walk' && this.walkAnim) {
+      this.idleAnim?.stop();
+      this.walkAnim.start(true, this.walkSpeedRatio, this.walkAnim.from, this.walkAnim.to, false);
+    } else if (this.idleAnim) {
+      this.walkAnim?.stop();
+      this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
+    }
   }
 
   private async loadCharacterOnTurntable(spec: CharacterSpec): Promise<void> {
@@ -362,7 +396,14 @@ export class CharacterSelectorPanel {
     }
 
     try {
-      const result = await SceneLoader.ImportMeshAsync('', spec.rootUrl, spec.fileName, this.scene);
+      const result = await SceneLoader.ImportMeshAsync(
+        '',
+        spec.rootUrl,
+        `${spec.fileName}?v=2`,
+        this.scene,
+        undefined,
+        '.glb'
+      );
       const holder = new TransformNode(`preview_${spec.id}`, this.scene);
       holder.parent = this.turntableRoot;
       this.loadedCharRoot = holder;
@@ -399,19 +440,12 @@ export class CharacterSelectorPanel {
       this.walkAnim =
         this.animGroups.find((a) => a.name.toLowerCase().includes('walk')) || this.animGroups[1] || null;
 
-      this.walkBlend = this.lockedWalkMode ? 1.0 : 0.0;
-      if (this.idleAnim) {
-        this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
-        this.idleAnim.setWeightForAllAnimatables(1.0 - this.walkBlend);
-      }
-      if (this.walkAnim) {
-        this.walkAnim.start(true, this.walkSpeedRatio, this.walkAnim.from, this.walkAnim.to, false);
-        this.walkAnim.setWeightForAllAnimatables(this.walkBlend);
-      }
+      this.currentClip = this.lockedWalkMode && this.walkAnim ? 'Walk' : 'Idle';
+      this.switchClip(this.currentClip);
 
       const animNames = this.animGroups.map((a) => a.name).join(' • ') || 'Static';
       if (this.statusEl) {
-        this.statusEl.textContent = `${spec.name} • Clips: ${animNames} • Hold [W] to test In-Place Walk ↔ Idle`;
+        this.statusEl.textContent = `${spec.name} • Drag to rotate 360° • Clips: ${animNames}`;
       }
     } catch (err) {
       console.warn('[CharacterSelectorPanel] Failed to load character:', err);

@@ -6,6 +6,7 @@ import {
   TransformNode,
   AbstractMesh,
   AnimationGroup,
+  AnimationPropertiesOverride,
   SceneLoader,
   LinesMesh,
   Material,
@@ -54,7 +55,7 @@ export class ThirdPersonCharacterController {
   private animGroups: AnimationGroup[] = [];
   private idleAnim: AnimationGroup | null = null;
   private walkAnim: AnimationGroup | null = null;
-  private walkBlend = 0; // 0 = full Idle, 1 = full Walk
+  private currentClip: 'Idle' | 'Walk' = 'Idle';
 
   // Kinematic & Camera State
   public position = new Vector3(0, 0.09, 2.0);
@@ -91,6 +92,15 @@ export class ThirdPersonCharacterController {
     this.camera.minZ = 0.1;
     this.camera.maxZ = 1800;
     this.camera.fov = 0.96;
+
+    // Enable native Babylon GPU skeletal blending on main scene for silky Idle <-> Walk transitions!
+    if (!scene.animationPropertiesOverride) {
+      const blendOverride = new AnimationPropertiesOverride();
+      blendOverride.enableBlending = true;
+      blendOverride.blendingSpeed = 0.09;
+      blendOverride.loopMode = 1;
+      scene.animationPropertiesOverride = blendOverride;
+    }
 
     this.bindInputs();
   }
@@ -227,14 +237,17 @@ export class ThirdPersonCharacterController {
 
     this.setPositionAndLook(spawnPos, lookTarget);
 
-    this.walkBlend = 0;
-    if (this.idleAnim) {
+    this.switchClip('Idle', 1.0);
+  }
+
+  private switchClip(target: 'Idle' | 'Walk', speedRatio = 1.0): void {
+    this.currentClip = target;
+    if (target === 'Walk' && this.walkAnim) {
+      this.idleAnim?.stop();
+      this.walkAnim.start(true, speedRatio, this.walkAnim.from, this.walkAnim.to, false);
+    } else if (this.idleAnim) {
+      this.walkAnim?.stop();
       this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
-      this.idleAnim.setWeightForAllAnimatables(1.0);
-    }
-    if (this.walkAnim) {
-      this.walkAnim.start(true, 1.0, this.walkAnim.from, this.walkAnim.to, false);
-      this.walkAnim.setWeightForAllAnimatables(0.0);
     }
   }
 
@@ -267,7 +280,14 @@ export class ThirdPersonCharacterController {
 
   private async loadCharacterIntoScene(spec: CharacterSpec): Promise<boolean> {
     try {
-      const res = await SceneLoader.ImportMeshAsync('', spec.rootUrl, spec.fileName, this.scene);
+      const res = await SceneLoader.ImportMeshAsync(
+        '',
+        spec.rootUrl,
+        `${spec.fileName}?v=2`,
+        this.scene,
+        undefined,
+        '.glb'
+      );
       const root = new TransformNode(`PlayerControllerRoot_${spec.id}`, this.scene);
       const pivot = new TransformNode(`PlayerModelPivot_${spec.id}`, this.scene);
       pivot.parent = root;
@@ -724,17 +744,14 @@ export class ThirdPersonCharacterController {
       movingSpeedRatio = sprint ? 1.42 : mag;
     }
 
-    // 2. Apply Character Transform & Smooth Idle <-> Walk Crossfade
+    // 2. Apply Character Transform & Native GPU Skeletal Crossfade (Idle <-> Walk, zero bone fighting!)
     this.playerRoot.position.copyFrom(this.position);
     this.playerRoot.rotation.y = this.charYaw;
 
-    const targetBlend = actuallyMoved ? 1.0 : 0.0;
-    this.walkBlend += (targetBlend - this.walkBlend) * (1 - Math.exp(-10 * clampedDt));
-    if (this.idleAnim) {
-      this.idleAnim.setWeightForAllAnimatables(1.0 - this.walkBlend);
-    }
-    if (this.walkAnim) {
-      this.walkAnim.setWeightForAllAnimatables(this.walkBlend);
+    const desiredClip: 'Idle' | 'Walk' = actuallyMoved && this.walkAnim ? 'Walk' : 'Idle';
+    if (desiredClip !== this.currentClip) {
+      this.switchClip(desiredClip, Math.max(0.75, movingSpeedRatio || 1.0));
+    } else if (this.currentClip === 'Walk' && this.walkAnim) {
       this.walkAnim.speedRatio = Math.max(0.75, movingSpeedRatio || 1.0);
     }
 

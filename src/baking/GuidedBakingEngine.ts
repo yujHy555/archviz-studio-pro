@@ -127,7 +127,7 @@ export class GuidedBakingEngine {
       } else {
         const archType = (m.metadata?.archType as string) || 'wall';
         const lm = archType === 'floor' ? maps.floor : archType === 'ceiling' ? maps.ceiling : maps.wall;
-        m.material.maxSimultaneousLights = Math.max(8, m.material.maxSimultaneousLights);
+        m.material.maxSimultaneousLights = 5;
         m.material.lightmapTexture = lm;
         m.material.useLightmapAsShadowmap = true;
       }
