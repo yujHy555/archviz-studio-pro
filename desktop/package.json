@@ -8,6 +8,7 @@
     "icon": "node generate_icon.mjs",
     "start": "electron .",
     "pack": "node generate_icon.mjs && electron-builder --win dir",
+    "dist:installer": "node generate_icon.mjs && electron-builder --win nsis",
     "dist:portable": "node generate_icon.mjs && electron-builder --win portable"
   },
   "devDependencies": {
@@ -37,10 +38,19 @@
       "icon": "icon.ico",
       "target": [
         {
-          "target": "dir",
+          "target": "nsis",
           "arch": ["x64"]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Archviz Studio Pro",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
     },
     "asar": true
   }

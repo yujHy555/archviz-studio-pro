@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "desktop:install": "npm --prefix desktop install",
     "desktop:run": "npm run build && npm --prefix desktop run start",
-    "desktop:build": "npm run build && npm --prefix desktop run pack"
+    "desktop:build": "npm run build && npm --prefix desktop run dist:installer"
   },
   "dependencies": {
     "@babylonjs/core": "^7.54.3",
