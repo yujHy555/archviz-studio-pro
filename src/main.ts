@@ -161,6 +161,8 @@ class ArchvizStudioProApp {
   private timeCycleIndex = 0;
   private initialBootComplete = false;
   private lastInteriorShadowStorey = 0;
+  private lastFpsDomUpdate = 0;
+  private lastDoorPillHtml = '';
 
   private getDesktopBridge(): ArchvizDesktopBridge | undefined {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
@@ -177,6 +179,8 @@ class ArchvizStudioProApp {
     // Crisp adaptive HiDPI resolution across 1080p, 1440p, 4K & ultrawide displays!
     this.applyAdaptiveResolution();
     this.scene = new Scene(this.engine);
+    // High-FPS optimization: skip per-pixel pointer-move scene raypicking when not dragging!
+    this.scene.skipPointerMovePicking = true;
 
     // Surface discrete GPU badge when running inside the Standalone Desktop App
     const desktopBridge = (window as unknown as {
@@ -280,6 +284,11 @@ class ArchvizStudioProApp {
         const btn = document.getElementById('btnWtViewMode');
         if (btn) btn.textContent = isFirstPerson ? '👁 [V] 1st Person' : '🎥 [V] 3rd Person';
       },
+      shouldIgnoreKeyboard: () => this.charSelector?.hasKeyboardFocus() ?? false,
+    });
+
+    this.canvas.addEventListener('pointerdown', () => {
+      this.charSelector?.clearKeyboardFocus();
     });
 
     this.sunRig = new HdriSunRig(this.scene);
@@ -1810,6 +1819,7 @@ class ArchvizStudioProApp {
   private setGizmoMode(mode: GizmoMode): void {
     this.gizmoMode = mode;
     this.measureMode = false;
+    this.scene.skipPointerMovePicking = mode === 'select';
 
     this.gizmoMgr.positionGizmoEnabled = mode === 'move';
     this.gizmoMgr.rotationGizmoEnabled = mode === 'rotate';
@@ -2995,8 +3005,12 @@ class ArchvizStudioProApp {
   }
 
   private tickLoop(): void {
-    const fpsEl = document.getElementById('fpsReadout');
-    if (fpsEl) fpsEl.textContent = `${Math.round(this.engine.getFps())} FPS`;
+    const now = performance.now();
+    if (now - this.lastFpsDomUpdate > 250) {
+      this.lastFpsDomUpdate = now;
+      const fpsEl = document.getElementById('fpsReadout');
+      if (fpsEl) fpsEl.textContent = `${Math.round(this.engine.getFps())} FPS`;
+    }
     const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
 
     // Dynamically scale Right-Mouse-Button pan speed to camera distance so RMB drag is ultra-responsive!
@@ -3038,17 +3052,22 @@ class ArchvizStudioProApp {
 
     const doorPill = document.getElementById('doorPromptPill');
     if (doorPill) {
+      let nextHtml = '';
       if (this.charController.active || this.scene.activeCamera === this.walkCam) {
         const probePos = this.charController.active ? this.charController.position : this.walkCam.position;
         const nearDoor = this.bpGen.getNearestDoor(probePos, 4.4);
         if (nearDoor) {
+          nextHtml = `🚪 Press <strong>[Z]</strong>${this.charController.active ? ' / <strong>[A]</strong>' : ''} to ${nearDoor.isOpen ? 'Close' : 'Open'} ${nearDoor.label}`;
+        }
+      }
+      if (nextHtml !== this.lastDoorPillHtml) {
+        this.lastDoorPillHtml = nextHtml;
+        if (nextHtml) {
           doorPill.classList.remove('hidden');
-          doorPill.innerHTML = `🚪 Press <strong>[Z]</strong>${this.charController.active ? ' / <strong>[A]</strong>' : ''} to ${nearDoor.isOpen ? 'Close' : 'Open'} ${nearDoor.label}`;
+          doorPill.innerHTML = nextHtml;
         } else {
           doorPill.classList.add('hidden');
         }
-      } else {
-        doorPill.classList.add('hidden');
       }
     }
 
@@ -3549,8 +3568,9 @@ class ArchvizStudioProApp {
       this.sunRig.rebuildShadows(res, this.sunRig.shadowPcssEnabled);
       this.toast(`Shadow Map Resolution set to ${res}×${res} px`);
     });
-    bindRange('slShadowDark', 'valShadowDark', (v) => `${Math.round((1 - v) * 100)}%`, (v) => {
-      this.sunRig.setShadowDarkness(v);
+    bindRange('slShadowDark', 'valShadowDark', (v) => `${Math.round(v)}%`, (v) => {
+      // Intuitive direction: left (15%) = soft/light shadows, right (100%) = deepest crisp shadows!
+      this.sunRig.setShadowDarkness(Math.max(0, Math.min(0.85, 1 - v / 100)));
     });
 
     // 3D Viewport Shading Mode Switcher (Rendered / Material / Clay / Wireframe)

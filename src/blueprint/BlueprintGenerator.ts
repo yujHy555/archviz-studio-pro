@@ -669,32 +669,59 @@ export class BlueprintGenerator {
         // Floating Architectural Oak Staircase climbing straight through the open Stairwell Void into L1 Pyjama Lounge!
         const oakMat = this.matMgr.getMaterial('oak_floor');
         const bronzeMat = this.matMgr.getMaterial('brushed_bronze');
-        const steps = 13;
+        const steps = 14;
         const stairX = (stairVoid.x1 + stairVoid.x2) * 0.5;
-        const zStart = stairVoid.z1 + 0.25;
-        const stepDz = (stairVoid.z2 - stairVoid.z1 - 0.45) / steps;
-        const stepDy = (design.storeyHeightM + 0.04) / steps;
+        const zStart = stairVoid.z1 + 0.18;
+        const zEnd = stairVoid.z2 - 0.16; // Reaches flush with L1 floor slab (zero gap at top landing!)
+        const stepDz = (zEnd - zStart) / Math.max(1, steps - 1);
+        const l0Top = 0.08;
+        const l1Top = design.storeyHeightM + 0.08;
+        const stepDy = (l1Top - l0Top) / steps;
 
         for (let step = 0; step < steps; step++) {
-          const tread = MeshBuilder.CreateBox(`Floating_Stair_${step}`, { width: 1.48, height: 0.068, depth: 0.31 }, this.scene);
-          tread.position.set(stairX, 0.22 + step * stepDy, zStart + step * stepDz);
+          const isTopTread = step === steps - 1;
+          const tread = MeshBuilder.CreateBox(
+            `Floating_Stair_${step}`,
+            { width: 1.54, height: 0.068, depth: isTopTread ? 0.38 : 0.32 },
+            this.scene
+          );
+          tread.position.set(stairX, l0Top + (step + 1) * stepDy - 0.034, zStart + step * stepDz);
           tread.material = oakMat;
           tread.parent = s0;
           tread.receiveShadows = true;
-          tread.metadata = { archType: 'joinery', storey: 0, label: 'Floating Oak Staircase' };
+          tread.metadata = { archType: 'stair', storey: 0, label: 'Floating Oak Staircase' };
           this.shadowGen.addShadowCaster(tread, false);
         }
 
         // Sleek central brushed-bronze spine beam underneath floating treads
-        const stairRun = steps * stepDz;
-        const stairRise = steps * stepDy;
+        const stairRun = zEnd - zStart;
+        const stairRise = l1Top - l0Top;
         const stringerLen = Math.hypot(stairRun, stairRise);
         const stringer = MeshBuilder.CreateBox('Stair_Steel_Stringer', { width: 0.16, height: 0.18, depth: stringerLen }, this.scene);
-        stringer.position.set(stairX, 0.14 + stairRise * 0.5, zStart + stairRun * 0.5);
+        stringer.position.set(stairX, l0Top + stairRise * 0.5 - 0.1, zStart + stairRun * 0.5);
         stringer.rotation.x = -Math.atan2(stairRise, stairRun);
         stringer.material = bronzeMat;
         stringer.parent = s0;
+        stringer.metadata = { archType: 'stair', storey: 0, label: 'Staircase Steel Stringer' };
         this.shadowGen.addShadowCaster(stringer, false);
+
+        // AAA Invisible Continuous Walk Ramp Collider (zero draw calls, butter-smooth stair ascent & descent!)
+        const rampStartZ = stairVoid.z1 - 0.14;
+        const rampEndZ = stairVoid.z2 + 0.14;
+        const rampRun = rampEndZ - rampStartZ;
+        const rampLen = Math.hypot(rampRun, stairRise);
+        const walkRamp = MeshBuilder.CreateBox(
+          'Stair_Walk_Ramp',
+          { width: 1.62, height: 0.06, depth: rampLen },
+          this.scene
+        );
+        walkRamp.position.set(stairX, l0Top + stairRise * 0.5 - 0.02, (rampStartZ + rampEndZ) * 0.5);
+        walkRamp.rotation.x = -Math.atan2(stairRise, rampRun);
+        walkRamp.parent = s0;
+        walkRamp.isVisible = false;
+        walkRamp.isPickable = false;
+        walkRamp.metadata = { archType: 'stairRamp', storey: 0, label: 'Staircase Walk Ramp' };
+        walkRamp.computeWorldMatrix(true);
 
         // Level 1 Open Stairwell UE5 Frameless Glass Balustrade + Oak Handrail (leaves North top landing OPEN into L1 Pyjama Lounge!)
         const s1 = this.storeyNodes.get(1);
@@ -897,7 +924,7 @@ export class BlueprintGenerator {
         m.material = copingMat;
         m.parent = root;
         m.receiveShadows = true;
-        m.metadata = { archType: 'exterior', label: 'Travertine Pool Coping', bakeable: false };
+        m.metadata = { archType: 'poolRim', label: 'Travertine Pool Coping', bakeable: false };
         BlueprintGenerator.prepareMeshForBaking(m, Math.max(0.5, w / 1.4), Math.max(0.5, d / 1.4));
         this.shadowGen.addShadowCaster(m, false);
       };
@@ -935,7 +962,7 @@ export class BlueprintGenerator {
       poolWater.material = this.poolWaterMat;
       poolWater.parent = root;
       poolWater.receiveShadows = true;
-      poolWater.metadata = { archType: 'exterior', label: 'Animated Infinity Pool Water', bakeable: false };
+      poolWater.metadata = { archType: 'poolWater', label: 'Animated Infinity Pool Water', bakeable: false };
     }
 
     return {

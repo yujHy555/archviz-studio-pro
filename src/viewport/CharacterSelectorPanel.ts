@@ -76,6 +76,7 @@ export class CharacterSelectorPanel {
   private resizeObs: ResizeObserver | null = null;
 
   private visible = false;
+  private paneFocused = false;
   private spinning = false;
   private lockedWalkMode = false;
   private holdWalkKey = false;
@@ -86,6 +87,18 @@ export class CharacterSelectorPanel {
   public playerTourActive = false;
 
   public onUsePlayerForTour?: (spec: CharacterSpec, active: boolean) => void;
+
+  public hasKeyboardFocus(): boolean {
+    return this.visible && this.paneFocused;
+  }
+
+  public clearKeyboardFocus(): void {
+    this.paneFocused = false;
+    if (this.holdWalkKey) {
+      this.holdWalkKey = false;
+      this.syncAnimButtons();
+    }
+  }
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -111,12 +124,15 @@ export class CharacterSelectorPanel {
 
     this.idleBtn?.addEventListener('click', () => {
       this.lockedWalkMode = false;
+      this.holdWalkKey = false;
       this.syncAnimButtons();
+      this.switchClip('Idle');
     });
 
     this.walkBtn?.addEventListener('click', () => {
       this.lockedWalkMode = true;
       this.syncAnimButtons();
+      this.switchClip('Walk');
     });
 
     this.spinToggleBtn?.classList.remove('active');
@@ -128,10 +144,26 @@ export class CharacterSelectorPanel {
       this.spinToggleBtn.textContent = this.spinning ? '⟳ Spin: ON' : '⟳ Spin: OFF';
     });
 
+    // Track pointer/click focus inside Character Selector so [W] walks THIS turntable character instead of the 3D scene!
+    this.container.addEventListener('pointerenter', () => {
+      if (this.visible) this.paneFocused = true;
+    });
+    this.container.addEventListener('pointerdown', () => {
+      if (this.visible) this.paneFocused = true;
+    });
+    this.container.addEventListener('pointerleave', () => {
+      this.paneFocused = false;
+      if (this.holdWalkKey) {
+        this.holdWalkKey = false;
+        this.syncAnimButtons();
+      }
+    });
+
     // Ensure dragging on the turntable canvas rotates the character freely without parent interference!
     this.canvas.style.touchAction = 'none';
     this.canvas.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      this.paneFocused = true;
       if (this.spinning) {
         this.spinning = false;
         this.spinToggleBtn?.classList.remove('active');
@@ -145,9 +177,10 @@ export class CharacterSelectorPanel {
       if (this.speedValEl) this.speedValEl.textContent = `${this.walkSpeedRatio.toFixed(1)}×`;
     });
 
-    // Interactive Hold [W]/[↑] while Character Selector is open -> walk smoothly in place, release -> smooth transition to Idle!
+    // Interactive Hold [W]/[↑] while hovering/focused in Character Selector -> walk smoothly in place, release -> Idle!
     window.addEventListener('keydown', (e) => {
-      if (!this.visible || this.playerTourActive) return;
+      if (!this.visible) return;
+      if (!this.paneFocused && this.playerTourActive) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       const k = e.key.toLowerCase();
@@ -230,7 +263,7 @@ export class CharacterSelectorPanel {
     if (!this.visible || !this.engine || !this.stageWrap) return;
     const rect = this.stageWrap.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.engine.setHardwareScalingLevel(1 / dpr);
     this.engine.resize(true);
   }
@@ -373,9 +406,11 @@ export class CharacterSelectorPanel {
     this.currentClip = target;
     if (target === 'Walk' && this.walkAnim) {
       this.idleAnim?.stop();
+      this.walkAnim.reset();
       this.walkAnim.start(true, this.walkSpeedRatio, this.walkAnim.from, this.walkAnim.to, false);
     } else if (this.idleAnim) {
       this.walkAnim?.stop();
+      this.idleAnim.reset();
       this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
     }
   }

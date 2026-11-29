@@ -329,7 +329,12 @@
         </div>
 
         <div id="splitDivider" class="split-divider" style="left: 42%">
-          <div class="split-knob" title="Drag left/right to sweep CAD vs AAA Render">◀ ▶</div>
+          <div class="split-knob" title="Drag left/right to sweep CAD / Studio vs AAA Render">
+            <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
+              <path d="M11.5 8.5L6.5 14L11.5 19.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M16.5 8.5L21.5 14L16.5 19.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
         </div>
 
         <!-- 3D VIEWPORT SHADING MODE SWITCHER (RENDERED / MATERIAL / CLAY / WIREFRAME) -->
@@ -634,7 +639,7 @@
             <span>Shadow Darkness</span>
             <span id="valShadowDark" class="slider-val">78%</span>
           </div>
-          <input id="slShadowDark" type="range" min="0.0" max="0.75" step="0.02" value="0.22" class="studio-range" />
+          <input id="slShadowDark" type="range" min="15" max="100" step="1" value="78" class="studio-range" />
         </div>
 
         <div class="divider"></div>

@@ -25,6 +25,7 @@ export interface CharacterControllerCallbacks {
   onToggleMinimap?: () => void;
   onGamepadChanged?: (connected: boolean, name: string) => void;
   onViewPerspectiveChanged?: (isFirstPerson: boolean) => void;
+  shouldIgnoreKeyboard?: () => boolean;
 }
 
 /**
@@ -82,6 +83,7 @@ export class ThirdPersonCharacterController {
     AbstractMesh,
     { originalMat: Material | null; cutawayMat: Material | null; holdTimer: number }
   >();
+  private occlusionFrameCounter = 0;
 
   constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CharacterControllerCallbacks = {}) {
     this.scene = scene;
@@ -114,6 +116,7 @@ export class ThirdPersonCharacterController {
   private bindInputs(): void {
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;
+      if (this.callbacks.shouldIgnoreKeyboard?.()) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       const k = e.key.toLowerCase();
@@ -347,63 +350,104 @@ export class ThirdPersonCharacterController {
   }
 
   /** Probes walkable floor / stair / patio / terrain surface beneath (x, fromY, z). */
-  private probeFloorHeight(x: number, fromY: number, z: number): number | null {
-    const ray = new Ray(new Vector3(x, fromY, z), new Vector3(0, -1, 0), 2.5);
+  private probeSurfaceAt(
+    x: number,
+    fromY: number,
+    z: number,
+    maxDrop = 2.6
+  ): { y: number; isPoolWater: boolean; isStair: boolean } | null {
+    const ray = new Ray(new Vector3(x, fromY, z), new Vector3(0, -1, 0), maxDrop);
     const hit = this.scene.pickWithRay(ray, (m) => {
-      if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
+      if (!m || !m.isEnabled() || m instanceof LinesMesh) return false;
       if (m.metadata?.isPlayerCharacter) return false;
+      const archType = (m.metadata?.archType as string) || '';
+      // Include our invisible smooth Stair_Walk_Ramp collider even though isVisible === false!
+      if (archType === 'stairRamp') return true;
+      if (!m.isVisible) return false;
       const lname = m.name.toLowerCase();
       if (
         lname.includes('skybox') ||
         lname.includes('cloud') ||
         lname.includes('gizmo') ||
-        lname.includes('pool_water') ||
         lname.includes('curtain') ||
         lname.includes('iesbeam') ||
-        lname.includes('peg')
+        lname.includes('iesbulb') ||
+        lname.includes('peg') ||
+        lname.includes('placement')
       ) {
         return false;
       }
       return true;
     });
-    if (hit && hit.hit && hit.pickedPoint) {
-      return hit.pickedPoint.y;
+    if (hit && hit.hit && hit.pickedPoint && hit.pickedMesh) {
+      const m = hit.pickedMesh;
+      const archType = (m.metadata?.archType as string) || '';
+      const lname = m.name.toLowerCase();
+      const isPoolWater = archType === 'poolWater' || lname.includes('pool_water') || lname.includes('pool_bed');
+      const isStair =
+        archType === 'stairRamp' ||
+        archType === 'stair' ||
+        lname.includes('stair') ||
+        lname.includes('tread') ||
+        lname.includes('step');
+      return { y: hit.pickedPoint.y, isPoolWater, isStair };
     }
     return null;
   }
 
-  /**
-   * Solid Triple-AAA 3-Tier Cylindrical Capsule Collision Sweeper:
-   * Checks shin/furniture (0.42m), waist/counters (0.98m), and chest/lintels (1.52m)
-   * across center + left/right shoulder whisker rays (±30°), allowing smooth stair climbing
-   * while solidly blocking walls, closed doors, sofas, beds, tables, islands, and railings!
-   */
-  private isCapsuleBlocked(fromPos: Vector3, moveDir: Vector3, stepDist: number): boolean {
-    const radius = 0.36;
-    const probeDist = stepDist + radius;
-    const heights = [0.44, 0.98, 1.52];
-    const yawAngles = [0, 0.52, -0.52]; // 0°, +30°, -30° shoulder whiskers
+  private probeFloorHeight(x: number, fromY: number, z: number): number | null {
+    const res = this.probeSurfaceAt(x, fromY, z, 2.6);
+    if (!res || res.isPoolWater) return null;
+    return res.y;
+  }
 
+  /**
+   * Solid Triple-AAA 3-Tier Cylindrical Capsule Collision Sweeper with Step-Up Awareness:
+   * - Evaluates shin/furniture (+0.48m), waist/counters (+1.02m), and chest/lintels (+1.56m)
+   *   above `baseY` (elevated cleanly to any climbable step/stair/pool-coping height up to 0.46m!)
+   * - Allows smooth effortless stair climbing & pool coping step-ups while solidly blocking walls,
+   *   closed doors, glass balustrades, sofas, beds, tables, kitchen islands, and deep pool water!
+   */
+  private isCapsuleBlocked(
+    fromPos: Vector3,
+    moveDir: Vector3,
+    stepDist: number,
+    baseY = fromPos.y
+  ): boolean {
+    const radius = 0.34;
+    const probeDist = stepDist + radius;
+    const heights = [0.48, 1.02, 1.56];
+    const yawAngles = [0, 0.52, -0.52]; // 0°, +30°, -30° shoulder whiskers
     const baseYaw = Math.atan2(moveDir.x, moveDir.z);
 
     for (const h of heights) {
-      const origin = new Vector3(fromPos.x, fromPos.y + h, fromPos.z);
+      const origin = new Vector3(fromPos.x, baseY + h, fromPos.z);
       for (const aOff of yawAngles) {
         const a = baseYaw + aOff;
         const dir = new Vector3(Math.sin(a), 0, Math.cos(a));
-        const len = aOff === 0 ? probeDist : radius + stepDist * 0.7;
+        const len = aOff === 0 ? probeDist : radius + stepDist * 0.65;
         const ray = new Ray(origin, dir, len);
         const hit = this.scene.pickWithRay(ray, (m) => {
           if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
           if (m.metadata?.isPlayerCharacter) return false;
           if (m.getTotalVertices() === 0) return false;
+          const archType = (m.metadata?.archType as string) || '';
+          // Climbable horizontal surfaces & stairs are handled cleanly by vertical step-up probing!
+          if (
+            archType === 'floor' ||
+            archType === 'stair' ||
+            archType === 'stairRamp' ||
+            archType === 'poolRim'
+          ) {
+            return false;
+          }
           const lname = m.name.toLowerCase();
           if (
             lname.includes('skybox') ||
             lname.includes('cloud') ||
             lname.includes('gizmo') ||
             lname.includes('measureline') ||
-            lname.includes('placementfootprint') ||
+            lname.includes('placement') ||
             lname.includes('iesbeam') ||
             lname.includes('iesbulb') ||
             lname.includes('peg') ||
@@ -412,12 +456,14 @@ export class ThirdPersonCharacterController {
             lname.includes('site_aaa') ||
             lname.includes('plot_land') ||
             lname.includes('patio') ||
-            lname.includes('driveway')
+            lname.includes('driveway') ||
+            lname.includes('pool_rim') ||
+            lname.includes('stair') ||
+            lname.includes('tread') ||
+            lname.includes('stringer')
           ) {
-            return false;
-          }
-          // Allow climbing stair treads cleanly at shin level (h <= 0.5) while still blocking stair railings/walls!
-          if (h <= 0.5 && (lname.includes('stair') || lname.includes('step') || lname.includes('tread'))) {
+            // Note: keep L1_StairGuard_* glass balustrades SOLID so character cannot fall off stairwell!
+            if (lname.includes('stairguard') || lname.includes('rail')) return true;
             return false;
           }
           return true;
@@ -429,6 +475,62 @@ export class ThirdPersonCharacterController {
       }
     }
     return false;
+  }
+
+  /**
+   * Attempts a validated step-up + collision-checked move along `moveDir` by `stepDist`.
+   * Automatically handles climbing staircases, stepping up onto pool coping rims / patio curbs (<= 0.46m),
+   * staying out of deep pool water, and blocking solid walls / tall furniture / closed doors!
+   */
+  private tryStepMove(
+    fromPos: Vector3,
+    moveDir: Vector3,
+    stepDist: number
+  ): { ok: boolean; targetX: number; targetZ: number; targetY: number } {
+    const MAX_STEP_UP = 0.46;
+    const MAX_STEP_DOWN = 1.35;
+
+    const candX = fromPos.x + moveDir.x * stepDist;
+    const candZ = fromPos.z + moveDir.z * stepDist;
+
+    // Look ahead slightly (footprint radius) to detect pool water & step-up height cleanly
+    const probeX = fromPos.x + moveDir.x * (stepDist + 0.14);
+    const probeZ = fromPos.z + moveDir.z * (stepDist + 0.14);
+    const surf = this.probeSurfaceAt(probeX, fromPos.y + 0.62, probeZ, 2.4);
+
+    if (surf && surf.isPoolWater) {
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+    }
+
+    let stepY = fromPos.y;
+    if (surf) {
+      const rise = surf.y - fromPos.y;
+      if (rise > MAX_STEP_UP) {
+        // Obstacle surface is too tall to step onto (kitchen island, sofa, dining table, bed, counter!)
+        return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+      }
+      if (rise >= -MAX_STEP_DOWN) {
+        stepY = surf.y;
+      }
+    }
+
+    // Check 3-tier horizontal capsule collision elevated to the climbable step height!
+    const elevatedBaseY = Math.max(fromPos.y, stepY);
+    if (this.isCapsuleBlocked(fromPos, moveDir, stepDist, elevatedBaseY)) {
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+    }
+
+    // Sample exact ground height at the new foot center for silky elevation tracking
+    const exactSurf = this.probeSurfaceAt(candX, elevatedBaseY + 0.65, candZ, 2.4);
+    if (exactSurf && exactSurf.isPoolWater) {
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+    }
+    const finalY =
+      exactSurf && exactSurf.y - fromPos.y <= MAX_STEP_UP && fromPos.y - exactSurf.y <= MAX_STEP_DOWN
+        ? exactSurf.y
+        : stepY;
+
+    return { ok: true, targetX: candX, targetZ: candZ, targetY: finalY };
   }
 
   private computeDesiredCameraPose(): { camPos: Vector3; focusPos: Vector3 } {
@@ -677,14 +779,19 @@ export class ThirdPersonCharacterController {
     if (!this.active || !this.playerRoot) return;
     const clampedDt = Math.min(0.05, Math.max(0.001, dt));
 
-    // 1. Gather Keyboard + Analog Gamepad Movement
+    // 1. Gather Keyboard (only when 3D Viewport has focus, NOT while Character Selector is focused!) + Analog Gamepad Movement
     let inX = 0;
     let inZ = 0;
-    if (this.keys.has('w') || this.keys.has('arrowup')) inZ += 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) inZ -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) inX += 1;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) inX -= 1;
-    let sprint = this.keys.has('shift');
+    let sprint = false;
+    if (!this.callbacks.shouldIgnoreKeyboard?.()) {
+      if (this.keys.has('w') || this.keys.has('arrowup')) inZ += 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) inZ -= 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) inX += 1;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) inX -= 1;
+      sprint = this.keys.has('shift');
+    } else if (this.keys.size > 0) {
+      this.keys.clear();
+    }
 
     const gp = this.pollGamepad(clampedDt);
     if (Math.hypot(gp.moveX, gp.moveZ) > 0.05) {
@@ -696,6 +803,7 @@ export class ThirdPersonCharacterController {
     const mag = Math.min(1.0, Math.hypot(inX, inZ));
     let movingSpeedRatio = 0;
     let actuallyMoved = false;
+    let desiredFloorY: number | null = null;
 
     if (mag > 0.04) {
       const fwd = new Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
@@ -714,19 +822,32 @@ export class ThirdPersonCharacterController {
       const prevX = this.position.x;
       const prevZ = this.position.z;
 
-      // Solid 3-Tier Capsule Collision + Tangential Wall Sliding!
-      if (!this.isCapsuleBlocked(this.position, moveDir, stepDist)) {
-        this.position.x += moveDir.x * stepDist;
-        this.position.z += moveDir.z * stepDist;
+      // Solid Step-Up + Stair-Climbing + Pool Coping + Tangential Wall-Sliding Capsule Physics!
+      const primary = this.tryStepMove(this.position, moveDir, stepDist);
+      if (primary.ok) {
+        this.position.x = primary.targetX;
+        this.position.z = primary.targetZ;
+        desiredFloorY = primary.targetY;
       } else {
-        const dirX = new Vector3(Math.sign(moveDir.x), 0, 0);
-        const dirZ = new Vector3(0, 0, Math.sign(moveDir.z));
-        if (Math.abs(moveDir.x) > 0.08 && !this.isCapsuleBlocked(this.position, dirX, Math.abs(moveDir.x) * stepDist)) {
-          this.position.x += moveDir.x * stepDist;
+        // Tangential slide along X or Z independently so character glides smoothly along walls & stairs
+        let slidY: number | null = null;
+        if (Math.abs(moveDir.x) > 0.08) {
+          const dirX = new Vector3(Math.sign(moveDir.x), 0, 0);
+          const slideX = this.tryStepMove(this.position, dirX, Math.abs(moveDir.x) * stepDist);
+          if (slideX.ok) {
+            this.position.x = slideX.targetX;
+            slidY = slideX.targetY;
+          }
         }
-        if (Math.abs(moveDir.z) > 0.08 && !this.isCapsuleBlocked(this.position, dirZ, Math.abs(moveDir.z) * stepDist)) {
-          this.position.z += moveDir.z * stepDist;
+        if (Math.abs(moveDir.z) > 0.08) {
+          const dirZ = new Vector3(0, 0, Math.sign(moveDir.z));
+          const slideZ = this.tryStepMove(this.position, dirZ, Math.abs(moveDir.z) * stepDist);
+          if (slideZ.ok) {
+            this.position.z = slideZ.targetZ;
+            slidY = slideZ.targetY;
+          }
         }
+        desiredFloorY = slidY;
       }
 
       // Clamp cleanly inside architectural site bounds
@@ -734,14 +855,18 @@ export class ThirdPersonCharacterController {
       this.position.z = Math.max(this.siteBounds.minZ, Math.min(this.siteBounds.maxZ, this.position.z));
 
       actuallyMoved = Math.hypot(this.position.x - prevX, this.position.z - prevZ) > 0.0005;
-
-      // Smoothly climb stairs (up to 0.38m step height) and follow floor / patio / terrain elevation!
-      const floorY = this.probeFloorHeight(this.position.x, this.position.y + 0.9, this.position.z);
-      if (floorY !== null && floorY - this.position.y <= 0.42 && this.position.y - floorY <= 1.2) {
-        this.position.y += (floorY - this.position.y) * (1 - Math.exp(-16 * clampedDt));
-      }
-
       movingSpeedRatio = sprint ? 1.42 : mag;
+    }
+
+    // Smooth vertical elevation tracking (stairs, pool coping step-ups, patio decks & floor settling!)
+    if (desiredFloorY === null) {
+      const restSurf = this.probeSurfaceAt(this.position.x, this.position.y + 0.55, this.position.z, 2.2);
+      if (restSurf && !restSurf.isPoolWater && restSurf.y - this.position.y <= 0.46 && this.position.y - restSurf.y <= 1.35) {
+        desiredFloorY = restSurf.y;
+      }
+    }
+    if (desiredFloorY !== null) {
+      this.position.y += (desiredFloorY - this.position.y) * (1 - Math.exp(-20 * clampedDt));
     }
 
     // 2. Apply Character Transform & Native GPU Skeletal Crossfade (Idle <-> Walk, zero bone fighting!)
@@ -764,7 +889,10 @@ export class ThirdPersonCharacterController {
     this.camera.position.copyFrom(this.smoothCamPos);
     this.camera.setTarget(this.smoothLookTarget);
 
-    // 4. Super Next-Gen Per-Mesh Cutaway Camera Occlusion Transparency!
-    this.updateCameraOcclusionTransparency(focusPos, this.smoothCamPos, clampedDt);
+    // 4. Super Next-Gen Per-Mesh Cutaway Camera Occlusion Transparency (30Hz throttled for max FPS!)
+    this.occlusionFrameCounter++;
+    if (this.occlusionFrameCounter % 2 === 0) {
+      this.updateCameraOcclusionTransparency(focusPos, this.smoothCamPos, clampedDt * 2);
+    }
   }
 }
