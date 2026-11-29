@@ -47,6 +47,8 @@ type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
 interface ArchvizDesktopBridge {
   isDesktop?: boolean;
   platform?: string;
+  reportBootProgress?: (pct: number, status: string) => void;
+  notifyStudioReady?: () => void;
   getGpuInfo?: () => Promise<{ ok: boolean; bridgeUrl?: string }>;
   openCustomModelsFolder?: () => Promise<boolean>;
   listCustomModels?: () => Promise<Array<{ id: string; name: string; rootUrl: string; fileName: string }>>;
@@ -152,6 +154,7 @@ class ArchvizStudioProApp {
   private mediaRecorder: MediaRecorder | null = null;
   private recordedChunks: Blob[] = [];
   private timeCycleIndex = 0;
+  private initialBootComplete = false;
 
   private getDesktopBridge(): ArchvizDesktopBridge | undefined {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
@@ -371,8 +374,55 @@ class ArchvizStudioProApp {
     if (el) el.textContent = msg;
   }
 
+  private setScenePreloader(pct: number, title: string, sub: string): void {
+    const desk = this.getDesktopBridge();
+    if (!this.initialBootComplete && desk?.reportBootProgress) {
+      desk.reportBootProgress(pct, `${title} — ${sub}`);
+      return;
+    }
+    const overlay = document.getElementById('scenePreloaderOverlay');
+    const titleEl = document.getElementById('scenePreloaderTitle');
+    const subEl = document.getElementById('scenePreloaderSub');
+    const pctEl = document.getElementById('scenePreloaderPct');
+    const fillEl = document.getElementById('scenePreloaderFill');
+    overlay?.classList.remove('hidden');
+    if (titleEl) titleEl.textContent = title;
+    if (subEl) subEl.textContent = sub;
+    const c = Math.max(5, Math.min(100, Math.round(pct)));
+    if (pctEl) pctEl.textContent = `${c}%`;
+    if (fillEl) fillEl.style.width = `${c}%`;
+  }
+
+  private hideScenePreloader(): void {
+    document.getElementById('scenePreloaderOverlay')?.classList.add('hidden');
+  }
+
+  /**
+   * Waits until all PBR textures, HDRI cubemaps, shaders & shadow maps are uploaded to the GPU
+   * and renders 3 warmup frames so the user sees the finished 3D scene immediately with zero pop-in!
+   */
+  private async waitForGpuSceneReady(timeoutMs = 7000): Promise<void> {
+    try {
+      await Promise.race([
+        this.scene.whenReadyAsync(),
+        new Promise<void>((r) => setTimeout(r, timeoutMs)),
+      ]);
+    } catch {
+      // proceed smoothly even if an optional texture is slow
+    }
+    this.engine.resize();
+    for (let i = 0; i < 3; i++) {
+      this.scene.render();
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    }
+  }
+
   private async bootStudio(): Promise<void> {
+    const desk = this.getDesktopBridge();
+    this.setScenePreloader(22, 'Loading Studio Libraries', '2K HDRI skies & PBR texture catalogs...');
     await Promise.all([this.matMgr.loadManifest(), this.sunRig.loadHdriLibrary()]);
+
+    this.setScenePreloader(34, 'Scanning Local Assets', 'Checking custom models folder...');
     await this.syncLocalCustomModels(false);
     this.renderHdriLibraryUI();
     this.renderMaterialLibraryUI();
@@ -380,7 +430,6 @@ class ArchvizStudioProApp {
     this.renderIesLibraryUI();
     this.populateInspectorMaterialDropdown();
 
-    const desk = this.getDesktopBridge();
     if (desk?.isDesktop) {
       document.getElementById('btnOpenLocalModelsDir')?.classList.remove('hidden');
       document.getElementById('btnRefreshLocalModels')?.classList.remove('hidden');
@@ -394,8 +443,12 @@ class ArchvizStudioProApp {
       });
     }
 
-    // Launch with the flagship Double-Storey 4-Bed Villa!
+    // Preload the flagship Double-Storey 4-Bed Villa completely BEFORE revealing the desktop window!
     await this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
+
+    this.initialBootComplete = true;
+    this.hideScenePreloader();
+    desk?.notifyStudioReady?.();
   }
 
   private async syncLocalCustomModels(notify = true): Promise<void> {
@@ -690,6 +743,15 @@ class ArchvizStudioProApp {
     stageFurniture: boolean,
     skipHistory = false
   ): Promise<void> {
+    const showPreloader = !skipHistory;
+    if (showPreloader) {
+      this.setScenePreloader(
+        this.initialBootComplete ? 18 : 44,
+        `Loading ${design.name}`,
+        'Generating 1:1 metric architectural geometry...'
+      );
+    }
+
     this.activeDesign = design;
     this.activeStorey = 'all';
     this.explodedStoreys = false;
@@ -723,6 +785,13 @@ class ArchvizStudioProApp {
     if (sub) sub.textContent = `Project: ${design.name} • ${design.subtitle}`;
 
     if (stageFurniture) {
+      if (showPreloader) {
+        this.setScenePreloader(
+          this.initialBootComplete ? 48 : 62,
+          `Loading ${design.name}`,
+          'Preloading 3D furniture, appliances, curtains & IES lighting...'
+        );
+      }
       await this.matMgr.stageForBlueprint(design.id, design.storeyHeightM);
       // Place 2 signature IES architectural lights by default so user immediately sees IES photometry!
       this.iesSystem.spawnIesLight('ies_pendant_pool_45', new Vector3(6.0, 2.85, 1.4), 24, 2800, 62);
@@ -744,6 +813,19 @@ class ArchvizStudioProApp {
 
     this.switchToOrbit();
     this.frameSelectionOrScene();
+
+    if (showPreloader) {
+      this.setScenePreloader(
+        this.initialBootComplete ? 84 : 86,
+        `Finalizing ${design.name}`,
+        'Compiling UE5 shaders, 2K PBR textures & interior shadows on GPU...'
+      );
+      await this.waitForGpuSceneReady();
+      if (this.initialBootComplete) {
+        this.setScenePreloader(100, design.name, 'Scene ready!');
+        this.hideScenePreloader();
+      }
+    }
 
     if (!skipHistory) {
       this.recordUndoState();
@@ -794,34 +876,42 @@ class ArchvizStudioProApp {
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
 
+    this.setScenePreloader(30, `Importing "${displayName}"`, 'Receiving building geometry & PBR materials from Blender...');
     this.toast(`Receiving Building "${displayName}" from Blender with all PBR materials...`);
-    const res = await this.bpGen.loadExternalBuildingGlb(url, displayName);
-    this.activeResult = res;
-    this.activeDesign = res.blueprint;
-    this.activeStorey = 'all';
-    this.explodedStoreys = false;
+    try {
+      const res = await this.bpGen.loadExternalBuildingGlb(url, displayName);
+      this.activeResult = res;
+      this.activeDesign = res.blueprint;
+      this.activeStorey = 'all';
+      this.explodedStoreys = false;
 
-    for (const m of res.root.getChildMeshes()) {
-      this.archDefaultMaterials.set(m.name, m.material);
+      for (const m of res.root.getChildMeshes()) {
+        this.archDefaultMaterials.set(m.name, m.material);
+      }
+      this.syncInteriorFloorShadows();
+      this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
+
+      const sub = document.getElementById('projectSubtitle');
+      if (sub) sub.textContent = `Project: ${res.blueprint.name} • ${res.blueprint.subtitle}`;
+
+      this.renderStoreyControls();
+      this.renderRoomQuickButtons();
+      this.tourMinimap.setDesign(res.blueprint);
+      this.renderMinimapStoreyTabs();
+      this.renderOutlinerTree();
+      this.refreshGuidedBakingUI();
+      this.syncBlueprintOverlayCanvas();
+      this.setSplitView(false);
+      this.switchToOrbit();
+      this.frameSelectionOrScene();
+
+      this.setScenePreloader(85, `Finalizing "${displayName}"`, 'Compiling PBR materials & real-time shadows on GPU...');
+      await this.waitForGpuSceneReady();
+      this.recordUndoState();
+      this.toast(`🏠 Imported Building "${displayName}" from Blender with all PBR materials in place!`);
+    } finally {
+      this.hideScenePreloader();
     }
-    this.syncInteriorFloorShadows();
-    this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
-
-    const sub = document.getElementById('projectSubtitle');
-    if (sub) sub.textContent = `Project: ${res.blueprint.name} • ${res.blueprint.subtitle}`;
-
-    this.renderStoreyControls();
-    this.renderRoomQuickButtons();
-    this.tourMinimap.setDesign(res.blueprint);
-    this.renderMinimapStoreyTabs();
-    this.renderOutlinerTree();
-    this.refreshGuidedBakingUI();
-    this.syncBlueprintOverlayCanvas();
-    this.setSplitView(false);
-    this.switchToOrbit();
-    this.frameSelectionOrScene();
-    this.recordUndoState();
-    this.toast(`🏠 Imported Building "${displayName}" from Blender with all PBR materials in place!`);
   }
 
   private async importBlenderMeshFromUrl(url: string, displayName: string): Promise<void> {

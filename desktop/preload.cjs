@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('archvizDesktop', {
   isDesktop: true,
   platform: process.platform,
+  reportBootProgress: (pct, status) => ipcRenderer.send('archviz:boot-progress', { pct, status }),
+  notifyStudioReady: () => ipcRenderer.send('archviz:studio-ready'),
   getGpuInfo: () => ipcRenderer.invoke('archviz:get-gpu-info'),
   getBridgeInfo: () => ipcRenderer.invoke('archviz:get-bridge-info'),
   openImportsFolder: () => ipcRenderer.invoke('archviz:open-imports-folder'),

@@ -24,6 +24,7 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "splash-preload.cjs",
       "splash.html",
       "splash.jpg",
       "icon.png",
@@ -47,12 +48,18 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "differentialPackage": false,
       "shortcutName": "Archviz Studio Pro",
       "installerIcon": "icon.ico",
-      "uninstallerIcon": "icon.ico"
+      "uninstallerIcon": "icon.ico",
+      "include": "installer.nsh"
     },
     "asar": true
   }

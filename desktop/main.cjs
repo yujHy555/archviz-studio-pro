@@ -251,24 +251,27 @@ function startLocalStudioServer() {
       fs.createReadStream(targetFile).pipe(res);
     });
 
-    // Prefer port 5182 so the Blender Live Bridge add-on connects automatically!
-    const tryListen = (port) => {
+    // Prefer port 5182 on dual-stack :: (serves BOTH IPv4 127.0.0.1 & IPv6 ::1 so Blender's http://localhost:5182 connects instantly!)
+    const tryListen = (opts, fallbackStage) => {
       server.once('error', (err) => {
-        if (err && err.code === 'EADDRINUSE' && port === 5182) {
-          tryListen(0);
+        if (fallbackStage === 0) {
+          // If IPv6 dual-stack isn't available or 5182 failed on ::, try IPv4 127.0.0.1:5182
+          tryListen({ port: 5182, host: '127.0.0.1' }, 1);
+        } else if (fallbackStage === 1 && err && err.code === 'EADDRINUSE') {
+          tryListen({ port: 0, host: '127.0.0.1' }, 2);
         } else {
           reject(err);
         }
       });
-      server.listen(port, '127.0.0.1', () => {
+      server.listen(opts, () => {
         const addr = server.address();
-        activePort = typeof addr === 'object' && addr ? addr.port : port;
+        activePort = typeof addr === 'object' && addr ? addr.port : 5182;
         localServer = server;
         resolve(activePort);
       });
     };
 
-    tryListen(5182);
+    tryListen({ port: 5182, host: '::', ipv6Only: false }, 0);
   });
 }
 
@@ -392,6 +395,33 @@ function buildAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+let studioRevealed = false;
+let revealFallbackTimer = null;
+
+function revealMainStudioWindow() {
+  if (studioRevealed) return;
+  studioRevealed = true;
+  if (revealFallbackTimer) {
+    clearTimeout(revealFallbackTimer);
+    revealFallbackTimer = null;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.maximize();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.close();
+    splashWindow = null;
+  }
+}
+
+function sendSplashProgress(pct, status) {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.webContents.send('archviz:splash-progress', { pct, status });
+  }
+}
+
 function createSplashWindow() {
   const splashPath = path.join(__dirname, 'splash.html');
   if (!fs.existsSync(splashPath)) return;
@@ -403,11 +433,12 @@ function createSplashWindow() {
     transparent: true,
     resizable: false,
     center: true,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     skipTaskbar: false,
     backgroundColor: '#00000000',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -416,9 +447,10 @@ function createSplashWindow() {
 }
 
 async function createMainWindow() {
+  studioRevealed = false;
   createSplashWindow();
-  const splashStart = Date.now();
   const port = await startLocalStudioServer();
+  sendSplashProgress(14, `Studio Server & Blender Live Bridge ready on localhost:${port}...`);
 
   const iconPath = path.join(__dirname, 'icon.png');
   mainWindow = new BrowserWindow({
@@ -430,6 +462,7 @@ async function createMainWindow() {
     backgroundColor: '#0b1019',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     show: false,
+    paintWhenInitiallyHidden: true, // CRITICAL: keeps WebGL2 rendering & preloading models behind the splash screen!
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -442,25 +475,10 @@ async function createMainWindow() {
 
   buildAppMenu();
 
-  mainWindow.once('ready-to-show', () => {
-    const elapsed = Date.now() - splashStart;
-    const minSplashMs = 1500; // Let user enjoy the crisp Archviz splash briefly while GPU warms up
-    const reveal = () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.maximize();
-        mainWindow.show();
-      }
-      if (splashWindow && !splashWindow.isDestroyed()) {
-        splashWindow.close();
-        splashWindow = null;
-      }
-    };
-    if (elapsed < minSplashMs) {
-      setTimeout(reveal, minSplashMs - elapsed);
-    } else {
-      reveal();
-    }
-  });
+  // Keep splash screen open until the renderer finishes preloading the default 3D scene & notifies studio-ready!
+  revealFallbackTimer = setTimeout(() => {
+    revealMainStudioWindow();
+  }, 22000);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -471,10 +489,18 @@ async function createMainWindow() {
     mainWindow = null;
   });
 
-  await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  await mainWindow.loadURL(`http://localhost:${port}/`);
 }
 
 // ==================== IPC HANDLERS ====================
+ipcMain.on('archviz:boot-progress', (_ev, data) => {
+  if (data) sendSplashProgress(data.pct, data.status);
+});
+
+ipcMain.on('archviz:studio-ready', () => {
+  sendSplashProgress(100, 'Ready — Launching Archviz Studio Pro!');
+  setTimeout(() => revealMainStudioWindow(), 180);
+});
 ipcMain.handle('archviz:get-gpu-info', async () => {
   try {
     const info = await app.getGPUInfo('basic');
