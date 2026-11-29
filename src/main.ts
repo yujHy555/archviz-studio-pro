@@ -40,9 +40,10 @@ import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
 import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
 import { TourMinimap } from './viewport/TourMinimap';
-import { CharacterSelectorPanel, CharacterSpec } from './viewport/CharacterSelectorPanel';
+import { CharacterSelectorPanel, CharacterSpec, CHARACTER_ROSTER } from './viewport/CharacterSelectorPanel';
 import { ThirdPersonCharacterController } from './viewport/ThirdPersonCharacterController';
 import { CameraDirectorSystem } from './viewport/CameraDirectorSystem';
+import { InteractiveElevatorController, ElevatorHudSnapshot } from './viewport/InteractiveElevatorController';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
@@ -91,6 +92,7 @@ class ArchvizStudioProApp {
   private charSelector!: CharacterSelectorPanel;
   private charController!: ThirdPersonCharacterController;
   private camDirector!: CameraDirectorSystem;
+  private elevatorCtrl!: InteractiveElevatorController;
   private usePlayerInTour = false;
   private gameViewActive = false;
   private camDirPlotMode: 'none' | 'waypoint' | 'zone' = 'none';
@@ -384,6 +386,25 @@ class ArchvizStudioProApp {
       if (gvBtn) gvBtn.classList.toggle('active', playing);
     };
 
+    // Next-Gen Corporate Tower Interactive Luxury Elevator System (Call Zones + Auto-Doors + Muzak + Floor Popup!)
+    this.elevatorCtrl = new InteractiveElevatorController(this.charController.getAudioEngine());
+    this.elevatorCtrl.onHudChanged = (snap) => this.renderElevatorHud(snap);
+    this.elevatorCtrl.onFloorArrived = (storey) => {
+      this.lastInteriorShadowStorey = storey;
+      this.sunRig.setActiveInteriorShadowStorey(storey);
+      this.toast(`🛗 Arrived at Level ${storey}`);
+    };
+    window.addEventListener('keydown', (e) => {
+      if (!this.charController.active) return;
+      if (!this.elevatorCtrl.playerInsideCabin && !this.elevatorCtrl.playerInCallZone) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.key >= '1' && e.key <= '4') {
+        const floorIdx = parseInt(e.key, 10) - 1;
+        this.elevatorCtrl.requestFloor(floorIdx);
+      }
+    });
+
     this.initWebPasswordGate();
 
     this.gizmoMgr = new GizmoManager(this.scene);
@@ -600,12 +621,81 @@ class ArchvizStudioProApp {
       });
     }
 
-    // Preload the flagship Double-Storey 4-Bed Villa completely BEFORE revealing the desktop window!
+    // Preload ALL playable 3rd-person characters (Alex + Carla) into GPU AssetContainers so 3rd-Person starts INSTANTLY!
+    this.setScenePreloader(42, 'Preloading 3D Characters', 'Caching Alex & Carla Mixamo rigs for instant walkthrough...');
+    await this.charController.preloadCharacters(CHARACTER_ROSTER);
+
+    // Preload the flagship Double-Storey 4-Bed Villa & 2K HDRI sky completely BEFORE revealing the studio!
     await this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
+    this.setScenePreloader(96, 'Finalizing 2K HDRI Lighting', 'Warming up IBL environment & real-time shadows...');
+    await this.sunRig.waitForHdriReady();
 
     this.initialBootComplete = true;
     this.hideScenePreloader();
     desk?.notifyStudioReady?.();
+  }
+
+  /** Renders the sleek Next-Gen Corporate Elevator Floor Selector Popup whenever player stands on Call Zone or in Cabin! */
+  private renderElevatorHud(snap: ElevatorHudSnapshot): void {
+    const panel = document.getElementById('elevatorHudPanel');
+    if (!panel) return;
+    panel.classList.toggle('hidden', !snap.visible);
+    if (!snap.visible) return;
+
+    const dirEl = document.getElementById('elevHudDir');
+    const lvlEl = document.getElementById('elevHudLevel');
+    const stEl = document.getElementById('elevHudStatus');
+    const muzakEl = document.getElementById('elevHudMuzak');
+    const btnsWrap = document.getElementById('elevHudFloorBtns');
+
+    if (dirEl) dirEl.textContent = snap.direction === 'up' ? '▲' : snap.direction === 'down' ? '▼' : '●';
+    if (lvlEl) lvlEl.textContent = snap.currentStorey === 0 ? 'G / L0' : `L${snap.currentStorey}`;
+    if (muzakEl) muzakEl.classList.toggle('hidden', !snap.muzakPlaying);
+
+    if (stEl) {
+      if (snap.state === 'calling') stEl.textContent = `Summoning lift to L${snap.targetStorey}...`;
+      else if (snap.state === 'traveling') stEl.textContent = `Traveling to Level ${snap.targetStorey}...`;
+      else if (snap.state === 'doors_opening') stEl.textContent = 'Doors opening — step inside';
+      else if (snap.state === 'doors_closing') stEl.textContent = 'Doors closing...';
+      else if (snap.inCabin) stEl.textContent = 'Choose destination level';
+      else stEl.textContent = 'Lift ready — select a level or board';
+    }
+
+    if (btnsWrap) {
+      btnsWrap.innerHTML = '';
+      // Display highest storey on top (Penthouse L3 down to Ground L0) just like a real luxury elevator panel!
+      const ordered = snap.floors.slice().reverse();
+      for (const f of ordered) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        const isCurrent = f.storey === snap.currentStorey;
+        const isTarget =
+          f.storey === snap.targetStorey && (snap.state === 'traveling' || snap.state === 'calling' || snap.state === 'doors_closing');
+        b.className = `elev-floor-btn ${isCurrent ? 'current' : ''} ${isTarget ? 'target' : ''}`;
+        const shortCode = f.storey === 0 ? 'G' : `${f.storey}`;
+        const cleanLabel = f.label.replace(/^L\d+\s*•\s*/, '');
+        b.innerHTML = `
+          <span class="elev-floor-circle">${shortCode}</span>
+          <span>${cleanLabel}</span>
+        `;
+        b.addEventListener('click', () => {
+          this.elevatorCtrl.requestFloor(f.storey);
+        });
+        btnsWrap.appendChild(b);
+      }
+    }
+  }
+
+  /** Smooth preloaded HDRI / Environment transition (ensures 2K HDRI cubemap & full lighting are 100% ready!) */
+  private async applyEnvironmentWithPreloader(title: string, sub: string, action: () => void): Promise<void> {
+    this.setScenePreloader(38, title, sub);
+    // Let preloader paint cleanly before triggering HDRI GPU upload
+    await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    action();
+    this.setScenePreloader(76, title, 'Uploading 2K HDRI cubemap & relighting scene...');
+    await this.sunRig.waitForHdriReady(2600);
+    this.setScenePreloader(100, title, 'Environment ready!');
+    this.hideScenePreloader();
   }
 
   private async syncLocalCustomModels(notify = true): Promise<void> {
@@ -1043,14 +1133,17 @@ class ArchvizStudioProApp {
     const presets: Array<{ id: LightingPresetId; label: string }> = [
       { id: 'daylight', label: 'Midday Sun' },
       { id: 'golden', label: 'Golden Hour' },
-      { id: 'overcast', label: 'Soft Overcast' },
+      { id: 'overcast', label: 'Karoo Mountain Sky' },
       { id: 'night', label: 'Blue Hour Twilight' },
     ];
     this.timeCycleIndex = (this.timeCycleIndex + 1) % presets.length;
     const next = presets[this.timeCycleIndex];
-    this.sunRig.applyPreset(next.id);
-    this.renderHdriLibraryUI();
-    this.toast(`☀ Atmosphere → ${next.label} [T]`);
+    void this.applyEnvironmentWithPreloader(`Switching Sky: ${next.label}`, 'Loading 2K HDRI & recalibrating sun lighting...', () => {
+      this.sunRig.applyPreset(next.id);
+      this.renderHdriLibraryUI();
+    }).then(() => {
+      this.toast(`☀ Atmosphere → ${next.label} [T]`);
+    });
   }
 
   private async loadBlueprint(
@@ -1128,6 +1221,8 @@ class ArchvizStudioProApp {
     // Build real-time per-storey interior floor shadow rigs so ALL interior objects cast crisp floor shadows by default!
     this.syncInteriorFloorShadows();
     this.charController.setSiteBounds(design.widthM, design.depthM);
+    this.charController.setStairZones(this.activeResult.stairZones);
+    this.elevatorCtrl.setRig(this.activeResult.interactiveElevator);
 
     this.renderStoreyControls();
     this.renderRoomQuickButtons();
@@ -2138,10 +2233,13 @@ class ArchvizStudioProApp {
         <div class="hdri-label">${h.name}</div>
       `;
       card.addEventListener('click', () => {
-        this.sunRig.selectHdriById(h.id);
-        this.renderHdriLibraryUI();
-        this.recordUndoState();
-        this.toast(`2K HDRI Haven Sky Active: ${h.name}`);
+        void this.applyEnvironmentWithPreloader(`Loading 2K HDRI: ${h.name}`, 'Applying panoramic IBL reflections & sky...', () => {
+          this.sunRig.selectHdriById(h.id);
+          this.renderHdriLibraryUI();
+          this.recordUndoState();
+        }).then(() => {
+          this.toast(`2K HDRI Sky Ready: ${h.name}`);
+        });
       });
       grid.appendChild(card);
     }
@@ -3334,18 +3432,25 @@ class ArchvizStudioProApp {
       if (u >= 1) this.orbitGlide = null;
     }
 
-    // Smoothly animate all interactive hinged/sliding/garage doors + next-gen GLSL pool water + volumetric clouds + 3rd-person player!
+    // Smoothly animate interactive doors + next-gen GLSL pool water + volumetric clouds + luxury elevator + 3rd-person player!
     this.bpGen.updateInteractiveDoors(dt);
     this.bpGen.updateAnimatedWater(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
-    this.charController.update(dt);
+    const elevState = this.elevatorCtrl.update(
+      dt,
+      this.charController.active ? this.charController.position : null,
+      this.charController.active
+    );
+    this.charController.update(dt, elevState.lockPlayerY);
 
-    // Keep the single active-storey interior shadow rig locked to whichever floor the player or walk camera is exploring!
+    // Hysteresis Storey Shadow Switch: NEVER rebuild interior shadow rig mid-stair (eliminates 100% of stair lag/hitches!)
     if (this.charController.active) {
-      const playerStorey = this.charController.getCurrentStorey();
-      if (playerStorey !== this.lastInteriorShadowStorey) {
-        this.lastInteriorShadowStorey = playerStorey;
-        this.sunRig.setActiveInteriorShadowStorey(playerStorey);
+      if (!this.charController.currentlyOnStair && elevState.lockPlayerY === null) {
+        const playerStorey = this.charController.getCurrentStorey();
+        if (playerStorey !== this.lastInteriorShadowStorey) {
+          this.lastInteriorShadowStorey = playerStorey;
+          this.sunRig.setActiveInteriorShadowStorey(playerStorey);
+        }
       }
       this.camDirector.evaluateZonesForPlayer(this.charController.position);
     } else if (this.scene.activeCamera === this.walkCam) {
@@ -4209,10 +4314,13 @@ class ArchvizStudioProApp {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        this.sunRig.applyPreset(btn.dataset.preset as LightingPresetId);
-        (document.getElementById('timeOfDaySlider') as HTMLInputElement).value = String(this.sunRig.timeHour);
-        updateDialVisual(this.sunRig.timeHour);
-        this.renderHdriLibraryUI();
+        const label = btn.textContent?.trim() || 'Atmosphere';
+        void this.applyEnvironmentWithPreloader(`Applying ${label}`, 'Loading 2K HDRI sky & recalibrating sun lighting...', () => {
+          this.sunRig.applyPreset(btn.dataset.preset as LightingPresetId);
+          (document.getElementById('timeOfDaySlider') as HTMLInputElement).value = String(this.sunRig.timeHour);
+          updateDialVisual(this.sunRig.timeHour);
+          this.renderHdriLibraryUI();
+        });
       });
     });
 

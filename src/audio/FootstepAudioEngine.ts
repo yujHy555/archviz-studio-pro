@@ -13,6 +13,16 @@ export class FootstepAudioEngine {
   public muted = false;
   public volume = 0.42;
 
+  // Elevator Traction Motor & Real MP3 Elevator Music (with smooth fade-in/out!)
+  private motorOsc: OscillatorNode | null = null;
+  private motorGain: GainNode | null = null;
+  private muzakAudioEl: HTMLAudioElement | null = null;
+  private muzakFadeTimer: number | null = null;
+  private muzakTimer: number | null = null;
+  private muzakMaster: GainNode | null = null;
+  private muzakPlaying = false;
+  private muzakStep = 0;
+
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) {
@@ -327,5 +337,381 @@ export class FootstepAudioEngine {
     track.stop(now + dur + 0.02);
 
     latchClick(now + dur - 0.05, 520, 0.35);
+  }
+
+  /** Classic luxury corporate elevator arrival/call brass chime (warm dual-tone bell!). */
+  public playElevatorChime(goingUp = true): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = this.volume * 0.9;
+    const freqs = goingUp ? [659.25, 880.0] : [880.0, 659.25]; // E5 -> A5 (up) or A5 -> E5 (down)
+
+    freqs.forEach((hz, idx) => {
+      const t0 = now + idx * 0.21;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t0);
+
+      const overtone = ctx.createOscillator();
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(hz * 2.0, t0);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(vol * 0.42, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0006, t0 + 0.78);
+
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.0005, t0);
+      og.gain.linearRampToValueAtTime(vol * 0.09, t0 + 0.006);
+      og.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.34);
+
+      osc.connect(g);
+      overtone.connect(og);
+      g.connect(ctx.destination);
+      og.connect(ctx.destination);
+      osc.start(t0);
+      overtone.start(t0);
+      osc.stop(t0 + 0.82);
+      overtone.stop(t0 + 0.38);
+    });
+  }
+
+  /** Crisp glass-panel capacitive elevator floor button chime. */
+  public playElevatorButtonBeep(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1174.66, now); // D6
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(this.volume * 0.28, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0006, now + 0.14);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** Authentic luxury bi-parting elevator door pneumatic glide + cushioned magnetic stop. */
+  public playElevatorDoorSound(opening: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = this.volume * 0.95;
+    const dur = 0.72;
+
+    // Subtle actuator servo tone
+    const servo = ctx.createOscillator();
+    servo.type = 'triangle';
+    servo.frequency.setValueAtTime(opening ? 145 : 178, now);
+    servo.frequency.linearRampToValueAtTime(opening ? 195 : 118, now + dur * 0.85);
+    const slp = ctx.createBiquadFilter();
+    slp.type = 'lowpass';
+    slp.frequency.setValueAtTime(340, now);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0008, now);
+    sg.gain.linearRampToValueAtTime(vol * 0.14, now + 0.08);
+    sg.gain.setValueAtTime(vol * 0.12, now + dur - 0.14);
+    sg.gain.exponentialRampToValueAtTime(0.0006, now + dur);
+    servo.connect(slp);
+    slp.connect(sg);
+    sg.connect(ctx.destination);
+    servo.start(now);
+    servo.stop(now + dur + 0.02);
+
+    // Brushed stainless door track pneumatic whoosh
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(opening ? 620 : 940, now);
+    bp.frequency.exponentialRampToValueAtTime(opening ? 1150 : 480, now + dur);
+    bp.Q.setValueAtTime(2.2, now);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0008, now);
+    ng.gain.linearRampToValueAtTime(vol * 0.24, now + 0.09);
+    ng.gain.exponentialRampToValueAtTime(0.0006, now + dur);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+
+    // Soft cushioned rubber bumper lock at end of travel
+    const stopT = now + dur - 0.07;
+    const thump = ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(opening ? 115 : 88, stopT);
+    thump.frequency.exponentialRampToValueAtTime(38, stopT + 0.09);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.0008, stopT);
+    tg.gain.linearRampToValueAtTime(vol * 0.34, stopT + 0.008);
+    tg.gain.exponentialRampToValueAtTime(0.0006, stopT + 0.1);
+    thump.connect(tg);
+    tg.connect(ctx.destination);
+    thump.start(stopT);
+    thump.stop(stopT + 0.11);
+  }
+
+  /** Smooth electric traction inverter hum while the elevator cabin is traveling between storeys. */
+  public setElevatorMotorActive(active: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (active) {
+      if (this.motorOsc) return;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(62, now);
+      osc.frequency.linearRampToValueAtTime(98, now + 0.65);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(190, now);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0008, now);
+      g.gain.linearRampToValueAtTime(this.volume * 0.16, now + 0.35);
+
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+
+      this.motorOsc = osc;
+      this.motorGain = g;
+    } else if (this.motorOsc && this.motorGain) {
+      const osc = this.motorOsc;
+      const g = this.motorGain;
+      this.motorOsc = null;
+      this.motorGain = null;
+      try {
+        osc.frequency.linearRampToValueAtTime(52, now + 0.32);
+        g.gain.cancelScheduledValues(now);
+        g.gain.setValueAtTime(Math.max(0.001, g.gain.value), now);
+        g.gain.exponentialRampToValueAtTime(0.0005, now + 0.35);
+        osc.stop(now + 0.38);
+      } catch {
+        // ignore already stopped
+      }
+    }
+  }
+
+  /**
+   * Plays the user's real custom elevator music (`/assets/audio/elevator_music.mp3`) on smooth loop
+   * with gentle fade-in on boarding & fade-out on exit (falls back to procedural lounge muzak only if unavailable).
+   */
+  public setElevatorMusicPlaying(playing: boolean): void {
+    if (playing === this.muzakPlaying) return;
+    this.muzakPlaying = playing;
+
+    if (this.muzakFadeTimer !== null) {
+      window.clearInterval(this.muzakFadeTimer);
+      this.muzakFadeTimer = null;
+    }
+
+    if (!playing) {
+      // Smoothly fade out MP3 elevator music over ~450ms!
+      if (this.muzakAudioEl) {
+        const el = this.muzakAudioEl;
+        this.muzakFadeTimer = window.setInterval(() => {
+          const nextVol = Math.max(0, el.volume - 0.045);
+          el.volume = nextVol;
+          if (nextVol <= 0.005) {
+            el.pause();
+            if (this.muzakFadeTimer !== null) {
+              window.clearInterval(this.muzakFadeTimer);
+              this.muzakFadeTimer = null;
+            }
+          }
+        }, 35);
+      }
+      if (this.muzakTimer !== null) {
+        window.clearInterval(this.muzakTimer);
+        this.muzakTimer = null;
+      }
+      if (this.muzakMaster && this.ctx) {
+        const now = this.ctx.currentTime;
+        try {
+          this.muzakMaster.gain.cancelScheduledValues(now);
+          this.muzakMaster.gain.setValueAtTime(Math.max(0.001, this.muzakMaster.gain.value), now);
+          this.muzakMaster.gain.exponentialRampToValueAtTime(0.0004, now + 0.45);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    if (this.muted) {
+      this.muzakPlaying = false;
+      return;
+    }
+
+    // Play the user's real `/assets/audio/elevator_music.mp3` with warm smooth fade-in!
+    try {
+      if (!this.muzakAudioEl) {
+        this.muzakAudioEl = new Audio('/assets/audio/elevator_music.mp3');
+        this.muzakAudioEl.loop = true;
+        this.muzakAudioEl.preload = 'auto';
+        this.muzakAudioEl.volume = 0;
+      }
+      const el = this.muzakAudioEl;
+      const targetVol = Math.max(0.12, Math.min(0.65, this.volume * 1.1));
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (!this.muzakPlaying) {
+              el.pause();
+              return;
+            }
+            this.muzakFadeTimer = window.setInterval(() => {
+              if (!this.muzakPlaying) {
+                if (this.muzakFadeTimer !== null) {
+                  window.clearInterval(this.muzakFadeTimer);
+                  this.muzakFadeTimer = null;
+                }
+                return;
+              }
+              const nextVol = Math.min(targetVol, el.volume + 0.04);
+              el.volume = nextVol;
+              if (nextVol >= targetVol - 0.005 && this.muzakFadeTimer !== null) {
+                window.clearInterval(this.muzakFadeTimer);
+                this.muzakFadeTimer = null;
+              }
+            }, 40);
+          })
+          .catch(() => {
+            // Graceful fallback to procedural synth muzak if MP3 decode/playback fails
+            this.startProceduralFallbackMuzak();
+          });
+      }
+      return;
+    } catch {
+      this.startProceduralFallbackMuzak();
+    }
+  }
+
+  private startProceduralFallbackMuzak(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      this.muzakPlaying = false;
+      return;
+    }
+
+    if (!this.muzakMaster) {
+      this.muzakMaster = ctx.createGain();
+      this.muzakMaster.gain.setValueAtTime(0.0005, ctx.currentTime);
+      this.muzakMaster.connect(ctx.destination);
+    }
+    const now = ctx.currentTime;
+    this.muzakMaster.gain.cancelScheduledValues(now);
+    this.muzakMaster.gain.setValueAtTime(Math.max(0.0005, this.muzakMaster.gain.value), now);
+    this.muzakMaster.gain.linearRampToValueAtTime(this.volume * 0.42, now + 0.55);
+
+    // Classic Lounge Bossanova II-V-I Progression: Fmaj7 -> Em7 -> Dm7 -> Cmaj7 (Rhodes + Bass + Melody)
+    const chords: number[][] = [
+      [349.23, 440.0, 523.25, 659.25], // Fmaj7
+      [329.63, 392.0, 493.88, 587.33], // Em7
+      [293.66, 349.23, 440.0, 523.25], // Dm7
+      [261.63, 329.63, 392.0, 493.88], // Cmaj7
+    ];
+    const bassNotes = [174.61, 164.81, 146.83, 130.81];
+    const melodySeq = [659.25, 783.99, 698.46, 659.25, 587.33, 659.25, 523.25, 587.33];
+
+    const playBeat = () => {
+      if (!this.muzakPlaying || !this.ctx || !this.muzakMaster) return;
+      const t = this.ctx.currentTime + 0.02;
+      const bar = Math.floor(this.muzakStep / 4) % chords.length;
+      const beatInBar = this.muzakStep % 4;
+      const chord = chords[bar];
+
+      // Bossanova Rhodes chord hits on beats 0 and 2 (syncopated lounge feel)
+      if (beatInBar === 0 || beatInBar === 2) {
+        chord.forEach((hz, idx) => {
+          const osc = this.ctx!.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(hz, t + idx * 0.014);
+          const g = this.ctx!.createGain();
+          g.gain.setValueAtTime(0.0005, t + idx * 0.014);
+          g.gain.linearRampToValueAtTime(0.11, t + idx * 0.014 + 0.03);
+          g.gain.exponentialRampToValueAtTime(0.0008, t + idx * 0.014 + 0.92);
+          osc.connect(g);
+          g.connect(this.muzakMaster!);
+          osc.start(t + idx * 0.014);
+          osc.stop(t + idx * 0.014 + 0.96);
+        });
+      }
+
+      // Warm mellow upright bass on beats 0 and 3
+      if (beatInBar === 0 || beatInBar === 3) {
+        const bOsc = this.ctx.createOscillator();
+        bOsc.type = 'triangle';
+        bOsc.frequency.setValueAtTime(beatInBar === 0 ? bassNotes[bar] : bassNotes[bar] * 1.498, t);
+        const blp = this.ctx.createBiquadFilter();
+        blp.type = 'lowpass';
+        blp.frequency.setValueAtTime(320, t);
+        const bg = this.ctx.createGain();
+        bg.gain.setValueAtTime(0.0005, t);
+        bg.gain.linearRampToValueAtTime(0.18, t + 0.02);
+        bg.gain.exponentialRampToValueAtTime(0.0008, t + 0.52);
+        bOsc.connect(blp);
+        blp.connect(bg);
+        bg.connect(this.muzakMaster);
+        bOsc.start(t);
+        bOsc.stop(t + 0.56);
+      }
+
+      // Gentle lounge vibraphone melody note
+      if (beatInBar === 1 || beatInBar === 3) {
+        const mHz = melodySeq[this.muzakStep % melodySeq.length];
+        const mOsc = this.ctx.createOscillator();
+        mOsc.type = 'sine';
+        mOsc.frequency.setValueAtTime(mHz, t);
+        const mg = this.ctx.createGain();
+        mg.gain.setValueAtTime(0.0005, t);
+        mg.gain.linearRampToValueAtTime(0.09, t + 0.018);
+        mg.gain.exponentialRampToValueAtTime(0.0006, t + 0.65);
+        mOsc.connect(mg);
+        mg.connect(this.muzakMaster);
+        mOsc.start(t);
+        mOsc.stop(t + 0.7);
+      }
+
+      // Subtle bossanova brushed shaker tick
+      if (this.noiseBuffer) {
+        const ns = this.ctx.createBufferSource();
+        ns.buffer = this.noiseBuffer;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(5200, t);
+        const sg = this.ctx.createGain();
+        sg.gain.setValueAtTime(0.0004, t);
+        sg.gain.linearRampToValueAtTime(beatInBar % 2 === 0 ? 0.045 : 0.028, t + 0.006);
+        sg.gain.exponentialRampToValueAtTime(0.0004, t + 0.06);
+        ns.connect(hp);
+        hp.connect(sg);
+        sg.connect(this.muzakMaster);
+        ns.start(t);
+        ns.stop(t + 0.07);
+      }
+
+      this.muzakStep++;
+    };
+
+    playBeat();
+    this.muzakTimer = window.setInterval(playBeat, 440);
   }
 }

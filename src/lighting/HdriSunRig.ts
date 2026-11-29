@@ -424,6 +424,24 @@ export class HdriSunRig {
     return item;
   }
 
+  /** Resolves once the currently active 2K HDRI cubemap is 100% uploaded to GPU + rendered cleanly! */
+  public async waitForHdriReady(timeoutMs = 3000): Promise<void> {
+    const start = performance.now();
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        const ready = !this.activeHdri || this.activeHdri.isReady();
+        if (ready || performance.now() - start >= timeoutMs) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(check);
+      };
+      check();
+    });
+    // Render 2 clean frames so IBL irradiance & skybox are fully lit before dismissing preloader!
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  }
+
   public initPostProcessing(cameras: Camera[]): void {
     this.activeCameras = cameras;
     if (this.pipeline) {

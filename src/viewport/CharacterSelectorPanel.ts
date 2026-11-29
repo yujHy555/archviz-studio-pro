@@ -30,6 +30,7 @@ export interface CharacterSpec {
   id: string;
   name: string;
   subtitle: string;
+  badge?: string;
   rootUrl: string;
   fileName: string;
   heightM: number;
@@ -41,9 +42,20 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
     id: 'man_01',
     name: 'Alex — Casual Archviz',
     subtitle: 'Mixamo Rig • 65 Bones • Idle & In-Place Walk • 2K Diffuse',
+    badge: '🧑',
     rootUrl: '/assets/characters/',
     fileName: 'man_01.glb',
     heightM: 1.82,
+    facingOffsetRad: 0,
+  },
+  {
+    id: 'carla_01',
+    name: 'Carla — Executive Archviz',
+    subtitle: 'Mixamo Rig • 33 Bones • Idle & In-Place Walk • 2K Diffuse',
+    badge: '👩',
+    rootUrl: '/assets/characters/',
+    fileName: 'carla_01.glb',
+    heightM: 1.72,
     facingOffsetRad: 0,
   },
 ];
@@ -79,15 +91,22 @@ export class CharacterSelectorPanel {
   private loadedMeshes: AbstractMesh[] = [];
   private hologramOverlays: AbstractMesh[] = [];
   private hologramMat: StandardMaterial | null = null;
+  private holoBeamCone: Mesh | null = null;
+  private holoBeamShader: ShaderMaterial | null = null;
+  private holoEmitterLens: Mesh | null = null;
+  private holoEmitterMat: StandardMaterial | null = null;
+  private holoProjectorLight: PointLight | null = null;
+  private holoBurstRemaining = 0; // Immediate 1.4s George Lucas holo materialization on character switch!
   private domeShader: ShaderMaterial | null = null;
   private domePulseLight: PointLight | null = null;
-  private fxCycleTime = 27.8; // Fires initial 30s studio showcase ~2.2s after opening, then every 30.0s!
+  private fxCycleTime = 28.2; // Fires initial 30s studio showcase ~1.8s after opening, then every 30.0s!
   private animGroups: AnimationGroup[] = [];
   private idleAnim: AnimationGroup | null = null;
   private walkAnim: AnimationGroup | null = null;
   private resizeObs: ResizeObserver | null = null;
 
   private visible = false;
+  private loadGeneration = 0;
   private paneFocused = false;
   private spinning = false;
   private lockedWalkMode = false;
@@ -244,7 +263,7 @@ export class CharacterSelectorPanel {
       card.type = 'button';
       card.className = `char-card ${c.id === this.selectedChar.id ? 'active' : ''}`;
       card.innerHTML = `
-        <div class="char-avatar-badge">🧑</div>
+        <div class="char-avatar-badge">${c.badge || '🧑'}</div>
         <div class="char-card-info">
           <strong>${c.name}</strong>
           <span>${c.subtitle}</span>
@@ -253,6 +272,7 @@ export class CharacterSelectorPanel {
       card.addEventListener('click', () => {
         this.selectedChar = c;
         this.renderRoster();
+        this.holoBurstRemaining = 1.4; // Crisp 1.4s George Lucas hologram materialization on character swap!
         void this.loadCharacterOnTurntable(c);
         if (this.playerTourActive) {
           this.onUsePlayerForTour?.(c, true);
@@ -304,7 +324,7 @@ export class CharacterSelectorPanel {
 
     const cam = new ArcRotateCamera(
       'charStudioCam',
-      -Math.PI * 0.5,
+      Math.PI * 0.5,
       Math.PI * 0.46,
       3.1,
       new Vector3(0, 0.96, 0),
@@ -375,17 +395,80 @@ export class CharacterSelectorPanel {
 
     const ring = MeshBuilder.CreateTorus(
       'turntableRim',
-      { diameter: 1.74, thickness: 0.022, tessellation: 64 },
+      { diameter: 1.74, thickness: 0.0085, tessellation: 72 },
       scene
     );
     ring.position.y = 0.002;
     ring.parent = ttRoot;
     const ringMat = new PBRMaterial('turntableRimMat', scene);
     ringMat.albedoColor = Color3.FromHexString('#38bdf8');
-    ringMat.emissiveColor = Color3.FromHexString('#0ea5e9');
-    ringMat.emissiveIntensity = 1.35;
+    ringMat.emissiveColor = Color3.FromHexString('#22d3ee');
+    ringMat.emissiveIntensity = 0.95;
     ringMat.roughness = 0.2;
     ring.material = ringMat;
+
+    // George Lucas / Star Wars Center Optical Holoprojector Lens + Volumetric Light Beam Cone!
+    const emitter = MeshBuilder.CreateDisc('holoEmitterLens', { radius: 0.14, tessellation: 32 }, scene);
+    emitter.rotation.x = Math.PI * 0.5;
+    emitter.position.y = 0.004;
+    emitter.parent = ttRoot;
+    emitter.isPickable = false;
+    emitter.isVisible = false;
+    const emitterMat = new StandardMaterial('holoEmitterLensMat', scene);
+    emitterMat.emissiveColor = new Color3(0.72, 0.96, 1.0);
+    emitterMat.diffuseColor = Color3.Black();
+    emitterMat.specularColor = Color3.Black();
+    emitterMat.disableLighting = true;
+    emitterMat.disableDepthWrite = true;
+    emitterMat.alphaMode = Engine.ALPHA_ADD;
+    emitterMat.alpha = 0;
+    emitter.material = emitterMat;
+    this.holoEmitterLens = emitter;
+    this.holoEmitterMat = emitterMat;
+
+    this.registerHoloBeamShader();
+    const beamCone = MeshBuilder.CreateCylinder(
+      'holoProjectorBeamCone',
+      {
+        diameterBottom: 0.14,
+        diameterTop: 1.92,
+        height: 1.66,
+        tessellation: 48,
+        enclose: false,
+        cap: Mesh.NO_CAP,
+      },
+      scene
+    );
+    beamCone.position.y = 0.835;
+    beamCone.parent = ttRoot;
+    beamCone.isPickable = false;
+    beamCone.isVisible = false;
+    const beamMat = new ShaderMaterial(
+      'charHoloBeamMat',
+      scene,
+      { vertex: 'charHoloBeam', fragment: 'charHoloBeam' },
+      {
+        attributes: ['position', 'normal', 'uv'],
+        uniforms: ['world', 'worldViewProjection', 'uCamPos', 'uIntensity', 'uTime'],
+        needAlphaBlending: true,
+      }
+    );
+    beamMat.backFaceCulling = false;
+    beamMat.disableDepthWrite = true;
+    beamMat.alphaMode = Engine.ALPHA_ADD;
+    beamMat.setFloat('uIntensity', 0);
+    beamMat.setFloat('uTime', 0);
+    beamMat.setVector3('uCamPos', cam.position);
+    beamCone.material = beamMat;
+    this.holoBeamCone = beamCone;
+    this.holoBeamShader = beamMat;
+
+    const projLight = new PointLight('charHoloProjectorLight', new Vector3(0, 0.36, 0), scene);
+    projLight.diffuse = new Color3(0.28, 0.88, 1.0);
+    projLight.specular = new Color3(0.55, 0.96, 1.0);
+    projLight.intensity = 0;
+    projLight.range = 4.2;
+    this.holoProjectorLight = projLight;
 
     // Awesome Architectural Yellow PBR Floor with Exact 1m × 1m Calibration Measurement Squares!
     const floor = MeshBuilder.CreateGround(
@@ -441,12 +524,12 @@ export class CharacterSelectorPanel {
     pulseLight.range = 12;
     this.domePulseLight = pulseLight;
 
-    // Crisp Controlled Blueprint-Theme Thin Blue Hologram Drape Material (subtle fine scanline grid + edge rim!)
+    // George Lucas / Star Wars Translucent Ice-Cyan Hologram Material (1.4s bursts!)
     const holoLineTex = this.createBlueprintHologramTexture(scene);
     const holoMat = new StandardMaterial('charBlueHologramDrapeMat', scene);
-    holoMat.diffuseColor = new Color3(0.02, 0.14, 0.28);
+    holoMat.diffuseColor = new Color3(0.06, 0.28, 0.42);
     holoMat.emissiveTexture = holoLineTex;
-    holoMat.emissiveColor = new Color3(0.28, 0.84, 1.0);
+    holoMat.emissiveColor = new Color3(0.38, 0.9, 1.0);
     holoMat.opacityTexture = holoLineTex;
     holoMat.specularColor = Color3.Black();
     holoMat.alpha = 0;
@@ -454,15 +537,15 @@ export class CharacterSelectorPanel {
     holoMat.disableDepthWrite = true;
     holoMat.alphaMode = Engine.ALPHA_ADD;
     holoMat.emissiveFresnelParameters = new FresnelParameters();
-    holoMat.emissiveFresnelParameters.bias = 0.08;
-    holoMat.emissiveFresnelParameters.power = 3.6; // Tight, accurate edge-contour blueprint highlight!
-    holoMat.emissiveFresnelParameters.leftColor = new Color3(0.45, 0.92, 1.0);
-    holoMat.emissiveFresnelParameters.rightColor = new Color3(0.05, 0.26, 0.48);
+    holoMat.emissiveFresnelParameters.bias = 0.14;
+    holoMat.emissiveFresnelParameters.power = 2.6; // Iconic bright ice-cyan Star Wars silhouette rim!
+    holoMat.emissiveFresnelParameters.leftColor = new Color3(0.76, 0.98, 1.0);
+    holoMat.emissiveFresnelParameters.rightColor = new Color3(0.14, 0.52, 0.72);
     holoMat.opacityFresnelParameters = new FresnelParameters();
-    holoMat.opacityFresnelParameters.bias = 0.12;
-    holoMat.opacityFresnelParameters.power = 3.0;
+    holoMat.opacityFresnelParameters.bias = 0.22;
+    holoMat.opacityFresnelParameters.power = 2.2;
     holoMat.opacityFresnelParameters.leftColor = Color3.White();
-    holoMat.opacityFresnelParameters.rightColor = new Color3(0.22, 0.22, 0.22);
+    holoMat.opacityFresnelParameters.rightColor = new Color3(0.45, 0.45, 0.45);
     this.hologramMat = holoMat;
 
     let elapsed = 0;
@@ -476,18 +559,20 @@ export class CharacterSelectorPanel {
       }
 
       // 30-Second Continuous Studio Pizazz Loop:
-      // [0.0s..3.6s]: Concentric cyan emission rings sweep across the invisible dome & gently light the studio
-      // [1.4s..5.4s]: Thin translucent blue Fresnel hologram layer smoothly drapes over the character & dissolves
+      // [0.0s..2.8s]: Ultra-thin hairline concentric cyan emission rings sweep cleanly down the invisible dome
+      // [0.8s..2.2s]: Authentic 1.4-SECOND George Lucas / Star Wars Hologram Projection (beam cone + flickering ice-cyan holo!)
       const PERIOD = 30.0;
+      const HOLO_START = 0.8;
+      const HOLO_DURATION = 1.4;
       this.fxCycleTime = (this.fxCycleTime + dt) % PERIOD;
       const t = this.fxCycleTime;
 
       let ringPhase = 0;
       let ringInt = 0;
-      if (t >= 0 && t <= 3.8) {
-        const u = t / 3.8;
+      if (t >= 0 && t <= 2.8) {
+        const u = t / 2.8;
         ringPhase = u;
-        ringInt = Math.sin(u * Math.PI); // Smooth bell fade-in & fade-out (0 -> 1 -> 0)
+        ringInt = Math.sin(u * Math.PI);
       }
       if (this.domeShader) {
         this.domeShader.setFloat('uRingPhase', ringPhase);
@@ -495,25 +580,55 @@ export class CharacterSelectorPanel {
         this.domeShader.setFloat('uTime', elapsed);
       }
       if (this.domePulseLight) {
-        this.domePulseLight.intensity = ringInt * 0.95;
+        this.domePulseLight.intensity = ringInt * 0.55;
       }
 
-      // Subtle, controlled accurate blueprint hologram drape over the character (1.3s -> 5.4s of each 30s cycle)
-      let holoAlpha = 0;
-      if (t >= 1.3 && t <= 5.4) {
-        const u = (t - 1.3) / 4.1;
-        const env = Math.sin(u * Math.PI);
-        holoAlpha = env * 0.28;
-        if (this.hologramMat?.emissiveTexture instanceof DynamicTexture) {
-          this.hologramMat.emissiveTexture.vOffset = (elapsed * 0.22) % 1;
+      // Evaluate 1.4s George Lucas Hologram envelope (either 30s cycle OR 1.4s character-switch materialization burst!)
+      let holoEnv = 0;
+      if (this.holoBurstRemaining > 0) {
+        this.holoBurstRemaining = Math.max(0, this.holoBurstRemaining - dt);
+        const u = 1 - this.holoBurstRemaining / HOLO_DURATION;
+        // Snappy 0.14s projector ignition -> crisp steady plateau -> snappy 0.18s resolve to solid!
+        holoEnv = u < 0.1 ? u / 0.1 : u > 0.87 ? (1 - u) / 0.13 : 1.0;
+      } else if (t >= HOLO_START && t <= HOLO_START + HOLO_DURATION) {
+        const u = (t - HOLO_START) / HOLO_DURATION;
+        holoEnv = u < 0.1 ? u / 0.1 : u > 0.87 ? (1 - u) / 0.13 : 1.0;
+      }
+
+      // Vintage George Lucas analog holoprojector micro-flicker & subtle transmission flutter!
+      const flicker =
+        holoEnv > 0.01
+          ? 0.84 + 0.12 * Math.sin(elapsed * 54.0) + 0.06 * Math.cos(elapsed * 113.0)
+          : 0;
+      const holoStrength = Math.max(0, Math.min(1, holoEnv * flicker));
+
+      if (this.hologramMat) {
+        this.hologramMat.alpha = holoStrength * 0.72;
+        if (holoStrength > 0.01 && this.hologramMat.emissiveTexture instanceof DynamicTexture) {
+          this.hologramMat.emissiveTexture.vOffset = (elapsed * 0.65) % 1;
         }
       }
-      if (this.hologramMat) {
-        this.hologramMat.alpha = holoAlpha;
-      }
-      const showHolo = holoAlpha > 0.008;
+      const showHolo = holoStrength > 0.01;
       for (const hm of this.hologramOverlays) {
         hm.isVisible = showHolo;
+      }
+      // Briefly turn the real character semi-translucent during the 1.4s hologram so they look genuinely projected!
+      const bodyVis = showHolo ? 1.0 - holoEnv * 0.58 : 1.0;
+      for (const m of this.loadedMeshes) {
+        if (!m.isDisposed()) m.visibility = bodyVis;
+      }
+      if (this.holoBeamCone && this.holoBeamShader && this.camera) {
+        this.holoBeamCone.isVisible = showHolo;
+        this.holoBeamShader.setFloat('uIntensity', holoStrength);
+        this.holoBeamShader.setFloat('uTime', elapsed);
+        this.holoBeamShader.setVector3('uCamPos', this.camera.position);
+      }
+      if (this.holoEmitterLens && this.holoEmitterMat) {
+        this.holoEmitterLens.isVisible = showHolo;
+        this.holoEmitterMat.alpha = holoStrength * 0.95;
+      }
+      if (this.holoProjectorLight) {
+        this.holoProjectorLight.intensity = holoStrength * 2.2;
       }
 
       // Smooth GPU skeletal crossfade between Idle and In-Place Walk
@@ -539,31 +654,90 @@ export class CharacterSelectorPanel {
     const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, size, size);
 
-    // Subtle dark-blue base veil + razor-crisp thin horizontal & vertical blueprint measurement lines!
-    ctx.fillStyle = 'rgba(36, 175, 255, 0.16)';
+    // Classic George Lucas / Star Wars translucent ice-cyan transmission scanlines!
+    ctx.fillStyle = 'rgba(56, 200, 245, 0.34)';
     ctx.fillRect(0, 0, size, size);
 
-    // Crisp 1px blueprint horizontal scanlines
-    ctx.fillStyle = 'rgba(135, 232, 255, 0.88)';
-    for (let y = 0; y < size; y += 16) {
-      ctx.fillRect(0, y, size, 1.5);
+    // Crisp fine horizontal holographic CRT scanlines
+    ctx.fillStyle = 'rgba(195, 246, 255, 0.92)';
+    for (let y = 0; y < size; y += 6) {
+      ctx.fillRect(0, y, size, 1.2);
     }
-    // Fine secondary micro-scanlines
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.38)';
-    for (let y = 8; y < size; y += 16) {
-      ctx.fillRect(0, y, size, 1);
+    // Subtle dark scanline troughs for authentic Lucasfilm optical transmission contrast
+    ctx.fillStyle = 'rgba(4, 24, 42, 0.35)';
+    for (let y = 3; y < size; y += 6) {
+      ctx.fillRect(0, y, size, 1.4);
     }
-    // Thin crisp vertical CAD contour lines
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.55)';
-    for (let x = 0; x < size; x += 32) {
-      ctx.fillRect(x, 0, 1.2, size);
-    }
+    // Bright intermittent horizontal transmission sync pulse band
+    const band = ctx.createLinearGradient(0, 96, 0, 128);
+    band.addColorStop(0, 'rgba(180, 248, 255, 0)');
+    band.addColorStop(0.5, 'rgba(224, 252, 255, 0.55)');
+    band.addColorStop(1, 'rgba(180, 248, 255, 0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(0, 96, size, 32);
 
     tex.hasAlpha = true;
-    tex.uScale = 5;
-    tex.vScale = 7;
+    tex.uScale = 2;
+    tex.vScale = 6;
     tex.update(true);
     return tex;
+  }
+
+  private registerHoloBeamShader(): void {
+    if (Effect.ShadersStore['charHoloBeamVertexShader']) return;
+
+    Effect.ShadersStore['charHoloBeamVertexShader'] = `
+      precision highp float;
+      attribute vec3 position;
+      attribute vec3 normal;
+      attribute vec2 uv;
+      uniform mat4 world;
+      uniform mat4 worldViewProjection;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec2 vUv;
+      void main() {
+        vec4 wp = world * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(world) * normal);
+        vUv = uv;
+        gl_Position = worldViewProjection * vec4(position, 1.0);
+      }
+    `;
+
+    Effect.ShadersStore['charHoloBeamFragmentShader'] = `
+      precision highp float;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec2 vUv;
+      uniform vec3 uCamPos;
+      uniform float uIntensity;
+      uniform float uTime;
+
+      void main() {
+        if (uIntensity <= 0.005) discard;
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(uCamPos - vWorldPos);
+        // Soft volumetric edge falloff so cone edges feather cleanly like a real optical projector!
+        float edgeSoft = pow(abs(dot(N, V)), 1.55);
+
+        // Bright concentrated beam at turntable emitter lens (vUv.y = 0) fading smoothly upward (vUv.y = 1)
+        float h = clamp(vUv.y, 0.0, 1.0);
+        float verticalFade = pow(1.0 - h, 1.55) * smoothstep(0.0, 0.04, h);
+
+        // Delicate volumetric light rays + fine upward scrolling scanlines
+        float angle = vUv.x * 6.2831853;
+        float rays = 0.72 + 0.28 * sin(angle * 7.0 + uTime * 1.4) * cos(angle * 11.0 - uTime * 0.9);
+        float scan = 0.88 + 0.12 * sin((h * 68.0 - uTime * 14.0) * 3.14159);
+
+        float alpha = edgeSoft * verticalFade * rays * scan * uIntensity * 0.56;
+        if (alpha < 0.004) discard;
+
+        // Hot white-cyan core at lens transitioning to iconic Lucasfilm cyan-blue upward!
+        vec3 col = mix(vec3(0.24, 0.78, 0.98), vec3(0.86, 0.98, 1.0), pow(1.0 - h, 3.2));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
   }
 
   private createMetricStudioGridTexture(scene: Scene, spanMeters: number): DynamicTexture {
@@ -711,24 +885,24 @@ export class CharacterSelectorPanel {
 
         float elev = clamp(d.y, 0.0, 1.0);
 
-        // Razor-thin crisp blueprint concentric emission circles sweeping smoothly down the invisible dome!
+        // Ultra-thin razor hairline concentric emission circles sweeping cleanly down the invisible dome!
         float sweep = 1.02 - uRingPhase * 1.12;
-        float r1 = exp(-pow((elev - (sweep + 0.16)) * 115.0, 2.0));
-        float r2 = exp(-pow((elev - (sweep + 0.04)) * 145.0, 2.0)) * 0.85;
-        float r3 = exp(-pow((elev - (sweep - 0.08)) * 165.0, 2.0)) * 0.65;
-        float r4 = exp(-pow((elev - (sweep - 0.20)) * 185.0, 2.0)) * 0.42;
+        float r1 = exp(-pow((elev - (sweep + 0.16)) * 290.0, 2.0));
+        float r2 = exp(-pow((elev - (sweep + 0.04)) * 340.0, 2.0)) * 0.8;
+        float r3 = exp(-pow((elev - (sweep - 0.08)) * 390.0, 2.0)) * 0.6;
+        float r4 = exp(-pow((elev - (sweep - 0.20)) * 440.0, 2.0)) * 0.38;
 
-        // Crisp hairline architectural blueprint meridian lines (subtle only near active ring wave!)
+        // Ultra-fine hairline architectural meridian ticks (only near active ring wave!)
         float azim = atan(d.z, d.x);
-        float meridian = pow(max(0.0, cos(azim * 12.0)), 64.0) * 0.35;
-        float waveMask = exp(-pow((elev - sweep) * 4.5, 2.0));
+        float meridian = pow(max(0.0, cos(azim * 12.0)), 220.0) * 0.24;
+        float waveMask = exp(-pow((elev - sweep) * 6.5, 2.0));
 
         float lines = r1 + r2 + r3 + r4 + meridian * waveMask;
         float horizonFade = smoothstep(-0.02, 0.10, elev);
-        float alpha = clamp(lines * uRingIntensity * 0.65 * horizonFade, 0.0, 0.78);
-        if (alpha < 0.006) discard;
+        float alpha = clamp(lines * uRingIntensity * 0.48 * horizonFade, 0.0, 0.56);
+        if (alpha < 0.005) discard;
 
-        vec3 col = mix(vec3(0.14, 0.68, 1.0), vec3(0.75, 0.96, 1.0), clamp(r1 + r2 * 0.5, 0.0, 1.0));
+        vec3 col = mix(vec3(0.18, 0.72, 1.0), vec3(0.8, 0.98, 1.0), clamp(r1 + r2 * 0.5, 0.0, 1.0));
         gl_FragColor = vec4(col, alpha);
       }
     `;
@@ -747,6 +921,7 @@ export class CharacterSelectorPanel {
 
   private async loadCharacterOnTurntable(spec: CharacterSpec): Promise<void> {
     if (!this.scene || !this.turntableRoot) return;
+    const myGen = ++this.loadGeneration;
     if (this.statusEl) this.statusEl.textContent = `Loading ${spec.name}...`;
 
     for (const ag of this.animGroups) ag.dispose();
@@ -755,7 +930,10 @@ export class CharacterSelectorPanel {
     this.walkAnim = null;
     for (const m of this.hologramOverlays) m.dispose();
     this.hologramOverlays = [];
-    for (const m of this.loadedMeshes) m.dispose();
+    for (const m of this.loadedMeshes) {
+      this.shadowGen?.removeShadowCaster(m, true);
+      m.dispose();
+    }
     this.loadedMeshes = [];
     if (this.loadedCharRoot) {
       this.loadedCharRoot.dispose();
@@ -766,11 +944,16 @@ export class CharacterSelectorPanel {
       const result = await SceneLoader.ImportMeshAsync(
         '',
         spec.rootUrl,
-        `${spec.fileName}?v=2`,
+        `${spec.fileName}?v=3`,
         this.scene,
         undefined,
         '.glb'
       );
+      if (myGen !== this.loadGeneration) {
+        for (const ag of result.animationGroups) ag.dispose();
+        for (const m of result.meshes) m.dispose();
+        return;
+      }
       const holder = new TransformNode(`preview_${spec.id}`, this.scene);
       holder.parent = this.turntableRoot;
       this.loadedCharRoot = holder;
@@ -778,7 +961,10 @@ export class CharacterSelectorPanel {
       for (const m of result.meshes) {
         if (!m.parent) m.parent = holder;
         m.receiveShadows = true;
-        this.shadowGen?.addShadowCaster(m, true);
+        if (m.getTotalVertices() > 0) {
+          m.alwaysSelectAsActiveMesh = true;
+          this.shadowGen?.addShadowCaster(m, false);
+        }
         this.loadedMeshes.push(m);
 
         // Create a thin cloned electric-blue Fresnel hologram drape sharing the EXACT live skeleton!
