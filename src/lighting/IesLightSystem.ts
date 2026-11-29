@@ -123,7 +123,7 @@ export class IesLightSystem {
 
   private getProjectionTexture(spec: IesProfileSpec): DynamicTexture {
     const existing = this.projCache.get(spec.id);
-    if (existing) return existing;
+    if (existing && existing.getInternalTexture()) return existing;
 
     const size = 256;
     const tex = new DynamicTexture(`iesProj_${spec.id}`, { width: size, height: size }, this.scene, false);
@@ -168,6 +168,8 @@ export class IesLightSystem {
 
   public clear(): void {
     for (const p of this.placedLights) {
+      // Critical: detach shared cached projectionTexture BEFORE SpotLight.dispose() destroys it!
+      p.light.projectionTexture = null;
       p.light.dispose();
       for (const m of p.fixtureMeshes) m.dispose();
       p.root.dispose();
@@ -277,6 +279,7 @@ export class IesLightSystem {
     const idx = this.placedLights.findIndex((x) => x.uid === uid);
     if (idx < 0) return;
     const p = this.placedLights[idx];
+    p.light.projectionTexture = null;
     p.light.dispose();
     for (const m of p.fixtureMeshes) m.dispose();
     p.root.dispose();

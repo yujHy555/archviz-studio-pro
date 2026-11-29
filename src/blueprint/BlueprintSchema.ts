@@ -217,7 +217,7 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
       openings: [
         { tStart: 0.24, tEnd: 0.32, sillM: 0.0, topM: 2.4, kind: 'door' },
         { tStart: 0.54, tEnd: 0.62, sillM: 0.0, topM: 2.4, kind: 'door' },
-        { tStart: 0.78, tEnd: 0.86, sillM: 0.0, topM: 2.4, kind: 'door' },
+        { tStart: 0.72, tEnd: 0.79, sillM: 0.0, topM: 2.4, kind: 'door' },
       ],
     },
     {
@@ -247,12 +247,12 @@ export const RESIDENTIAL_3BED_BLUEPRINT: BlueprintDesign = {
     {
       id: 'int-feature-fireplace',
       storey: 0,
-      x1: -4.2,
-      z1: -0.8,
-      x2: -0.8,
-      z2: -0.8,
-      thicknessM: 0.65,
-      heightM: 4.0,
+      x1: -2.85,
+      z1: -0.78,
+      x2: -0.05,
+      z2: -0.78,
+      thicknessM: 0.42,
+      heightM: 3.4,
       material: 'sandstone_cladding',
       isExterior: false,
     },
@@ -466,7 +466,7 @@ export const RESIDENTIAL_4BED_DOUBLE_BLUEPRINT: BlueprintDesign = {
       isExterior: false,
       openings: [
         { tStart: 0.25, tEnd: 0.34, sillM: 0.0, topM: 2.4, kind: 'door' },
-        { tStart: 0.62, tEnd: 0.74, sillM: 0.0, topM: 2.4, kind: 'door' },
+        { tStart: 0.62, tEnd: 0.7, sillM: 0.0, topM: 2.4, kind: 'door' },
       ],
     },
     {

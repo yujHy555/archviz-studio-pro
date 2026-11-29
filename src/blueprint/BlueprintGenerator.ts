@@ -57,6 +57,7 @@ export class BlueprintGenerator {
   public bakeableMeshes: Mesh[] = [];
   public roofMeshes: Mesh[] = [];
   public interactiveDoors: InteractiveDoorHandle[] = [];
+  private animatedElevators: Array<{ cabin: TransformNode; baseY: number; maxY: number; phase: number; speed: number }> = [];
   private activeDesign: BlueprintDesign | null = null;
 
   private glassMat: PBRMaterial;
@@ -237,6 +238,7 @@ export class BlueprintGenerator {
     this.bakeableMeshes = [];
     this.roofMeshes = [];
     this.interactiveDoors = [];
+    this.animatedElevators = [];
   }
 
   public static prepareMeshForBaking(mesh: Mesh, uvScaleX = 1, uvScaleY = 1): void {
@@ -438,11 +440,14 @@ export class BlueprintGenerator {
     BlueprintGenerator.prepareMeshForBaking(foundationSlab, fpW / 2.6, fpD / 2.6);
     this.shadowGen.addShadowCaster(foundationSlab, false);
 
-    // Define stairwell void cutout for Double-Storey residential so stairs lead straight into L1 Pyjama Lounge (NEVER into ceiling!)
+    // Define stairwell void cutout for Double-Storey residential OR 4-Storey Corporate Emergency Stairwell Core!
     const stairVoid =
       design.category === 'residential' && design.storeyCount >= 2
         ? { x1: 0.95, x2: 2.65, z1: -0.95, z2: 3.65 }
+        : design.category === 'corporate' && design.storeyCount >= 2
+        ? { x1: 8.15, x2: 10.6, z1: -6.05, z2: -0.95 }
         : null;
+    const isCorpTower = design.category === 'corporate' && design.storeyCount >= 2;
 
     // Helper: splits any slab/floor/ceiling rectangle cleanly around an interior stairwell void (zero gaps, zero overlap!)
     const spawnRectWithOptionalVoid = (
@@ -513,6 +518,7 @@ export class BlueprintGenerator {
 
       // Inter-storey structural floor plate bridging storey s-1 wall top (-0.22m) up to storey s floor base (0.00m)!
       if (s >= 1) {
+        const cutSlabVoid = (isCorpTower && s >= 1) || s === 1 ? stairVoid : null;
         spawnRectWithOptionalVoid(
           `Storey_${s}_Structural_Slab`,
           sCx - sW * 0.5 - 0.01,
@@ -525,7 +531,7 @@ export class BlueprintGenerator {
           parent,
           3.0,
           { archType: 'floor', storey: s, label: `L${s} Structural Floor Slab`, bakeable: true },
-          s === 1 ? stairVoid : null,
+          cutSlabVoid,
           true,
           false,
           s
@@ -592,6 +598,7 @@ export class BlueprintGenerator {
       const rz1 = Math.max(innerMinZ, room.z - room.d * 0.5) + 0.001;
       const rz2 = Math.min(innerMaxZ, room.z + room.d * 0.5) - 0.001;
 
+      const cutFloorVoid = (isCorpTower && s >= 1) || s === 1 ? stairVoid : null;
       spawnRectWithOptionalVoid(
         `Floor_${room.id}`,
         rx1,
@@ -604,7 +611,7 @@ export class BlueprintGenerator {
         parent,
         2.6,
         { archType: 'floor', storey: s, roomId: room.id, label: `${room.name} Floor`, bakeable: true },
-        s === 1 ? stairVoid : null,
+        cutFloorVoid,
         false,
         false,
         s
@@ -613,6 +620,7 @@ export class BlueprintGenerator {
       const ceilH = 0.08;
       const ceilY = sb.wallH - ceilH * 0.5 - 0.002;
       const ceilMatId = room.hasTimberSoffit ? 'timber_slats' : 'stucco_plaster';
+      const cutCeilVoid = (isCorpTower && s < design.storeyCount - 1) || s === 0 ? stairVoid : null;
       spawnRectWithOptionalVoid(
         `Ceiling_${room.id}`,
         rx1,
@@ -625,7 +633,7 @@ export class BlueprintGenerator {
         parent,
         2.6,
         { archType: 'ceiling', storey: s, roomId: room.id, label: `${room.name} Ceiling`, bakeable: true },
-        s === 0 ? stairVoid : null,
+        cutCeilVoid,
         true,
         true,
         s
@@ -653,10 +661,10 @@ export class BlueprintGenerator {
       this.shadowGen.addShadowCaster(island, false);
       this.bakeableMeshes.push(island);
 
-      // Placed cleanly 45cm north of the interior spine wall so ZERO wall clipping!
+      // Placed cleanly clear of all spine doors (Door 2 / Door 3 stay 100% unobstructed!)
       const spineZ = design.id === 'steyn-4bed-double-storey' ? -1.5 : -1.0;
-      const cabinets = MeshBuilder.CreateBox('Kitchen_Oak_Cabinetry', { width: 4.2, height: 2.55, depth: 0.58 }, this.scene);
-      cabinets.position.set(6.2, 0.085 + 1.275, spineZ + 0.48);
+      const cabinets = MeshBuilder.CreateBox('Kitchen_Oak_Cabinetry', { width: 3.1, height: 2.55, depth: 0.56 }, this.scene);
+      cabinets.position.set(6.95, 0.085 + 1.275, spineZ + 0.44);
       cabinets.material = this.matMgr.getMaterial('timber_slats');
       cabinets.parent = s0;
       cabinets.receiveShadows = true;
@@ -886,8 +894,9 @@ export class BlueprintGenerator {
         BlueprintGenerator.prepareMeshForBaking(driveway, (gW + 0.8) / 2.0, driveD / 2.0);
       }
     } else {
+      // CORPORATE 4-STOREY FLAGSHIP CORE: Atrium Marble Reception + Dual Panoramic Glass Elevators + 4-Storey Emergency Stairwell!
       const desk = MeshBuilder.CreateBox('Reception_Marble_Desk', { width: 4.4, height: 1.06, depth: 1.1 }, this.scene);
-      desk.position.set(0.2, 0.085 + 0.53, -2.6);
+      desk.position.set(-1.2, 0.085 + 0.53, -3.2);
       desk.material = this.matMgr.getMaterial('travertine_marble');
       desk.parent = s0;
       desk.receiveShadows = true;
@@ -895,6 +904,234 @@ export class BlueprintGenerator {
       BlueprintGenerator.prepareMeshForBaking(desk, 2.0, 1.0);
       this.shadowGen.addShadowCaster(desk, false);
       this.bakeableMeshes.push(desk);
+
+      const bronzeMat = this.matMgr.getMaterial('brushed_bronze');
+      const concreteMat = this.matMgr.getMaterial('arch_concrete');
+      const slateMat = this.matMgr.getMaterial('charcoal_slate');
+      const totalTowerH = design.storeyCount * design.storeyHeightM;
+
+      // Illuminated Green Fire-Exit Sign Material
+      const exitMat = new PBRMaterial('corpEmergencyExitMat', this.scene);
+      exitMat.albedoColor = Color3.FromHexString('#10b981');
+      exitMat.emissiveColor = Color3.FromHexString('#34d399');
+      exitMat.emissiveIntensity = 2.4;
+      exitMat.roughness = 0.25;
+
+      // Warm Architectural Elevator Light Ceiling Material
+      const liftGlowMat = new PBRMaterial('corpElevatorGlowMat', this.scene);
+      liftGlowMat.albedoColor = Color3.FromHexString('#fff7e6');
+      liftGlowMat.emissiveColor = Color3.FromHexString('#fde68a');
+      liftGlowMat.emissiveIntensity = 2.6;
+      liftGlowMat.roughness = 0.15;
+
+      // A. DUAL PANORAMIC GLASS ELEVATOR CORE (L0 -> L3, x = 3.8..7.4, z = -6.0..-4.0)
+      const elevRoot = new TransformNode('Corporate_Elevator_Core', this.scene);
+      elevRoot.parent = root;
+      const shaftZ = -5.0;
+      const shaftD = 2.0;
+      const shaftW = 1.65;
+      const shaftXs = [4.75, 6.65];
+
+      shaftXs.forEach((sx, idx) => {
+        // 4 full-height brushed bronze corner structural rails spanning all 4 storeys
+        const corners: Array<[number, number]> = [
+          [sx - shaftW * 0.5, shaftZ - shaftD * 0.5],
+          [sx + shaftW * 0.5, shaftZ - shaftD * 0.5],
+          [sx - shaftW * 0.5, shaftZ + shaftD * 0.5],
+          [sx + shaftW * 0.5, shaftZ + shaftD * 0.5],
+        ];
+        corners.forEach(([cx, cz], ci) => {
+          const col = MeshBuilder.CreateBox(
+            `Elevator_${idx + 1}_Col_${ci}`,
+            { width: 0.1, height: totalTowerH - 0.1, depth: 0.1 },
+            this.scene
+          );
+          col.position.set(cx, totalTowerH * 0.5, cz);
+          col.material = bronzeMat;
+          col.parent = elevRoot;
+          col.metadata = { archType: 'fixture', storey: 0, label: `Panoramic Elevator ${idx + 1} Shaft Column` };
+          this.shadowGen.addShadowCaster(col, false);
+        });
+
+        // Panoramic glass shaft enclosure (back, west, east) + per-storey landing portal header
+        const glassBack = MeshBuilder.CreateBox(
+          `Elevator_${idx + 1}_Glass_Back`,
+          { width: shaftW - 0.08, height: totalTowerH - 0.2, depth: 0.03 },
+          this.scene
+        );
+        glassBack.position.set(sx, totalTowerH * 0.5, shaftZ - shaftD * 0.5 + 0.02);
+        glassBack.material = this.glassMat;
+        glassBack.parent = elevRoot;
+
+        [-1, 1].forEach((side) => {
+          const gSide = MeshBuilder.CreateBox(
+            `Elevator_${idx + 1}_Glass_${side < 0 ? 'W' : 'E'}`,
+            { width: 0.03, height: totalTowerH - 0.2, depth: shaftD - 0.08 },
+            this.scene
+          );
+          gSide.position.set(sx + side * (shaftW * 0.5 - 0.02), totalTowerH * 0.5, shaftZ);
+          gSide.material = this.glassMat;
+          gSide.parent = elevRoot;
+        });
+
+        // Per-storey brushed bronze elevator landing portal & floor indicator bar
+        for (let s = 0; s < design.storeyCount; s++) {
+          const sy = s * design.storeyHeightM;
+          const header = MeshBuilder.CreateBox(
+            `Elevator_${idx + 1}_L${s}_Header`,
+            { width: shaftW + 0.04, height: 0.34, depth: 0.12 },
+            this.scene
+          );
+          header.position.set(sx, sy + 2.55, shaftZ + shaftD * 0.5);
+          header.material = slateMat;
+          header.parent = elevRoot;
+          header.metadata = { archType: 'fixture', storey: s, label: `L${s} Elevator ${idx + 1} Portal` };
+
+          const led = MeshBuilder.CreateBox(
+            `Elevator_${idx + 1}_L${s}_LED`,
+            { width: 0.42, height: 0.06, depth: 0.04 },
+            this.scene
+          );
+          led.position.set(sx, sy + 2.55, shaftZ + shaftD * 0.5 + 0.065);
+          led.material = liftGlowMat;
+          led.parent = elevRoot;
+
+          // Sleek sliding elevator doors on each floor landing (glass + bronze)
+          const doorL = MeshBuilder.CreateBox(
+            `Elevator_${idx + 1}_L${s}_DoorL`,
+            { width: shaftW * 0.44, height: 2.32, depth: 0.04 },
+            this.scene
+          );
+          doorL.position.set(sx - shaftW * 0.23, sy + 1.24, shaftZ + shaftD * 0.5);
+          doorL.material = bronzeMat;
+          doorL.parent = elevRoot;
+
+          const doorR = MeshBuilder.CreateBox(
+            `Elevator_${idx + 1}_L${s}_DoorR`,
+            { width: shaftW * 0.44, height: 2.32, depth: 0.04 },
+            this.scene
+          );
+          doorR.position.set(sx + shaftW * 0.23, sy + 1.24, shaftZ + shaftD * 0.5);
+          doorR.material = bronzeMat;
+          doorR.parent = elevRoot;
+        }
+
+        // Animated Illuminated Panoramic Elevator Cabin smoothly traveling L0 <-> L3!
+        const cabin = new TransformNode(`Elevator_${idx + 1}_Cabin`, this.scene);
+        cabin.position.set(sx, 0.1 + idx * design.storeyHeightM * 1.5, shaftZ);
+        cabin.parent = elevRoot;
+
+        const cabFloor = MeshBuilder.CreateBox(`ElevCab_${idx + 1}_Floor`, { width: shaftW - 0.18, height: 0.12, depth: shaftD - 0.18 }, this.scene);
+        cabFloor.position.y = 0.06;
+        cabFloor.material = slateMat;
+        cabFloor.parent = cabin;
+
+        const cabRoof = MeshBuilder.CreateBox(`ElevCab_${idx + 1}_Roof`, { width: shaftW - 0.18, height: 0.12, depth: shaftD - 0.18 }, this.scene);
+        cabRoof.position.y = 2.48;
+        cabRoof.material = bronzeMat;
+        cabRoof.parent = cabin;
+
+        const cabGlow = MeshBuilder.CreateBox(`ElevCab_${idx + 1}_Light`, { width: shaftW - 0.42, height: 0.04, depth: shaftD - 0.42 }, this.scene);
+        cabGlow.position.y = 2.41;
+        cabGlow.material = liftGlowMat;
+        cabGlow.parent = cabin;
+
+        const cabGlass = MeshBuilder.CreateBox(`ElevCab_${idx + 1}_Front`, { width: shaftW - 0.22, height: 2.26, depth: 0.03 }, this.scene);
+        cabGlass.position.set(0, 1.25, shaftD * 0.5 - 0.12);
+        cabGlass.material = this.glassMat;
+        cabGlass.parent = cabin;
+
+        this.animatedElevators.push({
+          cabin,
+          baseY: 0.08,
+          maxY: (design.storeyCount - 1) * design.storeyHeightM + 0.08,
+          phase: idx * Math.PI,
+          speed: 0.16 + idx * 0.04,
+        });
+      });
+
+      // B. FULL 4-STOREY FIRE-RATED EMERGENCY STAIRWELL CORE (L0 -> L1 -> L2 -> L3, walkable up ALL 4 storeys!)
+      if (stairVoid) {
+        const stairX = (stairVoid.x1 + stairVoid.x2) * 0.5;
+        const stairW = stairVoid.x2 - stairVoid.x1 - 0.22;
+        const zStart = stairVoid.z1 + 0.2;
+        const zEnd = stairVoid.z2 - 0.2;
+        const stepsPerFlight = 15;
+        const stepDz = (zEnd - zStart) / Math.max(1, stepsPerFlight - 1);
+        const flightRise = design.storeyHeightM;
+        const stepDy = flightRise / stepsPerFlight;
+
+        for (let s = 0; s < design.storeyCount - 1; s++) {
+          const sn = this.storeyNodes.get(s) || root;
+          const l0Top = 0.08;
+          for (let step = 0; step < stepsPerFlight; step++) {
+            const tread = MeshBuilder.CreateBox(
+              `Corp_Emergency_Stair_L${s}_${step}`,
+              { width: stairW, height: 0.075, depth: 0.34 },
+              this.scene
+            );
+            tread.position.set(stairX, l0Top + (step + 1) * stepDy - 0.038, zStart + step * stepDz);
+            tread.material = concreteMat;
+            tread.parent = sn;
+            tread.receiveShadows = true;
+            tread.metadata = { archType: 'stair', storey: s, label: `L${s}→L${s + 1} Emergency Fire Staircase` };
+            this.shadowGen.addShadowCaster(tread, false);
+          }
+
+          // Twin brushed-steel emergency safety handrails along both edges of each flight
+          const runLen = zEnd - zStart;
+          const diagLen = Math.hypot(runLen, flightRise);
+          const pitch = -Math.atan2(flightRise, runLen);
+          [-1, 1].forEach((side) => {
+            const rail = MeshBuilder.CreateBox(
+              `Corp_Emergency_Handrail_L${s}_${side < 0 ? 'W' : 'E'}`,
+              { width: 0.055, height: 0.055, depth: diagLen },
+              this.scene
+            );
+            rail.position.set(stairX + side * (stairW * 0.5 + 0.03), l0Top + flightRise * 0.5 + 0.92, (zStart + zEnd) * 0.5);
+            rail.rotation.x = pitch;
+            rail.material = bronzeMat;
+            rail.parent = sn;
+            rail.metadata = { archType: 'fixture', storey: s, label: `L${s} Emergency Stair Handrail` };
+          });
+
+          // Glowing green illuminated EXIT sign above every stairwell entrance!
+          const exitSign = MeshBuilder.CreateBox(`Corp_Exit_Sign_L${s}`, { width: 0.56, height: 0.22, depth: 0.06 }, this.scene);
+          exitSign.position.set(stairX, 2.72, stairVoid.z2 + 0.04);
+          exitSign.material = exitMat;
+          exitSign.parent = sn;
+          exitSign.metadata = { archType: 'fixture', storey: s, label: `L${s} Emergency EXIT Sign` };
+
+          // Invisible smooth Stair_Walk_Ramp collider for effortless character climbing from L0 -> L1 -> L2 -> L3!
+          const rampStartZ = stairVoid.z1 - 0.14;
+          const rampEndZ = stairVoid.z2 + 0.14;
+          const rampRun = rampEndZ - rampStartZ;
+          const rampLen = Math.hypot(rampRun, flightRise);
+          const ramp = MeshBuilder.CreateBox(
+            `Corp_Stair_Walk_Ramp_L${s}`,
+            { width: stairW + 0.12, height: 0.06, depth: rampLen },
+            this.scene
+          );
+          ramp.position.set(stairX, l0Top + flightRise * 0.5 - 0.02, (rampStartZ + rampEndZ) * 0.5);
+          ramp.rotation.x = -Math.atan2(flightRise, rampRun);
+          ramp.parent = sn;
+          ramp.isVisible = false;
+          ramp.isPickable = false;
+          ramp.metadata = { archType: 'stairRamp', storey: s, label: `L${s} Emergency Stair Ramp` };
+          ramp.computeWorldMatrix(true);
+
+          // Upper-floor glass stairwell safety guard on west side of stairwell void
+          const nextNode = this.storeyNodes.get(s + 1);
+          if (nextNode) {
+            const vD = stairVoid.z2 - stairVoid.z1;
+            const vCz = (stairVoid.z1 + stairVoid.z2) * 0.5;
+            const guardW = MeshBuilder.CreateBox(`Corp_L${s + 1}_StairGuard_W`, { width: 0.04, height: 1.04, depth: vD }, this.scene);
+            guardW.position.set(stairVoid.x1 - 0.02, 0.58, vCz);
+            guardW.material = this.glassMat;
+            guardW.parent = nextNode;
+          }
+        }
+      }
     }
 
     // 5. TIGHT SEAMLESS PATIO DECK (starts flush at plinthNorthZ + 0.002m!) & RECESSED POOL
@@ -1377,6 +1614,12 @@ export class BlueprintGenerator {
       } else {
         d.pivot.position.x = d.currentValue;
       }
+    }
+    // Smoothly animate Corporate Tower panoramic glass elevator cabins between L0 and L3
+    for (const el of this.animatedElevators) {
+      el.phase += dt * el.speed;
+      const u = 0.5 - 0.5 * Math.cos(el.phase); // Smooth ease-in-out stop at top & bottom floors!
+      el.cabin.position.y = el.baseY + (el.maxY - el.baseY) * u;
     }
   }
 

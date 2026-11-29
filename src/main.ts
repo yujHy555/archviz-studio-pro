@@ -163,6 +163,8 @@ class ArchvizStudioProApp {
   private lastInteriorShadowStorey = 0;
   private lastFpsDomUpdate = 0;
   private lastDoorPillHtml = '';
+  private solidObstacleCache: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
+  private solidObstacleCacheTime = 0;
 
   private getDesktopBridge(): ArchvizDesktopBridge | undefined {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
@@ -285,6 +287,7 @@ class ArchvizStudioProApp {
         if (btn) btn.textContent = isFirstPerson ? '👁 [V] 1st Person' : '🎥 [V] 3rd Person';
       },
       shouldIgnoreKeyboard: () => this.charSelector?.hasKeyboardFocus() ?? false,
+      getSolidObstacles: () => this.getSolidFurnitureObstacles(),
     });
 
     this.canvas.addEventListener('pointerdown', () => {
@@ -443,6 +446,44 @@ class ArchvizStudioProApp {
     };
     this.canvas.addEventListener('pointerup', endPan);
     this.canvas.addEventListener('pointercancel', endPan);
+  }
+
+  private getSolidFurnitureObstacles(): Array<{
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }> {
+    const now = performance.now();
+    // Refresh world bounding boxes every 180ms (fast, catches moved/newly-placed furniture cleanly!)
+    if (now - this.solidObstacleCacheTime < 180 && this.solidObstacleCache.length > 0) {
+      return this.solidObstacleCache;
+    }
+    this.solidObstacleCacheTime = now;
+    const out: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
+    for (const item of this.matMgr.placedModels) {
+      if (!item.visible) continue;
+      const lid = item.modelId.toLowerCase();
+      // Skip decorative window curtains & overhead patio umbrellas (umbrella pole sits inside outdoor table!)
+      if (lid.includes('curtain') || lid.includes('umbrella') || lid.includes('rug') || lid.includes('carpet')) continue;
+      item.root.computeWorldMatrix(true);
+      const b = item.root.getHierarchyBoundingVectors(true);
+      if (!Number.isFinite(b.min.x) || !Number.isFinite(b.max.x)) continue;
+      // Ignore very thin flat floor mats (< 14cm tall)
+      if (b.max.y - b.min.y < 0.14) continue;
+      // Slight 4cm inward inset so walking around furniture corners feels crisp and generous without clipping!
+      const inset = 0.04;
+      const minX = b.min.x + inset;
+      const maxX = b.max.x - inset;
+      const minZ = b.min.z + inset;
+      const maxZ = b.max.z - inset;
+      if (maxX <= minX || maxZ <= minZ) continue;
+      out.push({ minX, maxX, minY: b.min.y, maxY: b.max.y, minZ, maxZ });
+    }
+    this.solidObstacleCache = out;
+    return out;
   }
 
   private applyAdaptiveResolution(): void {
@@ -920,6 +961,9 @@ class ArchvizStudioProApp {
     this.activeDesign = design;
     this.activeStorey = 'all';
     this.explodedStoreys = false;
+    this.collapsedOutlinerGroups.clear(); // Always keep all Outliner groups expanded by default on load!
+    this.solidObstacleCache = [];
+    this.solidObstacleCacheTime = 0;
     this.meshMaterialOverrides = {};
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
@@ -2507,12 +2551,30 @@ class ArchvizStudioProApp {
     navDock?.classList.toggle('hidden', hide3d);
     shadingBar?.classList.toggle('hidden', hide3d);
 
-    // Trigger instant crisp adaptive resize across 3D Viewport, Character Selector & Technical CAD!
-    if (!hide3d) {
-      this.applyAdaptiveResolution();
-    }
-    this.syncBlueprintOverlayCanvas();
-    this.charSelector?.resize();
+    // Keep Character Selector live & active whenever its pane is actually visible on screen (NEVER freezes/goes inactive!)
+    const splitLayer = document.getElementById('blueprintSplitLayer');
+    const charPane = document.getElementById('cadCharacterPane');
+    const charPaneShown = Boolean(
+      splitLayer &&
+        charPane &&
+        !splitLayer.classList.contains('hidden') &&
+        !charPane.classList.contains('hidden') &&
+        clamped > 5
+    );
+    this.charSelector?.setVisible(charPaneShown);
+
+    // Trigger instant crisp adaptive resize NOW + next animation frame (after CSS layout settles across ALL click orders!)
+    const runSync = () => {
+      if (!hide3d) {
+        this.applyAdaptiveResolution();
+      }
+      this.syncBlueprintOverlayCanvas();
+      if (charPaneShown) {
+        this.charSelector?.resize();
+      }
+    };
+    runSync();
+    requestAnimationFrame(runSync);
   }
 
   private bindSplitSlider(): void {
@@ -3236,6 +3298,12 @@ class ArchvizStudioProApp {
         btn.classList.add('active');
         const mode = btn.dataset.mode;
         if (mode === 'blueprint') {
+          // Ensure Technical CAD sub-tab is shown (not Character Selector stretched to 100%!)
+          document.querySelectorAll('.cad-pane-tab').forEach((b) => {
+            b.classList.toggle('active', (b as HTMLElement).dataset.cadtab === 'cad');
+          });
+          document.getElementById('cadModelLibraryPane')?.classList.add('hidden');
+          document.getElementById('cadCharacterPane')?.classList.add('hidden');
           this.setSplitView(true, 100);
           this.activateLeftTab('outliner');
         } else if (mode === 'split') {
@@ -3699,8 +3767,10 @@ class ArchvizStudioProApp {
           modelPane?.classList.remove('hidden');
           charPane?.classList.add('hidden');
           this.charSelector.setVisible(false);
-          if (this.splitPct >= 95) {
+          if (this.splitPct >= 95 || this.splitPct < 20) {
             this.setSplitView(true, 45);
+          } else {
+            this.applyAdaptiveSplitLayout(this.splitPct);
           }
           this.renderCadModelLibraryUI();
         } else if (tab === 'characters') {
@@ -3708,13 +3778,15 @@ class ArchvizStudioProApp {
           charPane?.classList.remove('hidden');
           if (this.splitPct < 30 || this.splitPct >= 95) {
             this.setSplitView(true, 45);
+          } else {
+            this.applyAdaptiveSplitLayout(this.splitPct);
           }
           this.charSelector.setVisible(true);
         } else {
           modelPane?.classList.add('hidden');
           charPane?.classList.add('hidden');
           this.charSelector.setVisible(false);
-          this.syncBlueprintOverlayCanvas();
+          this.applyAdaptiveSplitLayout(this.splitPct);
         }
       });
     });

@@ -1297,17 +1297,17 @@ export class AssetMaterialManager {
 
     if (blueprintId === 'villa-verano-3bed') {
       list.push(
-        // Great Room — Next-Gen OLED TV cleanly centered on solid spine wall (100% clear of all doors!)
-        { id: 'aaa_oled_wall_tv', pos: [-1.5, 0.09, -0.58], rot: 0, scale: 0.92, s: 0 },
+        // Great Room — Next-Gen OLED TV mounted cleanly proud of sandstone feature wall (100% unobstructed & clear of all doors!)
+        { id: 'aaa_oled_wall_tv', pos: [-1.45, 0.09, -0.46], rot: 0, scale: 0.92, s: 0 },
         { id: 'sofa_02', pos: [-2.5, 0.09, 3.3], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'modern_coffee_table_01', pos: [-2.5, 0.09, 1.85], rot: 0, scale: 1.0, s: 0, tag: 'v3_coffee' },
         { id: 'classic_laptop', pos: [-2.5, 0.5, 1.85], rot: 0.4, scale: 1.0, s: 0, onTopOf: 'v3_coffee', dx: 0.15, dz: 0.0 },
         { id: 'mid_century_lounge_chair', pos: [-5.4, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
         { id: 'modern_arm_chair_01', pos: [0.3, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
         { id: 'aaa_ripple_curtains', pos: [-3.2, 0.09, 5.72], rot: Math.PI, scale: 1.05, s: 0 },
-        // Kitchen Appliances & Dining
-        { id: 'aaa_french_door_fridge', pos: [3.65, 0.09, -0.45], rot: 0, scale: 1.0, s: 0 },
-        { id: 'electric_stove', pos: [7.85, 0.09, -0.4], rot: 0, scale: 1.0, s: 0 },
+        // Kitchen Appliances & Dining (clear of Door 3!)
+        { id: 'aaa_french_door_fridge', pos: [5.85, 0.09, -0.45], rot: 0, scale: 1.0, s: 0 },
+        { id: 'electric_stove', pos: [7.85, 0.09, -0.45], rot: 0, scale: 1.0, s: 0 },
         { id: 'vintage_microwave', pos: [5.0, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'aaa_espresso_bar', pos: [6.8, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'vintage_electric_kettle', pos: [6.0, 1.02, 1.85], rot: 0.4, scale: 1.0, s: 0 },
@@ -1338,9 +1338,9 @@ export class AssetMaterialManager {
         { id: 'mid_century_lounge_chair', pos: [-6.0, 0.09, 2.2], rot: Math.PI * 0.42, scale: 1.0, s: 0 },
         { id: 'modern_arm_chair_01', pos: [-0.4, 0.09, 2.2], rot: -Math.PI * 0.42, scale: 1.0, s: 0 },
         { id: 'aaa_ripple_curtains', pos: [-3.5, 0.09, 5.62], rot: Math.PI, scale: 1.02, s: 0 },
-        // Kitchen Appliances & Dining
-        { id: 'aaa_french_door_fridge', pos: [3.65, 0.09, -0.95], rot: 0, scale: 1.0, s: 0 },
-        { id: 'electric_stove', pos: [7.85, 0.09, -0.9], rot: 0, scale: 1.0, s: 0 },
+        // Kitchen Appliances & Dining (clear of Door 2!)
+        { id: 'aaa_french_door_fridge', pos: [5.45, 0.09, -0.95], rot: 0, scale: 1.0, s: 0 },
+        { id: 'electric_stove', pos: [7.85, 0.09, -0.92], rot: 0, scale: 1.0, s: 0 },
         { id: 'vintage_microwave', pos: [5.0, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'aaa_espresso_bar', pos: [6.8, 1.02, 1.8], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'vintage_electric_kettle', pos: [6.0, 1.02, 1.85], rot: 0.4, scale: 1.0, s: 0 },
