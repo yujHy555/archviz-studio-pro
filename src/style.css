@@ -2003,3 +2003,242 @@ body {
   color: #7dd3fc;
   font-weight: 700;
 }
+
+/* ONLINE / VERCEL PASSWORD GATE & DEV BANNER */
+.web-gate-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: radial-gradient(circle at 50% 35%, #122036 0%, #060a12 72%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.web-gate-backdrop.hidden {
+  display: none;
+}
+.web-gate-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px 26px;
+  border-radius: 16px;
+  background: rgba(13, 20, 34, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.web-gate-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.web-gate-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #fff;
+  font-weight: 800;
+  font-size: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.4);
+}
+.web-gate-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.web-gate-msg {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+.web-gate-form {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.web-gate-form .plot-input {
+  flex: 1;
+}
+.web-gate-error {
+  font-size: 11.5px;
+  color: #fca5a5;
+  font-weight: 600;
+}
+.web-gate-error.hidden {
+  display: none;
+}
+.online-dev-banner {
+  width: 100%;
+  padding: 4px 12px;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.2), rgba(14, 165, 233, 0.18));
+  border-bottom: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  letter-spacing: 0.02em;
+  z-index: 40;
+}
+.online-dev-banner.hidden {
+  display: none;
+}
+
+/* CHARACTER SELECTOR TURNTABLE TAB */
+.char-selector-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+.char-selector-pane.hidden {
+  display: none;
+}
+.char-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 290px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: #0b111d;
+}
+.char-turntable-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+}
+.char-nav-gizmo {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 84px;
+  height: 84px;
+  border-radius: 10px;
+  background: rgba(9, 14, 24, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  cursor: pointer;
+  z-index: 5;
+}
+.char-stage-controls {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  gap: 6px;
+  z-index: 5;
+}
+.char-stage-status {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(7, 11, 18, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 11px;
+  color: #cbd5e1;
+  pointer-events: none;
+}
+.char-roster-head {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+.char-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 130px;
+  overflow-y: auto;
+}
+.char-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.14s ease;
+}
+.char-card:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+}
+.char-card.active {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.2);
+}
+.char-avatar-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+}
+.char-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.char-card-info strong {
+  font-size: 12px;
+  color: #f8fafc;
+}
+.char-card-info span {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+.char-action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.char-use-btn.active-player {
+  background: linear-gradient(135deg, #059669, #10b981) !important;
+  border-color: #34d399 !important;
+}
+.char-controls-hint {
+  font-size: 10px;
+  color: #94a3b8;
+  line-height: 1.4;
+  text-align: center;
+}
+.wt-gamepad-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #6ee7b7;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  white-space: nowrap;
+}
+.wt-gamepad-badge.hidden,
+.wt-btn.hidden {
+  display: none;
+}

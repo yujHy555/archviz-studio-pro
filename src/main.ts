@@ -40,6 +40,8 @@ import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
 import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
 import { TourMinimap } from './viewport/TourMinimap';
+import { CharacterSelectorPanel, CharacterSpec } from './viewport/CharacterSelectorPanel';
+import { ThirdPersonCharacterController } from './viewport/ThirdPersonCharacterController';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
@@ -85,6 +87,9 @@ class ArchvizStudioProApp {
   private navGizmo: BlenderNavGizmo;
   private surfacePlacer: InteractiveSurfacePlacer;
   private tourMinimap: TourMinimap;
+  private charSelector!: CharacterSelectorPanel;
+  private charController!: ThirdPersonCharacterController;
+  private usePlayerInTour = false;
   private gizmoMgr: GizmoManager;
   private minimapVisible = false;
   private dragActiveName = '';
@@ -238,8 +243,44 @@ class ArchvizStudioProApp {
       blurVerticalSize: 0.9,
     });
 
+    this.charController = new ThirdPersonCharacterController(this.scene, this.canvas, {
+      onRegisterShadows: (meshes, storey) => {
+        for (const m of meshes) {
+          this.sunRig.shadowGen.addShadowCaster(m, true);
+        }
+        this.sunRig.registerInteriorShadowObject(meshes, storey);
+      },
+      onApplyActiveShading: (meshes) => {
+        this.sunRig.applyActiveShadingToMeshes(meshes);
+      },
+      onInteractDoor: (pos) => {
+        const nearest = this.bpGen.getNearestDoor(pos, 5.5);
+        if (nearest) {
+          const opened = this.bpGen.toggleDoor(nearest);
+          this.toast(`🚪 ${opened ? 'Opened' : 'Closed'} ${nearest.label}`);
+        } else {
+          this.toast('Walk closer to any interior or sliding glass door to open/close it');
+        }
+      },
+      onToggleLights: () => this.toggleWalkthroughLights(),
+      onCycleTime: () => this.cycleWalkthroughTimeOfDay(),
+      onToggleMinimap: () => this.setMinimapVisible(!this.minimapVisible),
+      onGamepadChanged: (connected, name) => {
+        const gpBadge = document.getElementById('wtGamepadBadge');
+        if (gpBadge) {
+          gpBadge.classList.toggle('hidden', !connected);
+          gpBadge.title = connected ? `Connected: ${name}` : '';
+        }
+        if (connected) this.toast(`🎮 Gamepad Connected: ${name}`);
+      },
+      onViewPerspectiveChanged: (isFirstPerson) => {
+        const btn = document.getElementById('btnWtViewMode');
+        if (btn) btn.textContent = isFirstPerson ? '👁 [V] 1st Person' : '🎥 [V] 3rd Person';
+      },
+    });
+
     this.sunRig = new HdriSunRig(this.scene);
-    this.sunRig.initPostProcessing([this.orbitCam, this.walkCam]);
+    this.sunRig.initPostProcessing([this.orbitCam, this.walkCam, this.charController.camera]);
 
     this.iesSystem = new IesLightSystem(this.scene);
     this.foliageSystem = new ExteriorFoliageSystem(this.scene, this.sunRig.shadowGen);
@@ -288,6 +329,14 @@ class ArchvizStudioProApp {
       });
     });
 
+    // Character Selector Turntable Studio Tab (Mixamo Rigged + Blender 3D Nav Gizmo!)
+    this.charSelector = new CharacterSelectorPanel(document.getElementById('cadCharacterPane') as HTMLElement);
+    this.charSelector.onUsePlayerForTour = (spec, enabled) => {
+      void this.setPlayerTourMode(spec, enabled);
+    };
+
+    this.initWebPasswordGate();
+
     this.gizmoMgr = new GizmoManager(this.scene);
     this.gizmoMgr.usePointerToAttachGizmos = false;
     this.gizmoMgr.clearGizmoOnEmptyPointerEvent = false;
@@ -327,6 +376,7 @@ class ArchvizStudioProApp {
     window.addEventListener('resize', () => {
       this.engine.resize();
       this.syncBlueprintOverlayCanvas();
+      this.charSelector?.resize();
     });
     window.addEventListener('orientationchange', () => {
       setTimeout(() => {
@@ -703,11 +753,91 @@ class ArchvizStudioProApp {
     this.toast('🔴 Recording 60fps Cinema Walkthrough — click "⏹ Stop Rec" anytime to save video!');
   }
 
+  private initWebPasswordGate(): void {
+    // Standalone Desktop Edition skips the online web password gate & dev banner completely!
+    if (this.getDesktopBridge()?.isDesktop) return;
+
+    // Show subtle online development notice banner on browser/Vercel deployments
+    document.getElementById('onlineDevBanner')?.classList.remove('hidden');
+
+    const gate = document.getElementById('webPasswordGate');
+    const form = document.getElementById('webGateForm') as HTMLFormElement | null;
+    const input = document.getElementById('webGatePassword') as HTMLInputElement | null;
+    const errEl = document.getElementById('webGateError');
+    if (!gate || !form || !input) return;
+
+    if (sessionStorage.getItem('archviz_web_unlocked') === '1') {
+      gate.classList.add('hidden');
+      return;
+    }
+
+    gate.classList.remove('hidden');
+    setTimeout(() => input.focus(), 60);
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (input.value.trim() === '5') {
+        sessionStorage.setItem('archviz_web_unlocked', '1');
+        gate.classList.add('hidden');
+        errEl?.classList.add('hidden');
+        this.engine.resize();
+      } else {
+        errEl?.classList.remove('hidden');
+        input.value = '';
+        input.focus();
+      }
+    });
+  }
+
+  private async setPlayerTourMode(spec: CharacterSpec, enabled: boolean): Promise<void> {
+    this.usePlayerInTour = enabled;
+    this.charSelector.setPlayerTourActive(enabled);
+
+    if (!enabled) {
+      this.charController.deactivate();
+      document.getElementById('btnWtViewMode')?.classList.add('hidden');
+      this.switchToOrbit();
+      this.toast('Exited 3rd-Person Player Walkthrough Mode');
+      return;
+    }
+
+    this.autoTourPlaying = false;
+    this.camGlide = null;
+    this.clearSelection();
+    this.setSplitView(false);
+    this.charSelector.setVisible(false);
+
+    const stop = this.activeDesign.tourStops[Math.max(0, this.activeRoomStopIdx)] || this.activeDesign.tourStops[0];
+    const spawnPos = stop ? Vector3.FromArray(stop.pos) : new Vector3(0, 1.65, 2.0);
+    const lookTarget = stop ? Vector3.FromArray(stop.look) : new Vector3(0, 1.4, -2.0);
+
+    this.orbitCam.detachControl();
+    this.walkCam.detachControl();
+    await this.charController.activate(spec, spawnPos, lookTarget, this.activeDesign.storeyHeightM);
+    this.scene.activeCamera = this.charController.camera;
+
+    document.getElementById('btnCamWalk')?.classList.add('active');
+    document.getElementById('btnCamOrbit')?.classList.remove('active');
+    document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
+    const viewBtn = document.getElementById('btnWtViewMode');
+    if (viewBtn) {
+      viewBtn.classList.remove('hidden');
+      viewBtn.textContent = '🎥 [V] 3rd Person';
+    }
+    const badge = document.getElementById('wtRoomBadge');
+    if (badge) badge.textContent = `🧑 ${spec.name} • 3rd-Person Tour`;
+    this.setMinimapVisible(true);
+    this.toast(
+      `🎮 ${spec.name} active! WASD/Left-Stick move • Mouse/Right-Stick look • [V] 3rd/1st Person • [Q] Shoulder • [Z]/[A] Doors`
+    );
+  }
+
   private setArchitecturalLens(mm: number): void {
     // Convert 35mm full-frame focal length (24mm / 35mm / 50mm) to vertical FOV in radians
     const fovRad = 2 * Math.atan(24 / (2 * Math.max(14, mm)));
     this.orbitCam.fov = fovRad;
     this.walkCam.fov = fovRad;
+    this.charController.camera.fov = fovRad;
     this.toast(`📷 Architectural Camera Lens set to ${mm}mm`);
   }
 
@@ -1090,6 +1220,25 @@ class ArchvizStudioProApp {
     const lookTarget = new Vector3(0, eyeY - 0.15, 0);
     if (Vector3.Distance(endPos, lookTarget) < 1.2) {
       lookTarget.set(worldX, eyeY - 0.1, worldZ - 4.0);
+    }
+
+    if (this.usePlayerInTour) {
+      this.orbitCam.detachControl();
+      this.walkCam.detachControl();
+      void this.charController
+        .activate(this.charSelector.selectedChar, endPos, lookTarget, this.activeDesign.storeyHeightM)
+        .then(() => {
+          this.scene.activeCamera = this.charController.camera;
+        });
+      this.tourMinimap.setStorey(storey);
+      this.renderMinimapStoreyTabs();
+      this.setMinimapVisible(true);
+      document.getElementById('btnCamWalk')?.classList.add('active');
+      document.getElementById('btnCamOrbit')?.classList.remove('active');
+      document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
+      document.getElementById('btnWtViewMode')?.classList.remove('hidden');
+      this.toast(`🗺 Player → ${label} (WASD / Gamepad walk • [Z]/[A] Doors)`);
+      return;
     }
 
     const startPos =
@@ -2138,6 +2287,33 @@ class ArchvizStudioProApp {
       this.setActiveStorey('all');
     }
 
+    if (this.usePlayerInTour) {
+      this.orbitCam.detachControl();
+      this.walkCam.detachControl();
+      void this.charController
+        .activate(
+          this.charSelector.selectedChar,
+          new Vector3(stop.pos[0], stop.pos[1], stop.pos[2]),
+          new Vector3(stop.look[0], stop.look[1], stop.look[2]),
+          this.activeDesign.storeyHeightM
+        )
+        .then(() => {
+          this.scene.activeCamera = this.charController.camera;
+        });
+      document.getElementById('btnCamWalk')?.classList.add('active');
+      document.getElementById('btnCamOrbit')?.classList.remove('active');
+      document.getElementById('walkthroughInteractiveBar')?.classList.remove('hidden');
+      document.getElementById('btnWtViewMode')?.classList.remove('hidden');
+      const badge = document.getElementById('wtRoomBadge');
+      if (badge) badge.textContent = `🧑 ${stop.name}`;
+      this.tourMinimap.setStorey(targetStorey);
+      this.tourMinimap.setActiveStop(idx);
+      this.renderMinimapStoreyTabs();
+      this.setMinimapVisible(true);
+      this.toast(`🧑 Player → ${stop.name} (WASD/Gamepad • [V] 3rd/1st Person • [Z]/[A] Doors)`);
+      return;
+    }
+
     const startPos =
       this.scene.activeCamera === this.walkCam
         ? this.walkCam.position.clone()
@@ -2627,10 +2803,15 @@ class ArchvizStudioProApp {
         this.surfacePlacer.rotateStep(Math.PI * 0.25);
         return;
       }
+      const inTourView =
+        this.scene.activeCamera === this.walkCam || this.scene.activeCamera === this.charController.camera;
       if (key === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        // Open / close nearest interactive door (works in Walk / Tour mode AND whenever near a door!)
-        const camPos =
-          this.scene.activeCamera === this.walkCam ? this.walkCam.position : this.orbitCam.target;
+        // Open / close nearest interactive door (works in Walk, 3rd-Person Player Tour, AND Orbit!)
+        const camPos = this.charController.active
+          ? this.charController.position
+          : this.scene.activeCamera === this.walkCam
+          ? this.walkCam.position
+          : this.orbitCam.target;
         const nearest = this.bpGen.getNearestDoor(camPos, 5.5);
         if (nearest) {
           e.preventDefault();
@@ -2646,33 +2827,33 @@ class ArchvizStudioProApp {
         this.toggleWalkthroughLights();
         return;
       }
-      if (key === 't' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+      if (key === 't' && !e.ctrlKey && !e.metaKey && !e.altKey && inTourView) {
         e.preventDefault();
         this.cycleWalkthroughTimeOfDay();
         return;
       }
-      if (key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+      if (key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && inTourView) {
         e.preventDefault();
         void this.capture4KCinemaStill();
         return;
       }
-      if (key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey && this.scene.activeCamera === this.walkCam) {
+      if (key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey && inTourView) {
         e.preventDefault();
         this.setMinimapVisible(!this.minimapVisible);
         return;
       }
-      if (key === 'f') {
+      if (key === 'f' && !this.charController.active) {
         e.preventDefault();
         this.frameSelectionOrScene();
-      } else if (key === 'q') {
+      } else if (key === 'q' && !this.charController.active) {
         this.setGizmoMode('select');
-      } else if (key === 'w' && this.scene.activeCamera !== this.walkCam) {
+      } else if (key === 'w' && !inTourView) {
         this.setGizmoMode('move');
-      } else if (key === 'e' && this.scene.activeCamera !== this.walkCam) {
+      } else if (key === 'e' && !inTourView) {
         this.setGizmoMode('rotate');
-      } else if (key === 'r' && this.scene.activeCamera !== this.walkCam) {
+      } else if (key === 'r' && !inTourView) {
         this.setGizmoMode('scale');
-      } else if (key === 'delete' || key === 'backspace') {
+      } else if ((key === 'delete' || key === 'backspace') && !this.charController.active) {
         this.deleteSelected();
       }
     });
@@ -2758,17 +2939,20 @@ class ArchvizStudioProApp {
       if (u >= 1) this.orbitGlide = null;
     }
 
-    // Smoothly animate all interactive hinged/sliding/garage doors + pool water ripples + dynamic volumetric clouds!
+    // Smoothly animate all interactive hinged/sliding/garage doors + pool water ripples + dynamic volumetric clouds + 3rd-person player!
     this.bpGen.updateInteractiveDoors(dt);
     this.bpGen.updateAnimatedWater(dt);
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    this.charController.update(dt);
+
     const doorPill = document.getElementById('doorPromptPill');
     if (doorPill) {
-      if (this.scene.activeCamera === this.walkCam) {
-        const nearDoor = this.bpGen.getNearestDoor(this.walkCam.position, 4.4);
+      if (this.charController.active || this.scene.activeCamera === this.walkCam) {
+        const probePos = this.charController.active ? this.charController.position : this.walkCam.position;
+        const nearDoor = this.bpGen.getNearestDoor(probePos, 4.4);
         if (nearDoor) {
           doorPill.classList.remove('hidden');
-          doorPill.innerHTML = `🚪 Press <strong>[Z]</strong> to ${nearDoor.isOpen ? 'Close' : 'Open'} ${nearDoor.label}`;
+          doorPill.innerHTML = `🚪 Press <strong>[Z]</strong>${this.charController.active ? ' / <strong>[A]</strong>' : ''} to ${nearDoor.isOpen ? 'Close' : 'Open'} ${nearDoor.label}`;
         } else {
           doorPill.classList.add('hidden');
         }
@@ -2828,14 +3012,18 @@ class ArchvizStudioProApp {
       if (badge) badge.textContent = `🎬 ${stops[i0].name}`;
     }
 
-    // Live 60 FPS Tour Minimap radar render (camera position + FOV viewing cone + clickable POIs!)
+    // Live 60 FPS Tour Minimap radar render (camera or 3rd-person character position + FOV viewing cone + clickable POIs!)
     if (this.minimapVisible) {
-      const camPos =
-        this.scene.activeCamera === this.walkCam ? this.walkCam.position : this.orbitCam.position;
-      const camFwd =
-        this.scene.activeCamera === this.walkCam
-          ? this.walkCam.getDirection(Vector3.Forward())
-          : this.orbitCam.getTarget().subtract(this.orbitCam.position).normalize();
+      const camPos = this.charController.active
+        ? this.charController.position
+        : this.scene.activeCamera === this.walkCam
+        ? this.walkCam.position
+        : this.orbitCam.position;
+      const camFwd = this.charController.active
+        ? this.charController.getForwardDirection()
+        : this.scene.activeCamera === this.walkCam
+        ? this.walkCam.getDirection(Vector3.Forward())
+        : this.orbitCam.getTarget().subtract(this.orbitCam.position).normalize();
       this.tourMinimap.render(camPos, camFwd, this.matMgr.placedModels);
     }
   }
@@ -2908,8 +3096,15 @@ class ArchvizStudioProApp {
     });
 
     // Interactive Walkthrough HUD Bar buttons
+    document.getElementById('btnWtViewMode')?.addEventListener('click', () => {
+      if (this.charController.active) {
+        const fp = this.charController.toggleFirstPerson();
+        this.toast(fp ? '👁 Switched to 1st-Person View [V]' : '🎥 Switched to 3rd-Person Over-the-Shoulder View [V]');
+      }
+    });
     document.getElementById('btnWtDoor')?.addEventListener('click', () => {
-      const nearest = this.bpGen.getNearestDoor(this.walkCam.position, 5.5);
+      const pos = this.charController.active ? this.charController.position : this.walkCam.position;
+      const nearest = this.bpGen.getNearestDoor(pos, 5.5);
       if (nearest) {
         const opened = this.bpGen.toggleDoor(nearest);
         this.toast(`🚪 ${opened ? 'Opened' : 'Closed'} ${nearest.label}`);
@@ -3373,22 +3568,33 @@ class ArchvizStudioProApp {
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';
     });
 
-    // CAD Pane Tabs: Switch between Technical CAD Blueprint & Built-in App Model Library!
+    // CAD Pane Tabs: Switch between Technical CAD, App Model Library, and 3D Character Selector!
     document.querySelectorAll<HTMLButtonElement>('.cad-pane-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.cad-pane-tab').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const tab = btn.dataset.cadtab;
         const modelPane = document.getElementById('cadModelLibraryPane');
+        const charPane = document.getElementById('cadCharacterPane');
         if (tab === 'models') {
           modelPane?.classList.remove('hidden');
-          // Ensure Split View is open so user can immediately drag & drop models into 3D View!
+          charPane?.classList.add('hidden');
+          this.charSelector.setVisible(false);
           if (this.splitPct >= 95) {
             this.setSplitView(true, 45);
           }
           this.renderCadModelLibraryUI();
+        } else if (tab === 'characters') {
+          modelPane?.classList.add('hidden');
+          charPane?.classList.remove('hidden');
+          if (this.splitPct < 30 || this.splitPct >= 95) {
+            this.setSplitView(true, 45);
+          }
+          this.charSelector.setVisible(true);
         } else {
           modelPane?.classList.add('hidden');
+          charPane?.classList.add('hidden');
+          this.charSelector.setVisible(false);
           this.syncBlueprintOverlayCanvas();
         }
       });
@@ -3498,6 +3704,9 @@ class ArchvizStudioProApp {
   private switchToOrbit(): void {
     this.autoTourPlaying = false;
     this.camGlide = null;
+    if (this.charController?.active) {
+      this.charController.deactivate();
+    }
     this.walkCam.detachControl();
     this.scene.activeCamera = this.orbitCam;
     this.orbitCam.attachControl(false, true, 2);
@@ -3505,6 +3714,7 @@ class ArchvizStudioProApp {
     document.getElementById('btnCamWalk')?.classList.remove('active');
     document.getElementById('doorPromptPill')?.classList.add('hidden');
     document.getElementById('walkthroughInteractiveBar')?.classList.add('hidden');
+    document.getElementById('btnWtViewMode')?.classList.add('hidden');
   }
 }
 

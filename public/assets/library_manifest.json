@@ -379,14 +379,6 @@
       "thumb": "/assets/textures/exterior_deck_wood/diffuse.jpg"
     },
     {
-      "id": "archviz_person",
-      "name": "Archviz 3D Person (Posed Model)",
-      "category": "People",
-      "rootUrl": "/assets/models/archviz_person/",
-      "fileName": "archviz_person.glb",
-      "thumb": "/assets/textures/stucco_plaster/diffuse.jpg"
-    },
-    {
       "id": "aaa_oled_wall_tv",
       "name": "85\" Next-Gen 4K OLED Smart TV",
       "category": "Tech",

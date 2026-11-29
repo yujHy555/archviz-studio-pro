@@ -35,12 +35,15 @@ export class DynamicSkyCloudsSystem {
 
     this.dome = MeshBuilder.CreateSphere(
       'ArchvizDynamicCloudDome',
-      { diameter: 1850, segments: 32, sideOrientation: Mesh.BACKSIDE },
+      // Diameter 960 sits strictly INSIDE the 1200-diameter HDRI skybox so the skybox NEVER occludes clouds!
+      { diameter: 960, segments: 32, sideOrientation: Mesh.BACKSIDE },
       scene
     );
     this.dome.isPickable = false;
     this.dome.infiniteDistance = true;
     this.dome.applyFog = false;
+    this.dome.alwaysSelectAsActiveMesh = true;
+    this.dome.alphaIndex = -1000; // Render clouds behind transparent building glass & pool water!
 
     this.shader = new ShaderMaterial(
       'archvizCloudShader',
@@ -66,6 +69,9 @@ export class DynamicSkyCloudsSystem {
     this.shader.disableDepthWrite = true;
     this.dome.material = this.shader;
     this.dome.renderingGroupId = 0;
+
+    // Seed initial uniform values immediately so clouds render on frame 1!
+    this.update(0.016, new Vector3(20, 26, 18), new Color3(1.0, 0.96, 0.9), 14.5);
   }
 
   private registerShaders(): void {

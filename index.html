@@ -15,6 +15,34 @@
     />
   </head>
   <body>
+    <!-- ONLINE / VERCEL PASSWORD GATE (BYPASSED AUTOMATICALLY IN STANDALONE DESKTOP EDITION!) -->
+    <div id="webPasswordGate" class="web-gate-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="web-gate-card">
+        <div class="web-gate-badge">DEVELOPMENT APP ONLINE</div>
+        <div class="web-gate-logo">A</div>
+        <h2 class="web-gate-title">Archviz Studio Pro</h2>
+        <p class="web-gate-msg">
+          <strong>Development App Online</strong> — Please use the <strong>Standalone Desktop Edition</strong> for full GPU-accelerated features, Blender Live Bridge &amp; 4K renders.
+        </p>
+        <form id="webGateForm" class="web-gate-form">
+          <input
+            id="webGatePassword"
+            type="password"
+            class="plot-input"
+            placeholder="Enter access password..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn-primary-blue">Unlock Preview</button>
+        </form>
+        <div id="webGateError" class="web-gate-error hidden">Incorrect password. Please try again.</div>
+      </div>
+    </div>
+
+    <!-- SUBTLE ONLINE DEVELOPMENT NOTICE BANNER (ONLY SHOWN IN BROWSER / VERCEL) -->
+    <div id="onlineDevBanner" class="online-dev-banner hidden">
+      <span>🌐 Development App Online — Please use the Standalone Desktop Edition for full features</span>
+    </div>
+
     <!-- MOBILE PORTRAIT ROTATE OVERLAY -->
     <div id="rotateOverlay" class="rotate-overlay">
       <div class="rotate-card">
@@ -190,7 +218,6 @@
             <button class="filter-pill" data-cat="Living">Living</button>
             <button class="filter-pill" data-cat="Bedroom">Bedroom</button>
             <button class="filter-pill" data-cat="Appliances">Appliances</button>
-            <button class="filter-pill" data-cat="People">People</button>
             <button class="filter-pill" data-cat="Plants">Plants</button>
             <button class="filter-pill" data-cat="Trees">Trees</button>
             <button class="filter-pill" data-cat="Tech">Screens</button>
@@ -223,11 +250,12 @@
       <section class="viewport-stage" id="viewportStage">
         <canvas id="renderCanvas"></canvas>
 
-        <!-- INTERACTIVE TECHNICAL CAD + APP 3D MODEL LIBRARY BROWSER LAYER -->
+        <!-- INTERACTIVE TECHNICAL CAD + APP 3D MODEL LIBRARY + CHARACTER SELECTOR LAYER -->
         <div id="blueprintSplitLayer" class="blueprint-split-layer" style="width: 42%">
           <div class="cad-pane-tabs">
             <button class="cad-pane-tab active" data-cadtab="cad">📐 Technical CAD</button>
             <button class="cad-pane-tab" data-cadtab="models">📦 Model Library</button>
+            <button class="cad-pane-tab" data-cadtab="characters">🧑 Character Selector</button>
           </div>
 
           <canvas id="blueprintCanvas"></canvas>
@@ -258,7 +286,6 @@
               <button class="wh-cat-btn" data-cadcat="Living">Living</button>
               <button class="wh-cat-btn" data-cadcat="Bedroom">Bedroom</button>
               <button class="wh-cat-btn" data-cadcat="Appliances">Appliances</button>
-              <button class="wh-cat-btn" data-cadcat="People">People</button>
               <button class="wh-cat-btn" data-cadcat="Plants">Plants</button>
               <button class="wh-cat-btn" data-cadcat="Trees">Trees</button>
               <button class="wh-cat-btn" data-cadcat="Tech">Screens</button>
@@ -267,6 +294,29 @@
             </div>
             <div id="cadModelStatus" class="wh-status">Drag any model into the 3D Viewport or Click to Place!</div>
             <div id="cadModelGrid" class="wh-grid"></div>
+          </div>
+
+          <!-- 3D CHARACTER SELECTOR STUDIO TURNTABLE TAB (MIXAMO RIGGED + BLENDER NAV GIZMO!) -->
+          <div id="cadCharacterPane" class="warehouse-pane char-selector-pane hidden">
+            <div class="char-stage-wrap">
+              <canvas id="charTurntableCanvas" class="char-turntable-canvas"></canvas>
+              <canvas id="charNavGizmo" class="char-nav-gizmo" width="84" height="84" title="Click axis to snap character view"></canvas>
+              <div class="char-stage-controls">
+                <button id="btnCharPreviewAnim" type="button" class="chip-btn">🚶 Preview Walk</button>
+                <button id="btnCharSpinToggle" type="button" class="chip-btn active">⟳ Turntable: ON</button>
+              </div>
+              <div id="charPreviewStatus" class="char-stage-status">Loading Character Studio...</div>
+            </div>
+            <div class="char-roster-head">SELECT WALKTHROUGH CHARACTER (MIXAMO RIGGED)</div>
+            <div id="charRosterList" class="char-roster-list"></div>
+            <div class="char-action-bar">
+              <button id="btnUsePlayerForTour" type="button" class="btn-primary-blue full-w char-use-btn">
+                🎮 Use Player for Walkthrough Tour
+              </button>
+              <div class="char-controls-hint">
+                WASD / Left Stick Move • Mouse Drag / Right Stick Look • [V]/[B] 3rd/1st Person • [Q]/[LB] Shoulder • [Z]/[A] Doors • [L]/[Y] Lights
+              </div>
+            </div>
           </div>
         </div>
 
@@ -351,9 +401,11 @@
         <!-- UE5 INTERACTIVE WALKTHROUGH HUD BAR (SHOWN IN TOUR / WALK MODE!) -->
         <div id="walkthroughInteractiveBar" class="walkthrough-bar hidden">
           <span id="wtRoomBadge" class="wt-room-badge">🏠 Interior Walkthrough</span>
-          <button id="btnWtDoor" class="wt-btn" title="Open/Close Nearest Door (Z)">🚪 [Z] Door</button>
-          <button id="btnWtLights" class="wt-btn active" title="Toggle Interior Room Lights (L)">💡 [L] Lights: ON</button>
-          <button id="btnWtTime" class="wt-btn" title="Cycle Daylight / Golden Hour / Twilight (T)">☀ [T] Sun</button>
+          <span id="wtGamepadBadge" class="wt-gamepad-badge hidden">🎮 Gamepad</span>
+          <button id="btnWtViewMode" class="wt-btn hidden" title="Toggle 3rd-Person Over-the-Shoulder / 1st-Person (V)">🎥 [V] 3rd Person</button>
+          <button id="btnWtDoor" class="wt-btn" title="Open/Close Nearest Door (Z / Gamepad A)">🚪 [Z] Door</button>
+          <button id="btnWtLights" class="wt-btn active" title="Toggle Interior Room Lights (L / Gamepad Y)">💡 [L] Lights: ON</button>
+          <button id="btnWtTime" class="wt-btn" title="Cycle Daylight / Golden Hour / Twilight (T / Gamepad RB)">☀ [T] Sun</button>
           <button id="btnWtCapture4K" class="wt-btn accent" title="Capture 4K Cinema Still PNG (C)">📸 [C] 4K</button>
           <button id="btnWtRecord" class="wt-btn" title="Record 60fps Cinema Walkthrough Video">🎥 Record</button>
         </div>

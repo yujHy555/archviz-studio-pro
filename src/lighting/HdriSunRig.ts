@@ -13,6 +13,7 @@ import {
   ColorCurves,
   Camera,
   Mesh,
+  LinesMesh,
   AbstractMesh,
   InstancedMesh,
   Material,
@@ -88,8 +89,8 @@ export class HdriSunRig {
   // 3D Viewport Shading Mode (Rendered / Material / Clay / Wireframe)
   public shadingMode: ViewportShadingMode = 'rendered';
   private savedMaterials = new Map<AbstractMesh, Material | null>();
+  private savedWireframeStates = new Map<Material, boolean>();
   private clayMat: PBRMaterial | null = null;
-  private wireframeMat: StandardMaterial | null = null;
   public onShadowGeneratorRebuilt?: (sg: ShadowGenerator) => void;
   public onShadingModeChanged?: (mode: ViewportShadingMode) => void;
 
@@ -153,19 +154,9 @@ export class HdriSunRig {
     return mat;
   }
 
-  private getWireframeMaterial(): StandardMaterial {
-    if (this.wireframeMat) return this.wireframeMat;
-    const mat = new StandardMaterial('archvizViewportWireframeMat', this.scene);
-    mat.wireframe = true;
-    mat.disableLighting = true;
-    mat.emissiveColor = Color3.FromHexString('#7dd3fc');
-    mat.backFaceCulling = false;
-    this.wireframeMat = mat;
-    return mat;
-  }
-
   private shouldSkipShadingOverride(m: AbstractMesh): boolean {
     if (!m || m.isDisposed()) return true;
+    if (m instanceof LinesMesh) return true;
     if (m === this.skyboxMesh) return true;
     const lname = m.name.toLowerCase();
     if (
@@ -175,7 +166,9 @@ export class HdriSunRig {
       lname.includes('measureline') ||
       lname.includes('placementreticle') ||
       lname.includes('placementfootprint') ||
-      lname.includes('highlight')
+      lname.includes('highlight') ||
+      lname.includes('iesbeam') ||
+      lname.includes('iesbulb')
     ) {
       return true;
     }
@@ -184,12 +177,29 @@ export class HdriSunRig {
   }
 
   /**
-   * Ensures newly placed, App Model Library, InstancedMesh foliage, or Blender-imported models immediately match
-   * the active 3D viewport shading mode (Clay / Wireframe) and restore cleanly back to PBR!
+   * Ensures newly placed, App Model Library, InstancedMesh foliage, skinned characters, or Blender-imported models
+   * immediately match the active 3D viewport shading mode (Clay / Wireframe) and ALWAYS restore 100% cleanly back to Rendered PBR!
    */
   public applyActiveShadingToMeshes(meshes: AbstractMesh[], updateSaved = false): void {
-    if (this.shadingMode !== 'clay' && this.shadingMode !== 'wireframe') return;
-    const overrideMat = this.shadingMode === 'clay' ? this.getClayMaterial() : this.getWireframeMaterial();
+    if (this.shadingMode === 'wireframe') {
+      // Non-destructive per-material wireframe toggle: NEVER swaps mesh.material, so skinned characters,
+      // multi-materials & glTF meshes ALWAYS return to Rendered mode with 100% of objects & properties intact!
+      for (const m of meshes) {
+        if (!m || m.isDisposed()) continue;
+        const target: AbstractMesh = m instanceof InstancedMesh ? m.sourceMesh : m;
+        if (this.shouldSkipShadingOverride(target)) continue;
+        const mat = target.material;
+        if (!mat || mat.name === 'archvizCloudShader' || mat.name === 'archvizGhostPreviewMat') continue;
+        if (!this.savedWireframeStates.has(mat)) {
+          this.savedWireframeStates.set(mat, mat.wireframe);
+        }
+        mat.wireframe = true;
+      }
+      return;
+    }
+
+    if (this.shadingMode !== 'clay') return;
+    const overrideMat = this.getClayMaterial();
     for (const m of meshes) {
       if (!m || m.isDisposed()) continue;
       // InstancedMesh shares its material with sourceMesh; override sourceMesh so trees/instances work too!
@@ -198,11 +208,11 @@ export class HdriSunRig {
       if (target.getTotalVertices() === 0) continue;
 
       const curMat = target.material;
-      const isAlreadyOverride = curMat === this.clayMat || curMat === this.wireframeMat;
+      const isAlreadyOverride = curMat === this.clayMat;
       const origMat = isAlreadyOverride ? (this.savedMaterials.get(target) ?? curMat) : curMat;
 
-      // Keep architectural glazing transparent in Clay mode; show ALL geometry edges in Wireframe!
-      if (this.shadingMode === 'clay' && origMat instanceof PBRMaterial && origMat.alpha < 0.85) {
+      // Keep architectural glazing transparent in Clay mode
+      if (origMat instanceof PBRMaterial && origMat.alpha < 0.85) {
         continue;
       }
 
@@ -214,20 +224,33 @@ export class HdriSunRig {
   }
 
   private restoreSavedMaterials(): void {
+    for (const [mat, prevWire] of this.savedWireframeStates.entries()) {
+      try {
+        mat.wireframe = prevWire;
+      } catch {
+        // ignore disposed materials
+      }
+    }
+    this.savedWireframeStates.clear();
+
     for (const [mesh, mat] of this.savedMaterials.entries()) {
       if (!mesh.isDisposed()) {
         mesh.material = mat;
+        if (mat) {
+          mat.markAsDirty(Material.AllDirtyFlag);
+        }
       }
     }
     this.savedMaterials.clear();
+    this.scene.resetCachedMaterial();
   }
 
   /**
    * Switches 3D Viewport Rendering / Shading Mode:
-   * - 'rendered': Full AAA PBR + 2K HDRI + Crisp Sun/Foliage Shadows + Post-Processing
+   * - 'rendered': Full AAA PBR + 2K HDRI + Crisp Sun/Interior Shadows + UE5 Post-Processing
    * - 'material': Clean unshadowed flat PBR material inspection view (true albedo & textures)
    * - 'clay': Architectural matte warm-white clay massing render with real-time sun shadows
-   * - 'wireframe': Crisp luminous technical CAD 3D wireframe across ALL architecture & placed models!
+   * - 'wireframe': Crisp technical 3D wireframe across ALL architecture & placed models (non-destructive!)
    */
   public setViewportShadingMode(mode: ViewportShadingMode): void {
     this.shadingMode = mode;
@@ -235,20 +258,29 @@ export class HdriSunRig {
     this.scene.forceWireframe = false;
 
     if (mode === 'rendered') {
+      this.scene.clearColor = new Color4(0.08, 0.1, 0.13, 1);
+      this.sunLight.setEnabled(true);
+      this.hemiLight.setEnabled(true);
       this.sunLight.shadowEnabled = this.shadowsEnabled;
       for (const rig of this.interiorShadowRigs) {
         rig.light.setEnabled(true);
         rig.light.shadowEnabled = this.shadowsEnabled;
       }
       this.updateSunAndHdri();
+      this.applyContactAoVisuals();
+      this.applyReflectionsVisuals();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
+      this.scene.markAllMaterialsAsDirty(Material.AllDirtyFlag);
       this.onShadingModeChanged?.(mode);
       return;
     }
 
     if (mode === 'material') {
       // Uniform studio inspection lighting with shadows off so PBR textures read clearly everywhere
+      this.scene.clearColor = new Color4(0.08, 0.1, 0.13, 1);
+      this.sunLight.setEnabled(true);
+      this.hemiLight.setEnabled(true);
       this.sunLight.shadowEnabled = false;
       for (const rig of this.interiorShadowRigs) {
         rig.light.shadowEnabled = false;
@@ -283,7 +315,9 @@ export class HdriSunRig {
       for (const rig of this.interiorShadowRigs) {
         rig.light.shadowEnabled = false;
       }
-      this.hemiLight.intensity = 1.0;
+      this.sunLight.intensity = 1.8;
+      this.hemiLight.intensity = 1.45;
+      this.scene.environmentIntensity = 1.25;
       if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
       this.scene.clearColor = new Color4(0.05, 0.08, 0.13, 1);
       this.onShadingModeChanged?.(mode);

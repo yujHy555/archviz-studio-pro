@@ -1316,10 +1316,9 @@ export class AssetMaterialManager {
         { id: 'dining_chair_02', pos: [4.85, 0.09, 4.55], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 3.55], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 4.55], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        // Outdoor Pool Patio: Dining Set + Cantilever Umbrella + Real 3D Person Standing Outside!
+        // Outdoor Pool Patio: Dining Set + Cantilever Umbrella
         { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
         { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'archviz_person', pos: [-1.2, 0.03, 8.8], rot: Math.PI * 0.12, scale: 1.0, s: 0 },
         // Bedrooms (User's Exact Dimanche Low-Poly Bed GLB!) & Executive Study
         { id: 'dimanche_bed', pos: [-5.5, 0.09, -4.9], rot: 0, scale: 1.0, s: 0 },
         { id: 'dimanche_bed', pos: [1.0, 0.09, -4.9], rot: 0, scale: 0.9, s: 0 },
@@ -1350,10 +1349,9 @@ export class AssetMaterialManager {
         { id: 'dining_chair_02', pos: [4.85, 0.09, 4.45], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 3.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'dining_chair_02', pos: [6.75, 0.09, 4.45], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
-        // Outdoor Patio: Dining Set + Cantilever Umbrella + Real 3D Person Standing Outside!
+        // Outdoor Patio: Dining Set + Cantilever Umbrella
         { id: 'outdoor_table_chair_set_01', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
         { id: 'aaa_cantilever_umbrella', pos: [4.4, 0.03, 8.2], rot: 0, scale: 1.0, s: 0 },
-        { id: 'archviz_person', pos: [-1.2, 0.03, 8.8], rot: Math.PI * 0.12, scale: 1.0, s: 0 },
         // L0 Guest Suite (User's Exact Dimanche Bed!) & Executive Study
         { id: 'dimanche_bed', pos: [-5.2, 0.09, -4.8], rot: 0, scale: 0.92, s: 0 },
         { id: 'metal_office_desk', pos: [5.2, 0.09, -4.5], rot: 0, scale: 1.0, s: 0, tag: 'ds_desk' },
@@ -1374,12 +1372,11 @@ export class AssetMaterialManager {
       const y2 = storeyHeightM * 2 + 0.09;
       const y3 = storeyHeightM * 3 + 0.09;
       list.push(
-        // L0 Atrium Lobby — Corporate Lounge + Video Wall (Ref Render) + 1 Archviz Person (ZERO auto-foliage!)
+        // L0 Atrium Lobby — Corporate Lounge + Video Wall (Ref Render)
         { id: 'sofa_02', pos: [-6.5, 0.09, 2.6], rot: Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'coffee_table_round_01', pos: [-4.6, 0.09, 2.6], rot: 0, scale: 1.0, s: 0 },
         { id: 'mid_century_lounge_chair', pos: [-2.8, 0.09, 2.6], rot: -Math.PI * 0.5, scale: 1.0, s: 0 },
         { id: 'aaa_corporate_videowall', pos: [-4.5, 0.09, -5.85], rot: 0, scale: 1.0, s: 0 },
-        { id: 'archviz_person', pos: [1.2, 0.09, 2.4], rot: -Math.PI * 0.35, scale: 1.0, s: 0 },
         // L1 Collaborative Tech Studio + Espresso Bar
         { id: 'metal_office_desk', pos: [-6.8, y1, 1.8], rot: 0, scale: 1.0, s: 1, tag: 'c1_deskA' },
         { id: 'classic_laptop', pos: [-6.8, y1 + 0.78, 1.8], rot: Math.PI, scale: 1.0, s: 1, onTopOf: 'c1_deskA', dx: -0.05, dz: 0.0 },
