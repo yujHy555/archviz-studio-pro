@@ -42,6 +42,7 @@ import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
 import { TourMinimap } from './viewport/TourMinimap';
 import { CharacterSelectorPanel, CharacterSpec } from './viewport/CharacterSelectorPanel';
 import { ThirdPersonCharacterController } from './viewport/ThirdPersonCharacterController';
+import { CameraDirectorSystem } from './viewport/CameraDirectorSystem';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
@@ -89,7 +90,11 @@ class ArchvizStudioProApp {
   private tourMinimap: TourMinimap;
   private charSelector!: CharacterSelectorPanel;
   private charController!: ThirdPersonCharacterController;
+  private camDirector!: CameraDirectorSystem;
   private usePlayerInTour = false;
+  private gameViewActive = false;
+  private camDirPlotMode: 'none' | 'waypoint' | 'zone' = 'none';
+  private loadGeneration = 0;
   private gizmoMgr: GizmoManager;
   private minimapVisible = false;
   private dragActiveName = '';
@@ -102,7 +107,18 @@ class ArchvizStudioProApp {
   } | null = null;
   private cadModelCategory = 'All';
   private progressHideTimer: number | null = null;
-  private collapsedOutlinerGroups = new Set<string>();
+  private readonly defaultCollapsedOutliner = [
+    'IES Photometric Lights',
+    'Furniture, Plants & Tech',
+    'Storey Floors & Slabs',
+    'Architectural Shell & Exterior',
+  ];
+  private collapsedOutlinerGroups = new Set<string>([
+    'IES Photometric Lights',
+    'Furniture, Plants & Tech',
+    'Storey Floors & Slabs',
+    'Architectural Shell & Exterior',
+  ]);
   private highlightLayer: HighlightLayer;
   private historyMgr: ProjectHistoryManager;
 
@@ -181,6 +197,7 @@ class ArchvizStudioProApp {
     // Crisp adaptive HiDPI resolution across 1080p, 1440p, 4K & ultrawide displays!
     this.applyAdaptiveResolution();
     this.scene = new Scene(this.engine);
+    (window as unknown as Record<string, unknown>).__archvizScene = this.scene;
     // High-FPS optimization: skip per-pixel pointer-move scene raypicking when not dragging!
     this.scene.skipPointerMovePicking = true;
 
@@ -253,11 +270,9 @@ class ArchvizStudioProApp {
     });
 
     this.charController = new ThirdPersonCharacterController(this.scene, this.canvas, {
-      onRegisterShadows: (meshes, storey) => {
-        for (const m of meshes) {
-          this.sunRig.shadowGen.addShadowCaster(m, true);
-        }
-        this.sunRig.registerInteriorShadowObject(meshes, storey);
+      onRegisterShadows: (meshes) => {
+        // Persist character shadow casters across BOTH Sun (outdoor) & Active Interior Key (all storeys)!
+        this.sunRig.setPlayerShadowMeshes(meshes);
       },
       onApplyActiveShading: (meshes) => {
         this.sunRig.applyActiveShadingToMeshes(meshes);
@@ -302,6 +317,9 @@ class ArchvizStudioProApp {
     this.skyClouds = new DynamicSkyCloudsSystem(this.scene);
     this.matMgr = new AssetMaterialManager(this.scene, this.sunRig.shadowGen);
     this.bpGen = new BlueprintGenerator(this.scene, this.sunRig.shadowGen, this.matMgr);
+    this.bpGen.onDoorToggled = (door, opened) => {
+      this.charController.playDoorSound(door.kind, opened);
+    };
     this.sunRig.onShadowGeneratorRebuilt = (sg) => {
       this.foliageSystem.setShadowGenerator(sg);
       this.matMgr.setShadowGenerator(sg);
@@ -348,6 +366,22 @@ class ArchvizStudioProApp {
     this.charSelector = new CharacterSelectorPanel(document.getElementById('cadCharacterPane') as HTMLElement);
     this.charSelector.onUsePlayerForTour = (spec, enabled) => {
       void this.setPlayerTourMode(spec, enabled);
+    };
+
+    // Camera Director — App & Game Camera Settings + Interactive 3D Spline Path & Zone Plotter!
+    this.camDirector = new CameraDirectorSystem(this.scene);
+    this.camDirector.onZoneChanged = (zone) => {
+      if (zone) {
+        this.setArchitecturalLens(zone.lensMm);
+        this.charController.followDistance = zone.followDistM;
+        this.toast(`🎯 Entered ${zone.label} (${zone.lensMm}mm • ${zone.followDistM.toFixed(1)}m)`);
+      }
+    };
+    this.camDirector.onSplineStateChanged = (playing) => {
+      const btn = document.getElementById('btnCamDirPlaySpline');
+      if (btn) btn.textContent = playing ? '⏹ Stop Spline Tour' : '▶ Preview Spline in Game View';
+      const gvBtn = document.getElementById('btnGameSpline');
+      if (gvBtn) gvBtn.classList.toggle('active', playing);
     };
 
     this.initWebPasswordGate();
@@ -862,6 +896,79 @@ class ArchvizStudioProApp {
     });
   }
 
+  /** Computes a scenic arrival spawn point OUTSIDE on the lawn/plaza looking directly onto the property! */
+  private getExteriorPlayerSpawn(design: BlueprintDesign): { pos: Vector3; look: Vector3 } {
+    if (design.isEmptyPlot) {
+      return {
+        pos: new Vector3(0, 1.65, -Math.max(5, design.depthM * 0.42)),
+        look: new Vector3(0, 1.3, 0),
+      };
+    }
+    if (design.category === 'corporate') {
+      // Standing outside on the sunlit corporate arrival plaza looking right up at the 4-storey glass tower!
+      return {
+        pos: new Vector3(-7.5, 1.65, 14.5),
+        look: new Vector3(0, 5.2, 0),
+      };
+    }
+    // Residential villas: standing outside on the emerald garden lawn looking straight across the pool onto the villa!
+    return {
+      pos: new Vector3(-3.2, 1.65, 16.5),
+      look: new Vector3(0, 2.2, 1.0),
+    };
+  }
+
+  /**
+   * Dedicated Triple-AAA Game View Mode:
+   * - Hides ALL editor panels, docks, outliner, gizmos, selection outlines & spline helpers
+   * - Disables editor object picking for pure optimized end-user Game & Virtual Tour playback
+   * - Automatically previews 3rd-Person Exploration, Auto Tour, Room Tours & Camera Director Splines in full-screen!
+   */
+  private setGameViewMode(active: boolean): void {
+    this.gameViewActive = active;
+    document.body.classList.toggle('game-view-mode', active);
+    document.getElementById('gameViewTopBar')?.classList.toggle('hidden', !active);
+    this.camDirector?.setHelpersVisible(!active);
+
+    if (active) {
+      this.clearSelection();
+      this.setGizmoMode('select');
+      this.camDirPlotMode = 'none';
+      this.surfacePlacer.cancel();
+      this.updatePlacementHud(null);
+      this.setSplitView(false);
+      this.charSelector.setVisible(false);
+      this.scene.skipPointerMovePicking = true;
+      document.querySelectorAll('.wf-tab').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.mode === 'game');
+      });
+    } else {
+      this.camDirector?.stopSpline();
+      this.autoTourPlaying = false;
+      const tourBtn = document.getElementById('btnTourPlayPause');
+      if (tourBtn) tourBtn.textContent = '▶ Auto Tour';
+      if (this.charController.active) {
+        this.usePlayerInTour = false;
+        this.charSelector.setPlayerTourActive(false);
+        this.charController.deactivate();
+        document.getElementById('btnCamPlayer')?.classList.remove('active');
+        document.getElementById('btnWtViewMode')?.classList.add('hidden');
+      }
+      this.switchToOrbit();
+      document.querySelectorAll('.wf-tab').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.mode === (this.splitPct > 5 ? 'split' : 'walkthrough'));
+      });
+    }
+
+    const syncRes = () => {
+      this.applyAdaptiveResolution();
+      this.syncBlueprintOverlayCanvas();
+    };
+    syncRes();
+    requestAnimationFrame(syncRes);
+    setTimeout(syncRes, 90);
+  }
+
   private async setPlayerTourMode(spec: CharacterSpec, enabled: boolean): Promise<void> {
     this.usePlayerInTour = enabled;
     this.charSelector.setPlayerTourActive(enabled);
@@ -869,20 +976,22 @@ class ArchvizStudioProApp {
     if (!enabled) {
       this.charController.deactivate();
       document.getElementById('btnWtViewMode')?.classList.add('hidden');
-      this.switchToOrbit();
+      if (this.gameViewActive) {
+        this.setGameViewMode(false);
+      } else {
+        this.switchToOrbit();
+      }
       this.toast('Exited 3rd-Person Player Walkthrough Mode');
       return;
     }
 
     this.autoTourPlaying = false;
+    this.camDirector.stopSpline();
     this.camGlide = null;
-    this.clearSelection();
-    this.setSplitView(false);
-    this.charSelector.setVisible(false);
+    this.setGameViewMode(true);
 
-    const stop = this.activeDesign.tourStops[Math.max(0, this.activeRoomStopIdx)] || this.activeDesign.tourStops[0];
-    const spawnPos = stop ? Vector3.FromArray(stop.pos) : new Vector3(0, 1.65, 2.0);
-    const lookTarget = stop ? Vector3.FromArray(stop.look) : new Vector3(0, 1.4, -2.0);
+    // Spawn OUTSIDE on the sunlit lawn / arrival plaza looking directly onto the property!
+    const { pos: spawnPos, look: lookTarget } = this.getExteriorPlayerSpawn(this.activeDesign);
 
     this.orbitCam.detachControl();
     this.walkCam.detachControl();
@@ -949,6 +1058,7 @@ class ArchvizStudioProApp {
     stageFurniture: boolean,
     skipHistory = false
   ): Promise<void> {
+    const myGen = ++this.loadGeneration;
     const showPreloader = !skipHistory;
     if (showPreloader) {
       this.setScenePreloader(
@@ -961,9 +1071,12 @@ class ArchvizStudioProApp {
     this.activeDesign = design;
     this.activeStorey = 'all';
     this.explodedStoreys = false;
-    this.collapsedOutlinerGroups.clear(); // Always keep all Outliner groups expanded by default on load!
+    // Keep all 4 Outliner main headings cleanly folded closed by default on load for every example & empty scene!
+    this.collapsedOutlinerGroups = new Set<string>(this.defaultCollapsedOutliner);
     this.solidObstacleCache = [];
     this.solidObstacleCacheTime = 0;
+    this.camDirector.clearAll();
+    this.renderCameraDirectorUI();
     this.meshMaterialOverrides = {};
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
@@ -1002,12 +1115,15 @@ class ArchvizStudioProApp {
         );
       }
       await this.matMgr.stageForBlueprint(design.id, design.storeyHeightM);
+      // Abort cleanly if user switched to another blueprint while models were still loading!
+      if (myGen !== this.loadGeneration) return;
       // Place 2 signature IES architectural lights by default so user immediately sees IES photometry!
       this.iesSystem.spawnIesLight('ies_pendant_pool_45', new Vector3(6.0, 2.85, 1.4), 24, 2800, 62);
       this.iesSystem.spawnIesLight('ies_wall_washer_35', new Vector3(-2.5, 3.1, 0.2), 20, 3100, 54);
     } else {
       this.matMgr.clearPlacedFurniture();
     }
+    if (myGen !== this.loadGeneration) return;
 
     // Build real-time per-storey interior floor shadow rigs so ALL interior objects cast crisp floor shadows by default!
     this.syncInteriorFloorShadows();
@@ -1925,6 +2041,90 @@ class ArchvizStudioProApp {
   }
 
   // ==================== LIBRARY UI RENDERERS ====================
+  private setCamDirPlotMode(mode: 'none' | 'waypoint' | 'zone'): void {
+    this.camDirPlotMode = mode;
+    document.getElementById('btnCamDirPlotMode')?.classList.toggle('active', mode === 'waypoint');
+    document.getElementById('btnCamDirPlotZone')?.classList.toggle('active', mode === 'zone');
+    if (mode === 'waypoint') {
+      this.toast('📍 Click anywhere on the 3D floor to plot Camera Spline waypoints • Press [Esc] when done');
+    } else if (mode === 'zone') {
+      this.toast('🎯 Click anywhere on the 3D floor to drop a Camera Trigger Zone • Press [Esc] when done');
+    }
+  }
+
+  private startSplineTourInGameView(): void {
+    if (this.camDirector.waypoints.length < 2) {
+      this.toast('Add at least 2 Camera Spline waypoints in 🎬 Camera Director first!');
+      return;
+    }
+    this.autoTourPlaying = false;
+    if (this.charController.active) {
+      this.usePlayerInTour = false;
+      this.charSelector.setPlayerTourActive(false);
+      this.charController.deactivate();
+    }
+    this.setGameViewMode(true);
+    this.orbitCam.detachControl();
+    this.scene.activeCamera = this.walkCam;
+    this.walkCam.detachControl();
+    this.camDirector.startSpline();
+    this.toast(`🎬 Playing ${this.camDirector.waypoints.length}-point Camera Spline Tour in Game View [Esc to Exit]`);
+  }
+
+  private renderCameraDirectorUI(): void {
+    const wpList = document.getElementById('camDirWaypointList');
+    if (wpList) {
+      if (this.camDirector.waypoints.length === 0) {
+        wpList.innerHTML =
+          '<div class="camdir-empty">No spline waypoints yet — capture views or click-plot points in 3D!</div>';
+      } else {
+        wpList.innerHTML = '';
+        this.camDirector.waypoints.forEach((wp, idx) => {
+          const row = document.createElement('div');
+          row.className = 'camdir-item';
+          row.innerHTML = `
+            <div>
+              <strong>#${idx + 1} ${wp.label}</strong>
+              <div class="camdir-item-meta">${wp.pos.x.toFixed(1)}m, ${wp.pos.y.toFixed(1)}m, ${wp.pos.z.toFixed(1)}m • ${wp.lensMm}mm</div>
+            </div>
+            <button type="button" class="camdir-del-btn">✕</button>
+          `;
+          row.querySelector('.camdir-del-btn')?.addEventListener('click', () => {
+            this.camDirector.removeWaypoint(wp.id);
+            this.renderCameraDirectorUI();
+          });
+          wpList.appendChild(row);
+        });
+      }
+    }
+
+    const zList = document.getElementById('camDirZoneList');
+    if (zList) {
+      if (this.camDirector.zones.length === 0) {
+        zList.innerHTML =
+          '<div class="camdir-empty">Drop zones to auto-switch lens &amp; framing when walking through rooms in Game View.</div>';
+      } else {
+        zList.innerHTML = '';
+        this.camDirector.zones.forEach((z) => {
+          const row = document.createElement('div');
+          row.className = 'camdir-item';
+          row.innerHTML = `
+            <div>
+              <strong>🎯 ${z.label}</strong>
+              <div class="camdir-item-meta">R: ${z.radiusM.toFixed(1)}m • ${z.lensMm}mm • Follow ${z.followDistM.toFixed(1)}m</div>
+            </div>
+            <button type="button" class="camdir-del-btn">✕</button>
+          `;
+          row.querySelector('.camdir-del-btn')?.addEventListener('click', () => {
+            this.camDirector.removeZone(z.id);
+            this.renderCameraDirectorUI();
+          });
+          zList.appendChild(row);
+        });
+      }
+    }
+  }
+
   private renderHdriLibraryUI(): void {
     const grid = document.getElementById('hdriGrid');
     if (!grid) return;
@@ -2775,6 +2975,32 @@ class ArchvizStudioProApp {
 
   private bindViewportPointer(): void {
     this.scene.onPointerObservable.add((info) => {
+      // Dedicated Game View: completely bypass editor selection & gizmos for pure AAA game responsiveness!
+      if (this.gameViewActive) return;
+
+      // Camera Director Click-to-Plot Waypoint or Camera Zone directly on 3D floor/surfaces!
+      if (this.camDirPlotMode !== 'none' && info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
+        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isVisible && m.isPickable);
+        if (pick && pick.hit && pick.pickedPoint) {
+          const p = pick.pickedPoint;
+          if (this.camDirPlotMode === 'waypoint') {
+            const eye = new Vector3(p.x, p.y + 1.68, p.z);
+            const look = new Vector3(0, p.y + 1.5, 0);
+            if (Vector3.Distance(eye, look) < 1.5) look.set(p.x, p.y + 1.5, p.z - 5);
+            const lens = parseInt((document.getElementById('slCamDirLens') as HTMLInputElement | null)?.value || '24', 10);
+            const wp = this.camDirector.addWaypoint(eye, look, lens);
+            this.renderCameraDirectorUI();
+            this.toast(`🛤 Plotted ${wp.label} at (${p.x.toFixed(1)}m, ${p.y.toFixed(1)}m, ${p.z.toFixed(1)}m) — click again or press [Esc]`);
+          } else {
+            const lens = parseInt((document.getElementById('slCamDirLens') as HTMLInputElement | null)?.value || '24', 10);
+            const z = this.camDirector.addZone(p.clone(), 4.5, lens, this.charController.followDistance);
+            this.renderCameraDirectorUI();
+            this.toast(`🎯 Placed ${z.label} (4.5m radius) — click again or press [Esc]`);
+          }
+          return;
+        }
+      }
+
       // Live 3D Ghost Surface Tracking while in Interactive Placement Mode!
       if (info.type === PointerEventTypes.POINTERMOVE && this.surfacePlacer.isPlacing()) {
         const hit = this.surfacePlacer.updateAtPointer(
@@ -2940,6 +3166,23 @@ class ArchvizStudioProApp {
           return;
         }
       }
+      if (key === 'escape') {
+        const ctrlModal = document.getElementById('controlsModal');
+        if (ctrlModal && !ctrlModal.classList.contains('hidden')) {
+          ctrlModal.classList.add('hidden');
+          return;
+        }
+        if (this.camDirPlotMode !== 'none') {
+          this.setCamDirPlotMode('none');
+          this.toast('Exited Camera Director Plot Mode');
+          return;
+        }
+        if (this.gameViewActive) {
+          this.setGameViewMode(false);
+          this.toast('Returned to 3D Studio Editor');
+          return;
+        }
+      }
       if (key === 'escape' && this.surfacePlacer.isPlacing()) {
         this.surfacePlacer.cancel();
         this.updatePlacementHud(null);
@@ -3091,9 +3334,9 @@ class ArchvizStudioProApp {
       if (u >= 1) this.orbitGlide = null;
     }
 
-    // Smoothly animate all interactive hinged/sliding/garage doors + pool water ripples + dynamic volumetric clouds + 3rd-person player!
+    // Smoothly animate all interactive hinged/sliding/garage doors + next-gen GLSL pool water + volumetric clouds + 3rd-person player!
     this.bpGen.updateInteractiveDoors(dt);
-    this.bpGen.updateAnimatedWater(dt);
+    this.bpGen.updateAnimatedWater(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
     this.charController.update(dt);
 
@@ -3104,7 +3347,11 @@ class ArchvizStudioProApp {
         this.lastInteriorShadowStorey = playerStorey;
         this.sunRig.setActiveInteriorShadowStorey(playerStorey);
       }
+      this.camDirector.evaluateZonesForPlayer(this.charController.position);
     } else if (this.scene.activeCamera === this.walkCam) {
+      if (this.camDirector.isPlayingSpline) {
+        this.camDirector.updateSplinePlayback(dt, this.walkCam);
+      }
       const camStorey = Math.max(0, Math.floor((this.walkCam.position.y + 0.1) / Math.max(2.5, this.activeDesign.storeyHeightM)));
       if (camStorey !== this.lastInteriorShadowStorey) {
         this.lastInteriorShadowStorey = camStorey;
@@ -3297,6 +3544,17 @@ class ArchvizStudioProApp {
         document.querySelectorAll('.wf-tab').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const mode = btn.dataset.mode;
+        if (mode === 'game') {
+          if (!this.charController.active) {
+            void this.setPlayerTourMode(this.charSelector.selectedChar, true);
+          } else {
+            this.setGameViewMode(true);
+          }
+          return;
+        }
+        if (this.gameViewActive) {
+          this.setGameViewMode(false);
+        }
         if (mode === 'blueprint') {
           // Ensure Technical CAD sub-tab is shown (not Character Selector stretched to 100%!)
           document.querySelectorAll('.cad-pane-tab').forEach((b) => {
@@ -3304,6 +3562,7 @@ class ArchvizStudioProApp {
           });
           document.getElementById('cadModelLibraryPane')?.classList.add('hidden');
           document.getElementById('cadCharacterPane')?.classList.add('hidden');
+          document.getElementById('cadCameraDirectorPane')?.classList.add('hidden');
           this.setSplitView(true, 100);
           this.activateLeftTab('outliner');
         } else if (mode === 'split') {
@@ -3746,7 +4005,13 @@ class ArchvizStudioProApp {
     document.getElementById('btnTourPlayPause')?.addEventListener('click', () => {
       this.autoTourPlaying = !this.autoTourPlaying;
       if (this.autoTourPlaying) {
-        this.setSplitView(false);
+        this.camDirector.stopSpline();
+        if (this.charController.active) {
+          this.usePlayerInTour = false;
+          this.charSelector.setPlayerTourActive(false);
+          this.charController.deactivate();
+        }
+        this.setGameViewMode(true);
         this.orbitCam.detachControl();
         this.scene.activeCamera = this.walkCam;
         this.walkCam.attachControl(this.canvas, true);
@@ -3755,7 +4020,33 @@ class ArchvizStudioProApp {
       if (btn) btn.textContent = this.autoTourPlaying ? '⏸ Pause Tour' : '▶ Auto Tour';
     });
 
-    // CAD Pane Tabs: Switch between Technical CAD, App Model Library, and 3D Character Selector!
+    // Dedicated Game View Top Bar & Controls Modal Wiring!
+    const openControlsModal = () => {
+      document.getElementById('controlsModal')?.classList.remove('hidden');
+    };
+    const closeControlsModal = () => {
+      document.getElementById('controlsModal')?.classList.add('hidden');
+    };
+    document.getElementById('btnShowControls')?.addEventListener('click', openControlsModal);
+    document.getElementById('btnGameControls')?.addEventListener('click', openControlsModal);
+    document.getElementById('btnCloseControlsModal')?.addEventListener('click', closeControlsModal);
+    document.getElementById('controlsModal')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeControlsModal();
+    });
+    document.getElementById('btnExitGameView')?.addEventListener('click', () => {
+      this.setGameViewMode(false);
+      this.toast('Returned to 3D Studio Editor');
+    });
+    document.getElementById('btnGameSpline')?.addEventListener('click', () => {
+      if (this.camDirector.isPlayingSpline) {
+        this.camDirector.stopSpline();
+        this.toast('Stopped Camera Spline Tour');
+      } else {
+        this.startSplineTourInGameView();
+      }
+    });
+
+    // CAD Pane Tabs: Switch between Technical CAD, Model Library, Character Selector, and Camera Director!
     document.querySelectorAll<HTMLButtonElement>('.cad-pane-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.cad-pane-tab').forEach((b) => b.classList.remove('active'));
@@ -3763,32 +4054,103 @@ class ArchvizStudioProApp {
         const tab = btn.dataset.cadtab;
         const modelPane = document.getElementById('cadModelLibraryPane');
         const charPane = document.getElementById('cadCharacterPane');
+        const camPane = document.getElementById('cadCameraDirectorPane');
+        modelPane?.classList.toggle('hidden', tab !== 'models');
+        charPane?.classList.toggle('hidden', tab !== 'characters');
+        camPane?.classList.toggle('hidden', tab !== 'camera');
+
         if (tab === 'models') {
-          modelPane?.classList.remove('hidden');
-          charPane?.classList.add('hidden');
           this.charSelector.setVisible(false);
-          if (this.splitPct >= 95 || this.splitPct < 20) {
-            this.setSplitView(true, 45);
-          } else {
-            this.applyAdaptiveSplitLayout(this.splitPct);
-          }
+          if (this.splitPct >= 95 || this.splitPct < 20) this.setSplitView(true, 45);
+          else this.applyAdaptiveSplitLayout(this.splitPct);
           this.renderCadModelLibraryUI();
         } else if (tab === 'characters') {
-          modelPane?.classList.add('hidden');
-          charPane?.classList.remove('hidden');
-          if (this.splitPct < 30 || this.splitPct >= 95) {
-            this.setSplitView(true, 45);
-          } else {
-            this.applyAdaptiveSplitLayout(this.splitPct);
-          }
+          if (this.splitPct < 30 || this.splitPct >= 95) this.setSplitView(true, 45);
+          else this.applyAdaptiveSplitLayout(this.splitPct);
           this.charSelector.setVisible(true);
+        } else if (tab === 'camera') {
+          this.charSelector.setVisible(false);
+          if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 42);
+          else this.applyAdaptiveSplitLayout(this.splitPct);
+          this.renderCameraDirectorUI();
         } else {
-          modelPane?.classList.add('hidden');
-          charPane?.classList.add('hidden');
           this.charSelector.setVisible(false);
           this.applyAdaptiveSplitLayout(this.splitPct);
         }
       });
+    });
+
+    // Camera Director Settings, Spline Path Plotter & Camera Zones Controls!
+    bindRange('slCamDirLens', 'valCamDirLens', (v) => `${Math.round(v)} mm`, (v) => {
+      this.setArchitecturalLens(Math.round(v));
+    });
+    bindRange('slCamDirDist', 'valCamDirDist', (v) => `${v.toFixed(2)} m`, (v) => {
+      this.charController.followDistance = v;
+    });
+    bindRange('slCamDirSmooth', 'valCamDirSmooth', (v) => v.toFixed(1), (v) => {
+      this.charController.cameraDamping = v;
+    });
+    bindRange('slCamDirWalkSpd', 'valCamDirWalkSpd', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.charController.walkSpeedMultiplier = v;
+    });
+    bindRange('slCamDirShoulder', 'valCamDirShoulder', (v) => `${v.toFixed(2)} m`, (v) => {
+      this.charController.shoulderOffsetAbs = v;
+    });
+    bindRange('slCamDirDur', 'valCamDirDur', (v) => `${Math.round(v)} s`, (v) => {
+      this.camDirector.durationSec = Math.round(v);
+    });
+    (document.getElementById('togCamDirCutout') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.charController.cameraCutoutEnabled = (e.target as HTMLInputElement).checked;
+    });
+    (document.getElementById('togCamDirHelpers') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.camDirector.showHelpersInEdit = (e.target as HTMLInputElement).checked;
+      this.camDirector.setHelpersVisible(!this.gameViewActive);
+    });
+    (document.getElementById('togCamDirLoop') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.camDirector.loopSpline = (e.target as HTMLInputElement).checked;
+      this.camDirector.rebuildVisuals();
+    });
+
+    document.getElementById('btnCamDirAddView')?.addEventListener('click', () => {
+      const cam = this.scene.activeCamera || this.orbitCam;
+      const pos = cam.position.clone();
+      const look =
+        cam === this.orbitCam
+          ? this.orbitCam.target.clone()
+          : (cam as FreeCamera).getTarget
+          ? (cam as FreeCamera).getTarget().clone()
+          : pos.add(new Vector3(0, 0, -4));
+      const lens = parseInt((document.getElementById('slCamDirLens') as HTMLInputElement | null)?.value || '24', 10);
+      const wp = this.camDirector.addWaypoint(pos, look, lens);
+      this.renderCameraDirectorUI();
+      this.toast(`🎥 Captured ${wp.label} (${this.camDirector.waypoints.length} total on spline)`);
+    });
+    document.getElementById('btnCamDirPlotMode')?.addEventListener('click', () => {
+      this.setCamDirPlotMode(this.camDirPlotMode === 'waypoint' ? 'none' : 'waypoint');
+    });
+    document.getElementById('btnCamDirClearPath')?.addEventListener('click', () => {
+      this.camDirector.clearWaypoints();
+      this.renderCameraDirectorUI();
+      this.toast('Cleared all Camera Spline waypoints');
+    });
+    document.getElementById('btnCamDirPlaySpline')?.addEventListener('click', () => {
+      if (this.camDirector.isPlayingSpline) {
+        this.camDirector.stopSpline();
+      } else {
+        this.startSplineTourInGameView();
+      }
+    });
+    document.getElementById('btnCamDirAddZone')?.addEventListener('click', () => {
+      const center = this.charController.active
+        ? this.charController.position.clone()
+        : this.orbitCam.target.clone();
+      const lens = parseInt((document.getElementById('slCamDirLens') as HTMLInputElement | null)?.value || '24', 10);
+      const z = this.camDirector.addZone(center, 4.5, lens, this.charController.followDistance);
+      this.renderCameraDirectorUI();
+      this.toast(`🎯 Added ${z.label} at target (${lens}mm lens)`);
+    });
+    document.getElementById('btnCamDirPlotZone')?.addEventListener('click', () => {
+      this.setCamDirPlotMode(this.camDirPlotMode === 'zone' ? 'none' : 'zone');
     });
 
     // Dynamic Volumetric Sky & Clouds Controls (Synced with HDRI & Sun!)

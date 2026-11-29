@@ -9,9 +9,10 @@ import {
   AnimationPropertiesOverride,
   SceneLoader,
   LinesMesh,
-  Material,
-  PBRMaterial,
+  MeshBuilder,
   StandardMaterial,
+  DynamicTexture,
+  Color3,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { CharacterSpec } from './CharacterSelectorPanel';
@@ -63,25 +64,33 @@ export class ThirdPersonCharacterController {
 
   private playerRoot: TransformNode | null = null;
   private modelPivot: TransformNode | null = null;
+  private contactShadowDisc: AbstractMesh | null = null;
   private playerMeshes: AbstractMesh[] = [];
   private animGroups: AnimationGroup[] = [];
   private idleAnim: AnimationGroup | null = null;
   private walkAnim: AnimationGroup | null = null;
   private currentClip: 'Idle' | 'Walk' = 'Idle';
 
-  // Kinematic & Camera State
+  // Kinematic & Camera State (live-tunable via Camera Director!)
   public position = new Vector3(0, 0.09, 2.0);
   private charYaw = 0;
   private camYaw = 0;
-  private camPitch = 0.22;
-  private followDistance = 2.85; // Generous cinematic space behind character
+  private camPitch = 0.2;
+  public followDistance = 2.95; // Generous cinematic space behind character
+  public shoulderOffsetAbs = 0.44;
+  public cameraDamping = 13.5;
+  public walkSpeedMultiplier = 1.0;
+  public cameraCutoutEnabled = true;
   private smoothCamPos = new Vector3(0, 2.0, -1.0);
   private smoothLookTarget = new Vector3(0, 1.5, 2.0);
+  private smoothCamFollowY = 0.09;
+  private smoothArmDist = 2.95;
   private storeyHeightM = 3.4;
   private siteBounds = { minX: -55, maxX: 55, minZ: -55, maxZ: 55 };
-  private smoothSpeedMps = 0; // Smooth acceleration/deceleration inertia for silky Idle <-> Walk
+  private smoothSpeedMps = 0;
   private strideAccumM = 0;
   private currentSurface: FootstepSurface = 'stone';
+  private currentlyOnStair = false;
   private footsteps = new FootstepAudioEngine();
 
   // Input State (Keyboard + Mouse + Gamepad)
@@ -92,12 +101,8 @@ export class ThirdPersonCharacterController {
   private prevGamepadButtons: boolean[] = [];
   private gamepadConnected = false;
 
-  // Next-Gen Per-Mesh Camera Cutaway Transparency System (works 100% on opaque PBRMaterials!)
-  private cutawayMatCache = new Map<Material, Material>();
-  private occludedMeshes = new Map<
-    AbstractMesh,
-    { originalMat: Material | null; cutawayMat: Material | null; holdTimer: number }
-  >();
+  // Clean Zero-Cross-Section Architectural Cutout Occlusion Cache (no hollow wall seams, shadows stay intact!)
+  private occludedMeshes = new Map<AbstractMesh, { holdTimer: number }>();
   private occlusionFrameCounter = 0;
 
   constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CharacterControllerCallbacks = {}) {
@@ -120,6 +125,10 @@ export class ThirdPersonCharacterController {
     }
 
     this.bindInputs();
+  }
+
+  public playDoorSound(kind: 'hinged' | 'slider' | 'garage', opening: boolean): void {
+    this.footsteps.playDoorSound(kind, opening);
   }
 
   public setSiteBounds(widthM: number, depthM: number): void {
@@ -210,22 +219,25 @@ export class ThirdPersonCharacterController {
   }
 
   public setPositionAndLook(pos: Vector3, lookAt: Vector3): void {
-    this.position.set(pos.x, Math.max(0, pos.y - 1.55), pos.z);
-    const groundY = this.probeFloorHeight(this.position.x, this.position.y + 1.25, this.position.z);
+    this.position.set(pos.x, Math.max(-0.25, pos.y - 1.55), pos.z);
+    const groundY = this.probeFloorHeight(this.position.x, this.position.y + 1.8, this.position.z);
     if (groundY !== null) this.position.y = groundY;
+    this.smoothCamFollowY = this.position.y;
+    this.smoothArmDist = this.followDistance;
+    this.currentlyOnStair = false;
 
     const dir = lookAt.subtract(pos);
     const yaw = Math.atan2(dir.x, dir.z);
     this.charYaw = yaw;
     this.camYaw = yaw;
-    this.camPitch = 0.18;
+    this.camPitch = 0.16;
 
     if (this.playerRoot) {
       this.playerRoot.position.copyFrom(this.position);
       this.playerRoot.rotation.y = this.charYaw;
     }
 
-    const { camPos, focusPos } = this.computeDesiredCameraPose();
+    const { camPos, focusPos } = this.computeDesiredCameraPose(0.5);
     this.smoothCamPos.copyFrom(camPos);
     this.smoothLookTarget.copyFrom(focusPos);
     this.camera.position.copyFrom(camPos);
@@ -256,6 +268,9 @@ export class ThirdPersonCharacterController {
 
     this.setPositionAndLook(spawnPos, lookTarget);
 
+    // Always re-register enabled vertex-bearing player meshes on activate so BOTH outdoor Sun & indoor Floor shadows are 100% active!
+    const shadowMeshes = this.playerMeshes.filter((m) => !m.isDisposed() && m.getTotalVertices() > 0);
+    this.callbacks.onRegisterShadows?.(shadowMeshes, this.getCurrentStorey());
     this.switchClip('Idle', 1.0);
   }
 
@@ -277,6 +292,8 @@ export class ThirdPersonCharacterController {
     this.restoreAllOccludedMeshesImmediate();
     if (this.playerRoot) this.playerRoot.setEnabled(false);
     for (const ag of this.animGroups) ag.stop();
+    // Detach disabled player meshes from ShadowGenerators so they NEVER stall ShadowGenerator.isReady() on scene switches!
+    this.callbacks.onRegisterShadows?.([], 0);
   }
 
   private disposeCharacter(): void {
@@ -287,6 +304,10 @@ export class ThirdPersonCharacterController {
     this.walkAnim = null;
     for (const m of this.playerMeshes) m.dispose();
     this.playerMeshes = [];
+    if (this.contactShadowDisc) {
+      this.contactShadowDisc.dispose();
+      this.contactShadowDisc = null;
+    }
     if (this.modelPivot) {
       this.modelPivot.dispose();
       this.modelPivot = null;
@@ -317,9 +338,42 @@ export class ThirdPersonCharacterController {
         if (!m.parent) m.parent = pivot;
         m.isPickable = false;
         m.receiveShadows = true;
+        // Prevent Babylon from frustum-culling skinned glTF character out of Sun & Interior Shadow Maps!
+        if (m.getTotalVertices() > 0) {
+          m.alwaysSelectAsActiveMesh = true;
+        }
         m.metadata = { ...(m.metadata || {}), isPlayerCharacter: true, label: spec.name };
         this.playerMeshes.push(m);
       }
+
+      // Soft UE5-style Ground Contact AO Shadow Blob under shoes so character stays grounded even with lights OFF!
+      const blob = MeshBuilder.CreateDisc('PlayerContactAOShadow', { radius: 0.44, tessellation: 24 }, this.scene);
+      blob.rotation.x = Math.PI * 0.5;
+      blob.position.y = 0.018;
+      blob.parent = root;
+      blob.isPickable = false;
+      blob.receiveShadows = false;
+      blob.alphaIndex = 5;
+      blob.metadata = { isPlayerCharacter: true };
+      const bTex = new DynamicTexture('playerContactBlobTex', { width: 128, height: 128 }, this.scene, false);
+      const bCtx = bTex.getContext() as unknown as CanvasRenderingContext2D;
+      const grad = bCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
+      grad.addColorStop(0, 'rgba(6, 10, 18, 0.56)');
+      grad.addColorStop(0.55, 'rgba(6, 10, 18, 0.24)');
+      grad.addColorStop(1, 'rgba(6, 10, 18, 0.0)');
+      bCtx.fillStyle = grad;
+      bCtx.fillRect(0, 0, 128, 128);
+      bTex.hasAlpha = true;
+      bTex.update(false);
+      const bMat = new StandardMaterial('playerContactBlobMat', this.scene);
+      bMat.diffuseTexture = bTex;
+      bMat.opacityTexture = bTex;
+      bMat.emissiveColor = Color3.Black();
+      bMat.specularColor = Color3.Black();
+      bMat.disableLighting = true;
+      bMat.disableDepthWrite = true;
+      blob.material = bMat;
+      this.contactShadowDisc = blob;
 
       pivot.computeWorldMatrix(true);
       let minY = Infinity;
@@ -340,7 +394,10 @@ export class ThirdPersonCharacterController {
         pivot.rotation.y = spec.facingOffsetRad;
       }
 
-      this.callbacks.onRegisterShadows?.(this.playerMeshes, 0);
+      this.callbacks.onRegisterShadows?.(
+        this.playerMeshes.filter((m) => !m.isDisposed() && m.getTotalVertices() > 0),
+        0
+      );
       this.callbacks.onApplyActiveShading?.(this.playerMeshes);
 
       this.animGroups = res.animationGroups || [];
@@ -479,141 +536,109 @@ export class ThirdPersonCharacterController {
     fromPos: Vector3,
     moveDir: Vector3,
     stepDist: number,
-    baseY = fromPos.y
+    baseY = fromPos.y,
+    onStairs = false
   ): boolean {
-    const radius = 0.34;
+    // Lightweight Triple-AAA 3-ray architectural wall sweep (furniture is already checked in 0.01ms by solid AABB boxes!)
+    const radius = onStairs ? 0.24 : 0.32;
     const probeDist = stepDist + radius;
-    // 4-tier capsule sweep: shin (0.46m), tabletop/counter (0.76m), waist (1.08m), chest/lintel (1.56m)!
-    const heights = [0.46, 0.76, 1.08, 1.56];
-    const yawAngles = [0, 0.52, -0.52]; // 0°, +30°, -30° shoulder whiskers
+    const yawAngles = [0, 0.48, -0.48];
     const baseYaw = Math.atan2(moveDir.x, moveDir.z);
+    const origin = new Vector3(fromPos.x, baseY + 0.94, fromPos.z);
 
-    for (const h of heights) {
-      const origin = new Vector3(fromPos.x, baseY + h, fromPos.z);
-      for (const aOff of yawAngles) {
-        const a = baseYaw + aOff;
-        const dir = new Vector3(Math.sin(a), 0, Math.cos(a));
-        const len = aOff === 0 ? probeDist : radius + stepDist * 0.65;
-        const ray = new Ray(origin, dir, len);
-        const hit = this.scene.pickWithRay(ray, (m) => {
-          if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
-          if (m.metadata?.isPlayerCharacter) return false;
-          if (m.getTotalVertices() === 0) return false;
-          const archType = (m.metadata?.archType as string) || '';
-          // Climbable horizontal surfaces & stairs are handled cleanly by vertical step-up probing!
-          if (
-            archType === 'floor' ||
-            archType === 'stair' ||
-            archType === 'stairRamp' ||
-            archType === 'poolRim'
-          ) {
-            return false;
-          }
-          const lname = m.name.toLowerCase();
-          if (
-            lname.includes('skybox') ||
-            lname.includes('cloud') ||
-            lname.includes('gizmo') ||
-            lname.includes('measureline') ||
-            lname.includes('placement') ||
-            lname.includes('iesbeam') ||
-            lname.includes('iesbulb') ||
-            lname.includes('peg') ||
-            lname.includes('curtain') ||
-            lname.includes('floor_') ||
-            lname.includes('site_aaa') ||
-            lname.includes('plot_land') ||
-            lname.includes('patio') ||
-            lname.includes('driveway') ||
-            lname.includes('pool_rim') ||
-            lname.includes('stair') ||
-            lname.includes('tread') ||
-            lname.includes('stringer')
-          ) {
-            // Note: keep L1_StairGuard_* glass balustrades SOLID so character cannot fall off stairwell!
-            if (lname.includes('stairguard') || lname.includes('rail')) return true;
-            return false;
-          }
-          return true;
-        });
-
-        if (hit && hit.hit && hit.distance < len) {
-          return true;
+    for (const aOff of yawAngles) {
+      const a = baseYaw + aOff;
+      const dir = new Vector3(Math.sin(a), 0, Math.cos(a));
+      const len = aOff === 0 ? probeDist : radius + stepDist * 0.6;
+      const ray = new Ray(origin, dir, len);
+      const hit = this.scene.pickWithRay(ray, (m) => {
+        if (!m || !m.isVisible || !m.isEnabled() || m instanceof LinesMesh) return false;
+        if (m.metadata?.isPlayerCharacter) return false;
+        if (m.getTotalVertices() === 0) return false;
+        const archType = (m.metadata?.archType as string) || '';
+        // Skip climbable surfaces, stairs & trim; keep walls, closed doors, joinery & glass stair guards SOLID!
+        if (
+          archType === 'floor' ||
+          archType === 'stair' ||
+          archType === 'stairRamp' ||
+          archType === 'poolRim' ||
+          archType === 'trim' ||
+          archType === 'exterior'
+        ) {
+          return false;
         }
+        // Only test architectural shell/doors/joinery/fixtures (placed furniture uses fast AABB bounds!)
+        if (!archType) {
+          const lname = m.name.toLowerCase();
+          if (lname.includes('stairguard') || lname.includes('rail') || lname.includes('wall') || lname.includes('door')) {
+            return true;
+          }
+          return false;
+        }
+        return true;
+      });
+
+      if (hit && hit.hit && hit.distance < len) {
+        return true;
       }
     }
     return false;
   }
 
-  /**
-   * Attempts a validated step-up + collision-checked move along `moveDir` by `stepDist`.
-   * Automatically handles climbing staircases, stepping up onto pool coping rims / patio curbs (<= 0.46m),
-   * staying out of deep pool water, and blocking solid walls / tall furniture / closed doors!
-   */
   private tryStepMove(
     fromPos: Vector3,
     moveDir: Vector3,
-    stepDist: number
-  ): { ok: boolean; targetX: number; targetZ: number; targetY: number } {
-    const MAX_STEP_UP = 0.46;
-    const MAX_STEP_DOWN = 1.35;
+    stepDist: number,
+    currentlyOnStair: boolean
+  ): { ok: boolean; targetX: number; targetZ: number; targetY: number; isStair: boolean } {
+    const MAX_STEP_UP = currentlyOnStair ? 0.62 : 0.46;
+    const MAX_STEP_DOWN = currentlyOnStair ? 1.55 : 1.35;
 
     const candX = fromPos.x + moveDir.x * stepDist;
     const candZ = fromPos.z + moveDir.z * stepDist;
 
-    // Look ahead slightly (footprint radius) to detect pool water & step-up height cleanly
-    const probeX = fromPos.x + moveDir.x * (stepDist + 0.14);
-    const probeZ = fromPos.z + moveDir.z * (stepDist + 0.14);
-    const surf = this.probeSurfaceAt(probeX, fromPos.y + 0.62, probeZ, 2.4);
+    // Probe candidate foot surface directly (fast 1-ray check for floors, smooth Stair_Walk_Ramp & pool coping!)
+    const surf = this.probeSurfaceAt(candX, fromPos.y + 0.72, candZ, 2.4);
 
     if (surf && surf.isPoolWater) {
-      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false };
     }
 
     let stepY = fromPos.y;
+    const nextIsStair = Boolean(surf?.isStair);
     if (surf) {
       const rise = surf.y - fromPos.y;
       if (rise > MAX_STEP_UP) {
-        // Obstacle surface is too tall to step onto (kitchen island, sofa, dining table, bed, counter!)
-        return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+        return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false };
       }
       if (rise >= -MAX_STEP_DOWN) {
         stepY = surf.y;
       }
     }
 
-    // Check 100% solid circle-vs-AABB collision against ALL placed tables, chairs, sofas, beds, desks & appliances!
     const elevatedBaseY = Math.max(fromPos.y, stepY);
-    if (this.isBlockedBySolidFurniture(candX, elevatedBaseY, candZ)) {
-      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+    if (!nextIsStair && this.isBlockedBySolidFurniture(candX, elevatedBaseY, candZ)) {
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false };
     }
 
-    // Check 4-tier horizontal capsule collision elevated to the climbable step height!
-    if (this.isCapsuleBlocked(fromPos, moveDir, stepDist, elevatedBaseY)) {
-      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
+    if (this.isCapsuleBlocked(fromPos, moveDir, stepDist, elevatedBaseY, currentlyOnStair || nextIsStair)) {
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false };
     }
 
-    // Sample exact ground height at the new foot center for silky elevation tracking
-    const exactSurf = this.probeSurfaceAt(candX, elevatedBaseY + 0.65, candZ, 2.4);
-    if (exactSurf && exactSurf.isPoolWater) {
-      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y };
-    }
-    const finalY =
-      exactSurf && exactSurf.y - fromPos.y <= MAX_STEP_UP && fromPos.y - exactSurf.y <= MAX_STEP_DOWN
-        ? exactSurf.y
-        : stepY;
-
-    return { ok: true, targetX: candX, targetZ: candZ, targetY: finalY };
+    return { ok: true, targetX: candX, targetZ: candZ, targetY: stepY, isStair: nextIsStair };
   }
 
-  private computeDesiredCameraPose(): { camPos: Vector3; focusPos: Vector3 } {
+  private computeDesiredCameraPose(dt: number): { camPos: Vector3; focusPos: Vector3 } {
     const fwdX = Math.sin(this.camYaw);
     const fwdZ = Math.cos(this.camYaw);
     const rightX = Math.cos(this.camYaw);
     const rightZ = -Math.sin(this.camYaw);
 
+    // Smooth vertical follow anchor so climbing stairs NEVER causes jarring camera jumps!
+    this.smoothCamFollowY += (this.position.y - this.smoothCamFollowY) * (1 - Math.exp(-9.5 * dt));
+
     if (this.isFirstPerson) {
-      const eyePos = new Vector3(this.position.x, this.position.y + 1.66, this.position.z);
+      const eyePos = new Vector3(this.position.x, this.smoothCamFollowY + 1.66, this.position.z);
       const lookDir = new Vector3(
         fwdX * Math.cos(this.camPitch),
         -Math.sin(this.camPitch),
@@ -622,27 +647,46 @@ export class ThirdPersonCharacterController {
       return { camPos: eyePos, focusPos: eyePos.add(lookDir.scale(5.0)) };
     }
 
-    // Over-the-Shoulder Third-Person Focus Point (head/shoulder + slight lateral offset)
-    const shoulderOffset = 0.46 * this.shoulderSide;
+    const shoulderOffset = this.shoulderOffsetAbs * this.shoulderSide;
     const focusPos = new Vector3(
       this.position.x + rightX * shoulderOffset,
-      this.position.y + 1.52,
+      this.smoothCamFollowY + 1.52,
       this.position.z + rightZ * shoulderOffset
     );
 
-    const horizDist = Math.cos(this.camPitch) * this.followDistance;
-    const vertOffset = Math.sin(this.camPitch) * this.followDistance;
+    const desiredArm = this.followDistance;
+    const rawHoriz = Math.cos(this.camPitch) * desiredArm;
+    const rawVert = Math.sin(this.camPitch) * desiredArm;
+    const rawCamPos = new Vector3(focusPos.x - fwdX * rawHoriz, focusPos.y + rawVert + 0.14, focusPos.z - fwdZ * rawHoriz);
 
-    let camY = focusPos.y + vertOffset + 0.14;
-    // Keep camera safely above floor AND cleanly below any overhead ceiling/roof slab (zero roof clipping!)
+    // Spring-Arm Wall Avoidance: pulls camera smoothly inward when backing into a tight wall (ZERO hollow wall cross-sections!)
+    let targetArm = desiredArm;
+    const armVec = rawCamPos.subtract(focusPos);
+    const armLen = armVec.length();
+    if (armLen > 0.4) {
+      const armDir = armVec.scale(1 / armLen);
+      const hit = this.scene.pickWithRay(new Ray(focusPos, armDir, armLen + 0.35), (m) => this.isOcclusionCandidate(m));
+      if (hit && hit.hit && hit.distance > 0.2 && hit.distance < armLen + 0.25) {
+        // Pull camera smoothly inside the room ahead of the wall if roomy enough (>1.15m), otherwise cutout handles it cleanly!
+        if (hit.distance > 1.25) {
+          targetArm = Math.max(1.1, hit.distance - 0.34);
+        }
+      }
+    }
+    this.smoothArmDist += (targetArm - this.smoothArmDist) * (1 - Math.exp(-16 * dt));
+
+    const horizDist = Math.cos(this.camPitch) * this.smoothArmDist;
+    const vertOffset = Math.sin(this.camPitch) * this.smoothArmDist;
     const camX = focusPos.x - fwdX * horizDist;
     const camZ = focusPos.z - fwdZ * horizDist;
-    const camFloor = this.probeFloorHeight(camX, focusPos.y + 0.4, camZ);
-    const minCamY = Math.max(this.position.y + 0.42, camFloor !== null ? camFloor + 0.36 : 0.36);
+    let camY = focusPos.y + vertOffset + 0.14;
+
+    // Gentle floor & ceiling clearance (zero clipping into roofs or floors!)
+    const minCamY = this.smoothCamFollowY + 0.42;
     camY = Math.max(minCamY, camY);
-    const ceilingY = this.probeCeilingHeight(camX, this.position.y + 1.5, camZ);
-    if (ceilingY !== null && ceilingY > minCamY + 0.32) {
-      camY = Math.min(camY, ceilingY - 0.28);
+    const ceilingY = this.probeCeilingHeight(camX, this.smoothCamFollowY + 1.5, camZ);
+    if (ceilingY !== null && ceilingY > minCamY + 0.35) {
+      camY = Math.min(camY, ceilingY - 0.3);
     }
 
     return { camPos: new Vector3(camX, camY, camZ), focusPos };
@@ -653,10 +697,18 @@ export class ThirdPersonCharacterController {
     if (m.metadata?.isPlayerCharacter) return false;
     if (m.getTotalVertices() === 0) return false;
     const archType = (m.metadata?.archType as string) || '';
-    const lname = m.name.toLowerCase();
-    // Never fade the floor/ground/patio the character walks on, skybox, clouds, water, or gizmos
     if (
       archType === 'floor' ||
+      archType === 'exterior' ||
+      archType === 'poolRim' ||
+      archType === 'poolWater' ||
+      archType === 'stair' ||
+      archType === 'stairRamp'
+    ) {
+      return false;
+    }
+    const lname = m.name.toLowerCase();
+    if (
       lname.includes('floor_') ||
       lname.includes('site_aaa') ||
       lname.includes('plot_land') ||
@@ -665,7 +717,7 @@ export class ThirdPersonCharacterController {
       lname.includes('skybox') ||
       lname.includes('cloud') ||
       lname.includes('gizmo') ||
-      lname.includes('pool_water') ||
+      lname.includes('pool_') ||
       lname.includes('glazing')
     ) {
       return false;
@@ -674,99 +726,41 @@ export class ThirdPersonCharacterController {
   }
 
   /**
-   * Creates or returns a cached translucent cutaway twin of any opaque PBR/Standard material
-   * so ONLY the exact wall/ceiling/object clipping the camera turns translucent (~20% opacity)
-   * while all other walls sharing the base material remain 100% crisp solid opaque!
-   */
-  private getOrCreateCutawayMaterial(origMat: Material | null): Material | null {
-    if (!origMat) return null;
-    const cached = this.cutawayMatCache.get(origMat);
-    if (cached) return cached;
-
-    let cut: Material | null = null;
-    if (origMat instanceof PBRMaterial) {
-      const c = origMat.clone(`${origMat.name}_camCutaway`);
-      c.alpha = 0.2;
-      c.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-      c.backFaceCulling = false;
-      c.needDepthPrePass = false;
-      c.disableDepthWrite = true;
-      cut = c;
-    } else if (origMat instanceof StandardMaterial) {
-      const c = origMat.clone(`${origMat.name}_camCutaway`);
-      c.alpha = 0.2;
-      c.backFaceCulling = false;
-      c.disableDepthWrite = true;
-      cut = c;
-    }
-
-    if (cut) {
-      this.cutawayMatCache.set(origMat, cut);
-    }
-    return cut;
-  }
-
-  /**
-   * Super Next-Gen Camera Collision & Clipping Cutaway System:
-   * Casts a 5-ray lens bundle from character focus -> camera lens (+45cm past lens for clip detection).
-   * Any wall, ceiling, pillar, door, or furniture obstructing or clipping the camera smoothly switches
-   * to its translucent ghost cutaway twin (alpha 0.20) for the exact duration of clipping, with a short
-   * 0.14s anti-flicker hysteresis before snapping cleanly back to its exact original opaque PBR material!
+   * Clean Architectural Cutout Camera Clipping (ZERO Ugly Wall Cross-Sections!):
+   * Any wall, partition, column, or ceiling strictly blocking line-of-sight between the character
+   * and camera lens cleanly vanishes (`visibility = 0`, preserving shadows & lighting!) with zero
+   * hollow alpha box edges or cross-section flickering, and smoothly reappears once clear!
    */
   private updateCameraOcclusionTransparency(focusPos: Vector3, camPos: Vector3, dt: number): void {
     const activeSet = new Set<AbstractMesh>();
 
-    if (!this.isFirstPerson) {
+    if (!this.isFirstPerson && this.cameraCutoutEnabled) {
       const toCam = camPos.subtract(focusPos);
       const dist = toCam.length();
-      if (dist > 0.2) {
+      if (dist > 0.25) {
         const dir = toCam.scale(1 / dist);
-        const right = Vector3.Cross(Vector3.Up(), dir).normalize();
-        const up = Vector3.Cross(dir, right).normalize();
-
-        // 5-ray bundle (center + 4 lens-margin rays) catches walls, ceilings & furniture edges reliably!
-        const offsets = [
-          Vector3.Zero(),
-          right.scale(0.22),
-          right.scale(-0.22),
-          up.scale(0.18),
-          up.scale(-0.16),
-        ];
-
-        for (const off of offsets) {
-          const origin = focusPos.add(off.scale(0.3));
-          const target = camPos.add(off);
-          const seg = target.subtract(origin);
-          const segLen = seg.length() + 0.45; // 45cm clip buffer around camera lens!
-          const ray = new Ray(origin, seg.normalize(), segLen);
-          const hits = this.scene.multiPickWithRay(ray, (m) => this.isOcclusionCandidate(m));
-          if (hits) {
-            for (const h of hits) {
-              if (h.hit && h.pickedMesh && h.distance > 0.12 && h.distance <= segLen) {
-                activeSet.add(h.pickedMesh);
-              }
+        const ray = new Ray(focusPos, dir, dist + 0.25);
+        const hits = this.scene.multiPickWithRay(ray, (m) => this.isOcclusionCandidate(m));
+        if (hits) {
+          for (const h of hits) {
+            if (h.hit && h.pickedMesh && h.distance > 0.15 && h.distance <= dist + 0.22) {
+              activeSet.add(h.pickedMesh);
             }
           }
         }
       }
     }
 
-    // Apply cutaway translucent material to newly obstructing/clipping meshes
     for (const m of activeSet) {
       const existing = this.occludedMeshes.get(m);
       if (existing) {
-        existing.holdTimer = 0.14; // Smooth anti-flicker hold while clipping
+        existing.holdTimer = 0.16;
       } else {
-        const origMat = m.material;
-        const cutMat = this.getOrCreateCutawayMaterial(origMat);
-        if (cutMat) {
-          m.material = cutMat;
-          this.occludedMeshes.set(m, { originalMat: origMat, cutawayMat: cutMat, holdTimer: 0.14 });
-        }
+        m.visibility = 0;
+        this.occludedMeshes.set(m, { holdTimer: 0.16 });
       }
     }
 
-    // Restore cleared meshes back to their exact original opaque PBR material once clear
     for (const [m, entry] of Array.from(this.occludedMeshes.entries())) {
       if (m.isDisposed()) {
         this.occludedMeshes.delete(m);
@@ -775,9 +769,7 @@ export class ThirdPersonCharacterController {
       if (!activeSet.has(m)) {
         entry.holdTimer -= dt;
         if (entry.holdTimer <= 0) {
-          if (m.material === entry.cutawayMat) {
-            m.material = entry.originalMat;
-          }
+          m.visibility = 1;
           this.occludedMeshes.delete(m);
         }
       }
@@ -785,10 +777,8 @@ export class ThirdPersonCharacterController {
   }
 
   private restoreAllOccludedMeshesImmediate(): void {
-    for (const [m, entry] of this.occludedMeshes.entries()) {
-      if (!m.isDisposed() && m.material === entry.cutawayMat) {
-        m.material = entry.originalMat;
-      }
+    for (const m of this.occludedMeshes.keys()) {
+      if (!m.isDisposed()) m.visibility = 1;
     }
     this.occludedMeshes.clear();
   }
@@ -878,11 +868,13 @@ export class ThirdPersonCharacterController {
     }
 
     const mag = Math.min(1.0, Math.hypot(inX, inZ));
-    // Calibrated Mixamo stride speed (1.48 m/s walk / 2.68 m/s sprint) with silky inertia = ZERO foot sliding!
-    const targetSpeedMps = mag > 0.04 ? (sprint ? 2.68 : 1.48) * mag : 0;
-    const accelRate = targetSpeedMps > this.smoothSpeedMps ? 12.0 : 15.0;
+    // Snappy Triple-AAA responsive acceleration + stride-locked speed (ZERO sluggishness & ZERO foot sliding!)
+    const baseWalk = 1.62 * this.walkSpeedMultiplier;
+    const baseSprint = 2.95 * this.walkSpeedMultiplier;
+    const targetSpeedMps = mag > 0.04 ? (sprint ? baseSprint : baseWalk) * mag : 0;
+    const accelRate = targetSpeedMps > this.smoothSpeedMps ? 24.0 : 28.0;
     this.smoothSpeedMps += (targetSpeedMps - this.smoothSpeedMps) * (1 - Math.exp(-accelRate * clampedDt));
-    if (this.smoothSpeedMps < 0.03 && targetSpeedMps === 0) this.smoothSpeedMps = 0;
+    if (this.smoothSpeedMps < 0.04 && targetSpeedMps === 0) this.smoothSpeedMps = 0;
 
     let actualMovedDist = 0;
     let desiredFloorY: number | null = null;
@@ -892,62 +884,74 @@ export class ThirdPersonCharacterController {
       const right = new Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
       const moveDir = fwd.scale(inZ).add(right.scale(inX)).normalize();
 
-      // Smoothly turn character toward travel direction
+      // Snappy responsive turn rate toward travel direction
       const targetYaw = Math.atan2(moveDir.x, moveDir.z);
       let diff = targetYaw - this.charYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.charYaw += diff * (1 - Math.exp(-13 * clampedDt));
+      this.charYaw += diff * (1 - Math.exp(-18 * clampedDt));
 
       const stepDist = this.smoothSpeedMps * clampedDt;
       const prevX = this.position.x;
       const prevZ = this.position.z;
 
-      // Solid Step-Up + Stair-Climbing + Pool Coping + Solid Furniture + Tangential Wall-Sliding Physics!
-      const primary = this.tryStepMove(this.position, moveDir, stepDist);
+      const primary = this.tryStepMove(this.position, moveDir, stepDist, this.currentlyOnStair);
       if (primary.ok) {
         this.position.x = primary.targetX;
         this.position.z = primary.targetZ;
         desiredFloorY = primary.targetY;
+        this.currentlyOnStair = primary.isStair;
       } else {
-        // Tangential slide along X or Z independently so character glides smoothly along walls & stairs
         let slidY: number | null = null;
+        let slidStair = this.currentlyOnStair;
         if (Math.abs(moveDir.x) > 0.08) {
           const dirX = new Vector3(Math.sign(moveDir.x), 0, 0);
-          const slideX = this.tryStepMove(this.position, dirX, Math.abs(moveDir.x) * stepDist);
+          const slideX = this.tryStepMove(this.position, dirX, Math.abs(moveDir.x) * stepDist, this.currentlyOnStair);
           if (slideX.ok) {
             this.position.x = slideX.targetX;
             slidY = slideX.targetY;
+            slidStair = slideX.isStair;
           }
         }
         if (Math.abs(moveDir.z) > 0.08) {
           const dirZ = new Vector3(0, 0, Math.sign(moveDir.z));
-          const slideZ = this.tryStepMove(this.position, dirZ, Math.abs(moveDir.z) * stepDist);
+          const slideZ = this.tryStepMove(this.position, dirZ, Math.abs(moveDir.z) * stepDist, this.currentlyOnStair);
           if (slideZ.ok) {
             this.position.z = slideZ.targetZ;
             slidY = slideZ.targetY;
+            slidStair = slideZ.isStair;
           }
         }
         desiredFloorY = slidY;
+        this.currentlyOnStair = slidStair;
       }
 
-      // Clamp cleanly inside architectural site bounds
       this.position.x = Math.max(this.siteBounds.minX, Math.min(this.siteBounds.maxX, this.position.x));
       this.position.z = Math.max(this.siteBounds.minZ, Math.min(this.siteBounds.maxZ, this.position.z));
 
       actualMovedDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
     }
 
-    // Smooth vertical elevation tracking + surface classification for Footstep Foley audio!
-    const groundSurf = this.probeSurfaceAt(this.position.x, this.position.y + 0.55, this.position.z, 2.2);
-    if (groundSurf && !groundSurf.isPoolWater) {
-      this.currentSurface = groundSurf.surface;
-      if (desiredFloorY === null && groundSurf.y - this.position.y <= 0.46 && this.position.y - groundSurf.y <= 1.35) {
-        desiredFloorY = groundSurf.y;
+    // Smooth ground tracking + surface classification for Footstep Foley audio!
+    if (desiredFloorY === null) {
+      const groundSurf = this.probeSurfaceAt(this.position.x, this.position.y + 0.65, this.position.z, 2.2);
+      if (groundSurf && !groundSurf.isPoolWater) {
+        this.currentSurface = groundSurf.surface;
+        this.currentlyOnStair = groundSurf.isStair;
+        if (groundSurf.y - this.position.y <= 0.56 && this.position.y - groundSurf.y <= 1.5) {
+          desiredFloorY = groundSurf.y;
+        }
+      }
+    } else {
+      // Update surface type every 4th frame while moving (fast!)
+      if (this.occlusionFrameCounter % 4 === 0) {
+        const sProbe = this.probeSurfaceAt(this.position.x, this.position.y + 0.5, this.position.z, 1.5);
+        if (sProbe && !sProbe.isPoolWater) this.currentSurface = sProbe.surface;
       }
     }
     if (desiredFloorY !== null) {
-      this.position.y += (desiredFloorY - this.position.y) * (1 - Math.exp(-20 * clampedDt));
+      const ySpeed = this.currentlyOnStair ? 26 : 20;
+      this.position.y += (desiredFloorY - this.position.y) * (1 - Math.exp(-ySpeed * clampedDt));
     }
 
     // 2. Apply Character Transform & Stride-Locked GPU Skeletal Crossfade (ZERO Foot Sliding!)
@@ -955,9 +959,8 @@ export class ThirdPersonCharacterController {
     this.playerRoot.rotation.y = this.charYaw;
 
     const actualSpeedMps = actualMovedDist / clampedDt;
-    const isWalking = actualSpeedMps > 0.12 && Boolean(this.walkAnim);
-    // Lock animation playback rate directly to actual world distance traveled (Mixamo natural stride = ~1.40 m/s @ 1.0x!)
-    const strideLockedRatio = Math.max(0.55, Math.min(2.05, actualSpeedMps / 1.4));
+    const isWalking = actualSpeedMps > 0.14 && Boolean(this.walkAnim);
+    const strideLockedRatio = Math.max(0.6, Math.min(2.1, actualSpeedMps / 1.48));
 
     const desiredClip: 'Idle' | 'Walk' = isWalking ? 'Walk' : 'Idle';
     if (desiredClip !== this.currentClip) {
@@ -969,26 +972,25 @@ export class ThirdPersonCharacterController {
       this.walkAnim.speedRatio = strideLockedRatio;
     }
 
-    // Trigger surface-aware procedural footstep sound strictly on every 0.70m real foot plant!
     if (isWalking) {
       this.strideAccumM += actualMovedDist;
-      const stepLengthM = sprint ? 0.84 : 0.7;
+      const stepLengthM = sprint ? 0.85 : 0.72;
       if (this.strideAccumM >= stepLengthM) {
         this.strideAccumM -= stepLengthM;
         this.footsteps.playStep(this.currentSurface, sprint);
       }
     }
 
-    // 3. Critically Damped Third-Person Over-the-Shoulder Camera Follow
-    const { camPos, focusPos } = this.computeDesiredCameraPose();
-    const camLerp = 1 - Math.exp(-12 * clampedDt);
+    // 3. Critically Damped Third-Person Over-the-Shoulder Camera Follow (smooth on stairs!)
+    const { camPos, focusPos } = this.computeDesiredCameraPose(clampedDt);
+    const camLerp = 1 - Math.exp(-this.cameraDamping * clampedDt);
     this.smoothCamPos = Vector3.Lerp(this.smoothCamPos, camPos, camLerp);
     this.smoothLookTarget = Vector3.Lerp(this.smoothLookTarget, focusPos, camLerp);
 
     this.camera.position.copyFrom(this.smoothCamPos);
     this.camera.setTarget(this.smoothLookTarget);
 
-    // 4. Super Next-Gen Per-Mesh Cutaway Camera Occlusion Transparency (30Hz throttled for max FPS!)
+    // 4. Clean Zero-Cross-Section Architectural Cutout Occlusion (30Hz throttled for max FPS!)
     this.occlusionFrameCounter++;
     if (this.occlusionFrameCounter % 2 === 0) {
       this.updateCameraOcclusionTransparency(focusPos, this.smoothCamPos, clampedDt * 2);

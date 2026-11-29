@@ -606,6 +606,7 @@ export class AssetMaterialManager {
         mat.emissiveColor = Color3.FromHexString(emissive);
         mat.emissiveIntensity = eInt;
       }
+      mat.maxSimultaneousLights = 5;
       return mat;
     };
 
@@ -1058,14 +1059,23 @@ export class AssetMaterialManager {
       brace.rotation.z = 0.62;
       register(brace, bronzeMat);
 
-      // Tensioned Octagonal Architectural Cream-Linen Canopy + Vent Cap!
+      // Tensioned Octagonal Architectural Cream-Linen Canopy + Solid Inner Shell + Vent Cap (100% visible from every angle!)
       const canopy = MeshBuilder.CreateCylinder(
         'umb_canopy',
-        { height: 0.44, diameterTop: 0.35, diameterBottom: 3.15, tessellation: 8 },
+        { height: 0.44, diameterTop: 0.35, diameterBottom: 3.15, tessellation: 8, hasRings: true, sideOrientation: Mesh.DOUBLESIDE },
         this.scene
       );
       canopy.position.set(0, 2.52, 0);
       register(canopy, canvasMat);
+
+      const canopyRim = MeshBuilder.CreateTorus(
+        'umb_canopy_rim',
+        { diameter: 3.12, thickness: 0.045, tessellation: 8 },
+        this.scene
+      );
+      canopyRim.position.set(0, 2.31, 0);
+      canopyRim.rotation.y = Math.PI / 8;
+      register(canopyRim, canvasMat);
 
       const ventCap = MeshBuilder.CreateCylinder(
         'umb_vent',

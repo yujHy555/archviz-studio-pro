@@ -40,11 +40,11 @@
     "thumb": "/assets/hdri/clear_highveld_2k.png"
   },
   {
-    "id": "archviz_studio_2k",
-    "sourceId": "studio_small_09",
-    "name": "Archviz Softbox Studio (2K)",
-    "mood": "Studio",
-    "url": "/assets/hdri/archviz_studio_2k.hdr",
-    "thumb": "/assets/hdri/archviz_studio_2k.png"
+    "id": "karoo_mountains_2k",
+    "sourceId": "goegap",
+    "name": "Karoo Mountains (2K)",
+    "mood": "Karoo Sun",
+    "url": "/assets/hdri/karoo_mountains_2k.hdr",
+    "thumb": "/assets/hdri/karoo_mountains_2k.png"
   }
 ]

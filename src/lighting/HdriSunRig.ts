@@ -112,7 +112,39 @@ export class HdriSunRig {
     this.hemiLight.groundColor = new Color3(0.28, 0.25, 0.21);
 
     this.shadowGen = this.createShadowGenerator(this.shadowResolution);
+    this.ensurePersistentInteriorShadowRig();
     this.updateSunAndHdri();
+  }
+
+  private ensurePersistentInteriorShadowRig(): { storey: number; light: DirectionalLight; sg: ShadowGenerator } {
+    if (this.interiorShadowRigs.length > 0) return this.interiorShadowRigs[0];
+    const light = new DirectionalLight(
+      'InteriorKeyShadow_Persistent',
+      new Vector3(-0.26, -0.93, -0.25).normalize(),
+      this.scene
+    );
+    light.diffuse = new Color3(1.0, 0.96, 0.91);
+    light.specular = new Color3(0.88, 0.85, 0.8);
+    light.intensity = 2.15;
+    light.shadowMinZ = 1;
+    light.shadowMaxZ = 34;
+    light.autoCalcShadowZBounds = true;
+    light.shadowOrthoScale = 0.14;
+    light.includedOnlyMeshes = [];
+
+    const sg = new ShadowGenerator(1536, light);
+    sg.usePercentageCloserFiltering = true;
+    sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    sg.bias = 0.0005;
+    sg.normalBias = 0.014;
+    // Keep transparencyShadow OFF so 65-bone skinned Mixamo characters & ALL furniture cast 100% instant, rock-solid shadows!
+    sg.transparencyShadow = false;
+    sg.enableSoftTransparentShadow = false;
+    sg.setDarkness(this.shadowDarkness);
+
+    const rig = { storey: 0, light, sg };
+    this.interiorShadowRigs.push(rig);
+    return rig;
   }
 
   private createShadowGenerator(res: number): ShadowGenerator {
@@ -124,8 +156,9 @@ export class HdriSunRig {
     sg.contactHardeningLightSizeUVRatio = 0.035;
     sg.bias = this.shadowBias;
     sg.normalBias = 0.015;
-    sg.transparencyShadow = true; // Cast crisp lacy leaf-cutout shadows from alpha foliage!
-    sg.enableSoftTransparentShadow = true;
+    // Keep transparencyShadow OFF so skinned glTF characters NEVER stall ShadowGenerator.isReady() or hide receiveShadows meshes!
+    sg.transparencyShadow = false;
+    sg.enableSoftTransparentShadow = false;
     sg.setDarkness(this.shadowDarkness);
     return sg;
   }
@@ -138,6 +171,12 @@ export class HdriSunRig {
     this.shadowGen = this.createShadowGenerator(resolution);
     for (const m of casters) {
       this.shadowGen.addShadowCaster(m, false);
+    }
+    // Always preserve active, enabled 3rd-person player character shadows across shadow rebuilds!
+    for (const pm of this.playerShadowMeshes) {
+      if (pm && !pm.isDisposed() && pm.isEnabled() && pm.getTotalVertices() > 0) {
+        this.shadowGen.addShadowCaster(pm, false);
+      }
     }
     this.onShadowGeneratorRebuilt?.(this.shadowGen);
   }
@@ -172,7 +211,7 @@ export class HdriSunRig {
     ) {
       return true;
     }
-    if (m.material?.name === 'archvizGhostPreviewMat') return true;
+    if (m.material?.name === 'archvizGhostPreviewMat' || m.material?.name === 'archStudioNextGenWaterShader') return true;
     return false;
   }
 
@@ -674,6 +713,7 @@ export class HdriSunRig {
 
   private cachedArchMeshes: AbstractMesh[] = [];
   private cachedPlacedGroups: Array<{ storey: number; meshes: AbstractMesh[] }> = [];
+  private playerShadowMeshes: AbstractMesh[] = [];
   private cachedDesign: BlueprintDesign | null = null;
   public activeShadowStorey = 0;
 
@@ -688,7 +728,7 @@ export class HdriSunRig {
     }
   }
 
-  /** Places sunLight, hemiLight, and the active interiorShadowRig at the very front of scene.lights. */
+  /** Places sunLight, hemiLight, and the active interiorShadowRig at the very front of scene.lights & mesh._lightSources. */
   private prioritizeShadowLights(): void {
     const priority: Array<DirectionalLight | HemisphericLight> = [
       this.sunLight,
@@ -699,39 +739,46 @@ export class HdriSunRig {
     this.scene.lights.length = 0;
     for (const l of priority) this.scene.lights.push(l);
     for (const l of rest) this.scene.lights.push(l);
+    // Critical: resync Babylon's per-mesh lightSources cache so InteriorKeyShadow_Persistent is ALWAYS index #2 (never cut off!)
+    for (const m of this.scene.meshes) {
+      if (!m || m.isDisposed()) continue;
+      (m as unknown as { _resyncLightSources?: () => void })._resyncLightSources?.();
+    }
   }
 
   public syncInteriorLightsForBlueprint(design: BlueprintDesign): void {
     for (const l of this.interiorLights) l.dispose();
     this.interiorLights = [];
 
-    // Use 1 warm ambient ceiling bounce PointLight per storey (max 2 active) so WebGL2 texture units NEVER overflow!
-    const storeyCenters = new Map<number, { x: number; z: number; count: number; ceil: number }>();
-    for (const room of design.rooms) {
-      const s = room.storey ?? 0;
-      const cur = storeyCenters.get(s) || { x: 0, z: 0, count: 0, ceil: 3.1 };
-      cur.x += room.x;
-      cur.z += room.z;
-      cur.ceil = Math.max(cur.ceil, room.ceilingHeightM);
-      cur.count++;
-      storeyCenters.set(s, cur);
+    if (design.isEmptyPlot || design.rooms.length === 0) {
+      this.prioritizeShadowLights();
+      return;
     }
 
-    for (const [s, info] of storeyCenters.entries()) {
-      const baseY = s * design.storeyHeightM;
-      const pl = new PointLight(
-        `StoreyFillLight_L${s}`,
-        new Vector3(info.x / info.count, baseY + Math.max(2.4, info.ceil - 0.55), info.z / info.count),
-        this.scene
-      );
-      pl.diffuse = new Color3(1.0, 0.92, 0.8);
-      // Subtle warm bounce fill so interior floor shadows stay JUST as dark & crisp as exterior sun shadows!
-      const baseInt = 0.28;
-      pl.intensity = baseInt * this.interiorLumensScale;
-      pl.range = Math.max(design.widthM, design.depthM) * 1.1;
-      pl.metadata = { baseIntensity: baseInt, storey: s };
-      this.interiorLights.push(pl);
+    // Use 1 warm central architectural bounce fill PointLight (never 4 simultaneous PointLights!)
+    // so InteriorKeyShadow_Persistent + IES lights NEVER get crowded out of maxSimultaneousLights!
+    let cx = 0;
+    let cz = 0;
+    let maxCeil = 3.1;
+    for (const room of design.rooms) {
+      cx += room.x;
+      cz += room.z;
+      maxCeil = Math.max(maxCeil, room.ceilingHeightM);
     }
+    cx /= design.rooms.length;
+    cz /= design.rooms.length;
+
+    const pl = new PointLight(
+      'StoreyFillLight_Main',
+      new Vector3(cx, Math.max(2.6, (design.storeyCount * design.storeyHeightM) * 0.5), cz),
+      this.scene
+    );
+    pl.diffuse = new Color3(1.0, 0.93, 0.82);
+    const baseInt = 0.28;
+    pl.intensity = baseInt * this.interiorLumensScale;
+    pl.range = Math.max(design.widthM, design.depthM, design.storeyCount * design.storeyHeightM) * 1.4;
+    pl.metadata = { baseIntensity: baseInt, storey: 0 };
+    this.interiorLights.push(pl);
 
     this.prioritizeShadowLights();
   }
@@ -754,19 +801,27 @@ export class HdriSunRig {
     const s = Math.max(0, Math.min(maxStorey, targetStorey));
     this.activeShadowStorey = s;
 
-    for (const rig of this.interiorShadowRigs) {
-      rig.sg.dispose();
-      rig.light.dispose();
-    }
-    this.interiorShadowRigs = [];
+    // Reuse the ONE persistent InteriorKeyShadow_Persistent light + ShadowGenerator created in constructor!
+    const rig = this.ensurePersistentInteriorShadowRig();
+    rig.storey = s;
+    const { light, sg } = rig;
 
-    // Empty open plots are 100% sky-lit by sunLight — no interior key rig needed!
+    // Clear old caster list in place (zero GPU pipeline teardown!)
+    const shadowMap = sg.getShadowMap();
+    if (shadowMap && shadowMap.renderList) {
+      shadowMap.renderList.length = 0;
+    }
+
+    // Empty open plots are 100% sky-lit by sunLight — simply mute interior key without disposing!
     if (design.isEmptyPlot) {
+      light.setEnabled(false);
+      light.includedOnlyMeshes = [];
       this.prioritizeShadowLights();
       this.ensureSceneMaterialsLightLimit(5);
       return;
     }
 
+    light.setEnabled(true);
     let cx = 0;
     let cz = 0;
     if (design.rooms.length > 0) {
@@ -785,29 +840,9 @@ export class HdriSunRig {
     }
 
     const baseY = s * (design.storeyHeightM || 3.15);
-    const light = new DirectionalLight(
-      `InteriorKeyShadow_L${s}`,
-      new Vector3(-0.26, -0.93, -0.25).normalize(),
-      this.scene
-    );
-    light.position = new Vector3(cx + 3.4, baseY + 12.5, cz + 3.4);
-    light.diffuse = new Color3(1.0, 0.96, 0.91);
-    light.specular = new Color3(0.88, 0.85, 0.8);
+    light.position.set(cx + 3.4, baseY + 12.5, cz + 3.4);
     light.intensity = 2.15 * this.interiorLumensScale;
-    light.shadowMinZ = 1;
-    light.shadowMaxZ = 34;
-    light.autoCalcShadowZBounds = true;
-    light.shadowOrthoScale = 0.14;
     light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
-
-    const sg = new ShadowGenerator(1536, light);
-    sg.usePercentageCloserFiltering = true;
-    sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-    sg.bias = 0.00045;
-    sg.normalBias = 0.012;
-    sg.transparencyShadow = true;
-    sg.enableSoftTransparentShadow = true;
-    sg.setDarkness(this.shadowDarkness);
 
     const included: AbstractMesh[] = [];
     for (const m of archMeshes) {
@@ -820,6 +855,8 @@ export class HdriSunRig {
       if (
         archType === 'ceiling' ||
         archType === 'exterior' ||
+        archType === 'stairRamp' ||
+        archType === 'trim' ||
         lname.includes('patio') ||
         lname.includes('pool') ||
         lname.includes('driveway') ||
@@ -839,7 +876,7 @@ export class HdriSunRig {
         lname.includes('stair') ||
         lname.includes('door')
       ) {
-        sg.addShadowCaster(m, false);
+        if (m.getTotalVertices() > 0) sg.addShadowCaster(m, false);
       }
     }
 
@@ -849,16 +886,58 @@ export class HdriSunRig {
         if (!m || m.isDisposed()) continue;
         m.receiveShadows = true;
         included.push(m);
-        sg.addShadowCaster(m, false);
+        if (m.getTotalVertices() > 0) sg.addShadowCaster(m, false);
       }
     }
 
-    light.includedOnlyMeshes = included;
-    this.interiorShadowRigs.push({ storey: s, light, sg });
+    // ALWAYS keep ACTIVE, ENABLED, vertex-bearing 3rd-person character casting crisp shadows BOTH indoors AND outdoors!
+    for (const pm of this.playerShadowMeshes) {
+      if (!pm || pm.isDisposed() || !pm.isEnabled() || pm.getTotalVertices() <= 0) continue;
+      pm.receiveShadows = true;
+      pm.alwaysSelectAsActiveMesh = true;
+      included.push(pm);
+      sg.addShadowCaster(pm, false);
+      this.shadowGen.addShadowCaster(pm, false);
+    }
 
+    light.includedOnlyMeshes = included;
     this.prioritizeShadowLights();
     this.ensureSceneMaterialsLightLimit(5);
     this.applyContactAoVisuals();
+  }
+
+  /** Persistently registers (or clears when empty) the active 3D player character for crisp indoor & outdoor shadows! */
+  public setPlayerShadowMeshes(meshes: AbstractMesh[]): void {
+    const rig = this.interiorShadowRigs[0];
+    // Remove previous player meshes from BOTH shadow maps first so disabled meshes never stall ShadowGenerator.isReady()!
+    for (const old of this.playerShadowMeshes) {
+      if (!old) continue;
+      try {
+        this.shadowGen.removeShadowCaster(old, true);
+        if (rig) {
+          rig.sg.removeShadowCaster(old, true);
+          const idx = rig.light.includedOnlyMeshes.indexOf(old);
+          if (idx >= 0) rig.light.includedOnlyMeshes.splice(idx, 1);
+        }
+      } catch {
+        // ignore disposed
+      }
+    }
+
+    this.playerShadowMeshes = meshes.filter((m) => m && !m.isDisposed() && m.isEnabled() && m.getTotalVertices() > 0);
+    for (const m of this.playerShadowMeshes) {
+      m.receiveShadows = true;
+      m.alwaysSelectAsActiveMesh = true;
+      this.shadowGen.addShadowCaster(m, false);
+      if (rig) {
+        if (!rig.light.includedOnlyMeshes.includes(m)) {
+          rig.light.includedOnlyMeshes.push(m);
+        }
+        rig.sg.addShadowCaster(m, false);
+      }
+    }
+    this.prioritizeShadowLights();
+    this.ensureSceneMaterialsLightLimit(5);
   }
 
   /** Dynamically retargets the single crisp interior shadow rig whenever user switches/walks to another storey! */
@@ -911,11 +990,11 @@ export class HdriSunRig {
       this.selectHdriById('highveld_sunset_2k');
     } else if (preset === 'overcast') {
       this.timeHour = 12.0;
-      this.sunIntensityScale = 0.45;
-      this.skyExposure = 1.2;
-      this.colorTempK = 6200;
-      this.interiorLumensScale = 1.15;
-      this.selectHdriById('archviz_studio_2k');
+      this.sunIntensityScale = 0.82;
+      this.skyExposure = 1.15;
+      this.colorTempK = 5800;
+      this.interiorLumensScale = 1.05;
+      this.selectHdriById('karoo_mountains_2k');
     } else {
       this.timeHour = 20.0;
       this.sunIntensityScale = 0.1;

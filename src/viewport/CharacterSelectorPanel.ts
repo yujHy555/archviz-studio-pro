@@ -335,18 +335,25 @@ export class CharacterSelectorPanel {
 
     const key = new DirectionalLight('charStudioKey', new Vector3(-0.45, -0.78, 0.42).normalize(), scene);
     key.position = new Vector3(3.5, 5.2, -3.2);
-    key.intensity = 2.1;
+    key.intensity = 2.05;
     key.diffuse = new Color3(1.0, 0.96, 0.9);
+    // Lock shadow frustum & biases strictly so ZERO shadow-line flashing ever occurs while walking!
+    key.autoCalcShadowZBounds = false;
+    key.shadowMinZ = 1.2;
+    key.shadowMaxZ = 13.5;
+    key.shadowOrthoScale = 0.08;
 
     const rim = new DirectionalLight('charStudioRim', new Vector3(0.55, -0.35, -0.75).normalize(), scene);
     rim.position = new Vector3(-3.0, 3.2, 4.0);
-    rim.intensity = 1.05;
+    rim.intensity = 1.0;
     rim.diffuse = new Color3(0.55, 0.84, 1.0);
 
     this.shadowGen = new ShadowGenerator(1024, key);
     this.shadowGen.usePercentageCloserFiltering = true;
     this.shadowGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-    this.shadowGen.setDarkness(0.32);
+    this.shadowGen.bias = 0.0009;
+    this.shadowGen.normalBias = 0.028;
+    this.shadowGen.setDarkness(0.34);
 
     // Sleek Turntable Plinth + Glowing Cyan Accent Ring
     const ttRoot = new TransformNode('charTurntableRoot', scene);
@@ -380,7 +387,7 @@ export class CharacterSelectorPanel {
     ringMat.roughness = 0.2;
     ring.material = ringMat;
 
-    // Exact 1:1 Metric Architectural Floor Measurement Grid Texture (0.5m major grid + 0.1m ticks + radial distance rings!)
+    // Awesome Architectural Yellow PBR Floor with Exact 1m × 1m Calibration Measurement Squares!
     const floor = MeshBuilder.CreateGround(
       'studioBackdropFloor',
       { width: 14, height: 14, subdivisions: 2 },
@@ -392,11 +399,11 @@ export class CharacterSelectorPanel {
     const floorMat = new PBRMaterial('studioFloorMat', scene);
     floorMat.albedoTexture = gridTex;
     floorMat.albedoColor = Color3.White();
-    floorMat.emissiveTexture = gridTex;
-    floorMat.emissiveColor = new Color3(0.18, 0.42, 0.58);
-    floorMat.emissiveIntensity = 0.28;
-    floorMat.roughness = 0.62;
-    floorMat.metallic = 0.14;
+    floorMat.roughness = 0.36;
+    floorMat.metallic = 0.06;
+    floorMat.clearCoat.isEnabled = true;
+    floorMat.clearCoat.intensity = 0.28;
+    floorMat.clearCoat.roughness = 0.24;
     floor.material = floorMat;
 
     // Invisible Enclosing Studio Dome with Concentric Cyan Emission Rings (triggers every 30 seconds!)
@@ -434,25 +441,28 @@ export class CharacterSelectorPanel {
     pulseLight.range = 12;
     this.domePulseLight = pulseLight;
 
-    // Thin Translucent Electric-Blue Fresnel Hologram Drape Material (sweeps over character every 30s!)
+    // Crisp Controlled Blueprint-Theme Thin Blue Hologram Drape Material (subtle fine scanline grid + edge rim!)
+    const holoLineTex = this.createBlueprintHologramTexture(scene);
     const holoMat = new StandardMaterial('charBlueHologramDrapeMat', scene);
-    holoMat.diffuseColor = new Color3(0.05, 0.35, 0.65);
-    holoMat.emissiveColor = new Color3(0.18, 0.78, 1.0);
-    holoMat.specularColor = new Color3(0.4, 0.9, 1.0);
+    holoMat.diffuseColor = new Color3(0.02, 0.14, 0.28);
+    holoMat.emissiveTexture = holoLineTex;
+    holoMat.emissiveColor = new Color3(0.28, 0.84, 1.0);
+    holoMat.opacityTexture = holoLineTex;
+    holoMat.specularColor = Color3.Black();
     holoMat.alpha = 0;
-    holoMat.backFaceCulling = false;
+    holoMat.backFaceCulling = true;
     holoMat.disableDepthWrite = true;
     holoMat.alphaMode = Engine.ALPHA_ADD;
     holoMat.emissiveFresnelParameters = new FresnelParameters();
-    holoMat.emissiveFresnelParameters.bias = 0.14;
-    holoMat.emissiveFresnelParameters.power = 2.4;
-    holoMat.emissiveFresnelParameters.leftColor = new Color3(0.48, 0.94, 1.0);
-    holoMat.emissiveFresnelParameters.rightColor = new Color3(0.04, 0.24, 0.48);
+    holoMat.emissiveFresnelParameters.bias = 0.08;
+    holoMat.emissiveFresnelParameters.power = 3.6; // Tight, accurate edge-contour blueprint highlight!
+    holoMat.emissiveFresnelParameters.leftColor = new Color3(0.45, 0.92, 1.0);
+    holoMat.emissiveFresnelParameters.rightColor = new Color3(0.05, 0.26, 0.48);
     holoMat.opacityFresnelParameters = new FresnelParameters();
-    holoMat.opacityFresnelParameters.bias = 0.18;
-    holoMat.opacityFresnelParameters.power = 2.0;
+    holoMat.opacityFresnelParameters.bias = 0.12;
+    holoMat.opacityFresnelParameters.power = 3.0;
     holoMat.opacityFresnelParameters.leftColor = Color3.White();
-    holoMat.opacityFresnelParameters.rightColor = new Color3(0.16, 0.16, 0.16);
+    holoMat.opacityFresnelParameters.rightColor = new Color3(0.22, 0.22, 0.22);
     this.hologramMat = holoMat;
 
     let elapsed = 0;
@@ -485,16 +495,18 @@ export class CharacterSelectorPanel {
         this.domeShader.setFloat('uTime', elapsed);
       }
       if (this.domePulseLight) {
-        this.domePulseLight.intensity = ringInt * 1.45;
+        this.domePulseLight.intensity = ringInt * 0.95;
       }
 
-      // Thin blue hologram drape over the character (1.3s -> 5.4s of each 30s cycle)
+      // Subtle, controlled accurate blueprint hologram drape over the character (1.3s -> 5.4s of each 30s cycle)
       let holoAlpha = 0;
       if (t >= 1.3 && t <= 5.4) {
         const u = (t - 1.3) / 4.1;
         const env = Math.sin(u * Math.PI);
-        const shimmer = 0.85 + 0.15 * Math.sin(elapsed * 24.0);
-        holoAlpha = env * 0.36 * shimmer;
+        holoAlpha = env * 0.28;
+        if (this.hologramMat?.emissiveTexture instanceof DynamicTexture) {
+          this.hologramMat.emissiveTexture.vOffset = (elapsed * 0.22) % 1;
+        }
       }
       if (this.hologramMat) {
         this.hologramMat.alpha = holoAlpha;
@@ -521,6 +533,39 @@ export class CharacterSelectorPanel {
     void this.loadCharacterOnTurntable(this.selectedChar);
   }
 
+  private createBlueprintHologramTexture(scene: Scene): DynamicTexture {
+    const size = 256;
+    const tex = new DynamicTexture('charBlueprintHoloScanTex', { width: size, height: size }, scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, size, size);
+
+    // Subtle dark-blue base veil + razor-crisp thin horizontal & vertical blueprint measurement lines!
+    ctx.fillStyle = 'rgba(36, 175, 255, 0.16)';
+    ctx.fillRect(0, 0, size, size);
+
+    // Crisp 1px blueprint horizontal scanlines
+    ctx.fillStyle = 'rgba(135, 232, 255, 0.88)';
+    for (let y = 0; y < size; y += 16) {
+      ctx.fillRect(0, y, size, 1.5);
+    }
+    // Fine secondary micro-scanlines
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.38)';
+    for (let y = 8; y < size; y += 16) {
+      ctx.fillRect(0, y, size, 1);
+    }
+    // Thin crisp vertical CAD contour lines
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.55)';
+    for (let x = 0; x < size; x += 32) {
+      ctx.fillRect(x, 0, 1.2, size);
+    }
+
+    tex.hasAlpha = true;
+    tex.uScale = 5;
+    tex.vScale = 7;
+    tex.update(true);
+    return tex;
+  }
+
   private createMetricStudioGridTexture(scene: Scene, spanMeters: number): DynamicTexture {
     const size = 1024;
     const tex = new DynamicTexture('charStudioMetricGridTex', { width: size, height: size }, scene, true);
@@ -529,19 +574,32 @@ export class CharacterSelectorPanel {
     const cy = size * 0.5;
     const pxPerM = size / spanMeters;
 
-    // Deep slate studio backdrop with subtle radial spotlight falloff
-    const bg = ctx.createRadialGradient(cx, cy, pxPerM * 0.4, cx, cy, size * 0.52);
-    bg.addColorStop(0, '#131d2e');
-    bg.addColorStop(0.55, '#0d1522');
-    bg.addColorStop(1, '#070b13');
+    // Rich Architectural Calibration Yellow PBR Epoxy/Concrete Studio Floor (alternating subtle 1m × 1m squares!)
+    const bg = ctx.createRadialGradient(cx, cy, pxPerM * 0.4, cx, cy, size * 0.54);
+    bg.addColorStop(0, '#ecc12b');
+    bg.addColorStop(0.55, '#d6a419');
+    bg.addColorStop(0.85, '#8f6c12');
+    bg.addColorStop(1, '#181510');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size, size);
 
-    // 0.25m minor metric grid lines
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.09)';
+    // Subtle alternating tonal 1m × 1m calibration tiles for unmistakable metric block depth!
+    const halfSpan = Math.floor(spanMeters * 0.5);
+    for (let gx = -halfSpan; gx < halfSpan; gx++) {
+      for (let gz = -halfSpan; gz < halfSpan; gz++) {
+        if ((gx + gz) % 2 === 0) {
+          ctx.fillStyle = 'rgba(255, 250, 215, 0.08)';
+        } else {
+          ctx.fillStyle = 'rgba(24, 18, 6, 0.06)';
+        }
+        ctx.fillRect(cx + gx * pxPerM, cy + gz * pxPerM, pxPerM, pxPerM);
+      }
+    }
+
+    // 0.25m subtle sub-grid ticks
+    ctx.strokeStyle = 'rgba(24, 20, 12, 0.14)';
     ctx.lineWidth = 1;
-    const stepMinor = 0.25;
-    for (let m = -spanMeters * 0.5; m <= spanMeters * 0.5; m += stepMinor) {
+    for (let m = -spanMeters * 0.5; m <= spanMeters * 0.5; m += 0.25) {
       const p = cx + m * pxPerM;
       ctx.beginPath();
       ctx.moveTo(p, 0);
@@ -553,53 +611,70 @@ export class CharacterSelectorPanel {
       ctx.stroke();
     }
 
-    // 1.0m major architectural measurement grid lines
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
-    ctx.lineWidth = 1.6;
-    for (let m = -Math.floor(spanMeters * 0.5); m <= Math.floor(spanMeters * 0.5); m += 1) {
+    // Crisp 1.0m × 1.0m dark architectural measurement square lines + crisp white highlight hairlines
+    for (let m = -halfSpan; m <= halfSpan; m += 1) {
       const p = cx + m * pxPerM;
+      ctx.strokeStyle = 'rgba(20, 18, 12, 0.58)';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
       ctx.moveTo(p, 0);
       ctx.lineTo(p, size);
-      ctx.stroke();
-      ctx.beginPath();
       ctx.moveTo(0, p);
       ctx.lineTo(size, p);
       ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 252, 235, 0.35)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(p + 1.5, 0);
+      ctx.lineTo(p + 1.5, size);
+      ctx.moveTo(0, p + 1.5);
+      ctx.lineTo(size, p + 1.5);
+      ctx.stroke();
     }
 
-    // Primary X & Z studio datum crosshairs
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.52)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(cx, 0);
-    ctx.lineTo(cx, size);
-    ctx.moveTo(0, cy);
-    ctx.lineTo(size, cy);
-    ctx.stroke();
-
-    // Concentric radial calibration rings at 1.0m, 2.0m, 3.0m, 4.0m + exact metric labels!
-    ctx.font = 'bold 16px Inter, Segoe UI, sans-serif';
+    // Precision corner cross-ticks & "1m × 1m" architectural square badges around central studio blocks!
+    ctx.font = 'bold 13px Inter, Segoe UI, sans-serif';
     ctx.textAlign = 'center';
-    for (let rM = 1; rM <= 4; rM++) {
+    for (let gx = -3; gx <= 2; gx++) {
+      for (let gz = -3; gz <= 2; gz++) {
+        const bx = cx + gx * pxPerM;
+        const bz = cy + gz * pxPerM;
+        // Corner registration "+" crosshairs
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx - 7, bz);
+        ctx.lineTo(bx + 7, bz);
+        ctx.moveTo(bx, bz - 7);
+        ctx.lineTo(bx, bz + 7);
+        ctx.stroke();
+
+        // Crisp "1m × 1m" label in measurement squares surrounding the turntable
+        if (Math.abs(gx + 0.5) > 0.7 || Math.abs(gz + 0.5) > 0.7) {
+          ctx.fillStyle = 'rgba(20, 18, 12, 0.72)';
+          ctx.fillText('1m × 1m', bx + pxPerM * 0.5, bz + pxPerM * 0.54);
+        }
+      }
+    }
+
+    // Crisp hairline concentric radius calibration circles (1.0m, 2.0m, 3.0m)
+    for (let rM = 1; rM <= 3; rM++) {
       const rPx = rM * pxPerM;
-      ctx.strokeStyle = rM === 1 ? 'rgba(56, 189, 248, 0.55)' : 'rgba(56, 189, 248, 0.24)';
-      ctx.lineWidth = rM === 1 ? 2 : 1.3;
-      ctx.setLineDash(rM % 2 === 0 ? [8, 6] : []);
+      ctx.strokeStyle = rM === 1 ? 'rgba(15, 23, 42, 0.78)' : 'rgba(15, 23, 42, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 6]);
       ctx.beginPath();
       ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
-      ctx.fillText(`${rM}.0m`, cx + rPx - 24, cy - 8);
-      ctx.fillText(`${rM}.0m`, cx + 26, cy + rPx - 6);
     }
 
-    // Soft radial vignette mask at outer perimeter so floor blends invisibly into the studio horizon
-    const vig = ctx.createRadialGradient(cx, cy, size * 0.34, cx, cy, size * 0.5);
-    vig.addColorStop(0, 'rgba(11, 17, 29, 0)');
-    vig.addColorStop(1, 'rgba(14, 20, 32, 0.96)');
+    // Soft outer vignette so the yellow studio floor blends seamlessly into the dark studio backdrop!
+    const vig = ctx.createRadialGradient(cx, cy, size * 0.30, cx, cy, size * 0.5);
+    vig.addColorStop(0, 'rgba(14, 20, 32, 0)');
+    vig.addColorStop(0.75, 'rgba(14, 20, 32, 0.55)');
+    vig.addColorStop(1, 'rgba(14, 20, 32, 0.99)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, size, size);
 
@@ -634,25 +709,26 @@ export class CharacterSelectorPanel {
         vec3 d = normalize(vDir);
         if (d.y < -0.02) discard;
 
-        // Elevation angle 0 (horizon) -> 1 (zenith apex)
         float elev = clamp(d.y, 0.0, 1.0);
 
-        // 3 concentric luminous emission rings cascading smoothly from apex down to the studio floor
-        float sweep = 1.0 - uRingPhase * 1.15;
-        float r1 = exp(-pow((elev - (sweep + 0.18)) * 22.0, 2.0));
-        float r2 = exp(-pow((elev - (sweep + 0.02)) * 28.0, 2.0)) * 0.75;
-        float r3 = exp(-pow((elev - (sweep - 0.14)) * 34.0, 2.0)) * 0.45;
+        // Razor-thin crisp blueprint concentric emission circles sweeping smoothly down the invisible dome!
+        float sweep = 1.02 - uRingPhase * 1.12;
+        float r1 = exp(-pow((elev - (sweep + 0.16)) * 115.0, 2.0));
+        float r2 = exp(-pow((elev - (sweep + 0.04)) * 145.0, 2.0)) * 0.85;
+        float r3 = exp(-pow((elev - (sweep - 0.08)) * 165.0, 2.0)) * 0.65;
+        float r4 = exp(-pow((elev - (sweep - 0.20)) * 185.0, 2.0)) * 0.42;
 
-        // Subtle fine geometric meridian shimmer
+        // Crisp hairline architectural blueprint meridian lines (subtle only near active ring wave!)
         float azim = atan(d.z, d.x);
-        float fineGrid = 0.86 + 0.14 * sin(azim * 24.0 + uTime * 1.5);
+        float meridian = pow(max(0.0, cos(azim * 12.0)), 64.0) * 0.35;
+        float waveMask = exp(-pow((elev - sweep) * 4.5, 2.0));
 
-        float band = (r1 + r2 + r3) * fineGrid;
-        float horizonFade = smoothstep(-0.02, 0.12, elev);
-        float alpha = clamp(band * uRingIntensity * 0.42 * horizonFade, 0.0, 0.55);
-        if (alpha < 0.005) discard;
+        float lines = r1 + r2 + r3 + r4 + meridian * waveMask;
+        float horizonFade = smoothstep(-0.02, 0.10, elev);
+        float alpha = clamp(lines * uRingIntensity * 0.65 * horizonFade, 0.0, 0.78);
+        if (alpha < 0.006) discard;
 
-        vec3 col = mix(vec3(0.08, 0.56, 0.96), vec3(0.55, 0.94, 1.0), clamp(r1, 0.0, 1.0));
+        vec3 col = mix(vec3(0.14, 0.68, 1.0), vec3(0.75, 0.96, 1.0), clamp(r1 + r2 * 0.5, 0.0, 1.0));
         gl_FragColor = vec4(col, alpha);
       }
     `;

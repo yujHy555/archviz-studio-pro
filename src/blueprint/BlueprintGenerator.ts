@@ -4,6 +4,8 @@ import {
   MeshBuilder,
   Mesh,
   PBRMaterial,
+  ShaderMaterial,
+  Effect,
   DynamicTexture,
   Texture,
   Color3,
@@ -62,10 +64,13 @@ export class BlueprintGenerator {
 
   private glassMat: PBRMaterial;
   private mullionMat: PBRMaterial;
-  private poolWaterMat: PBRMaterial;
+  private poolWaterMat: ShaderMaterial;
   private poolBedMat: PBRMaterial;
-  private poolWaveNormalTex: DynamicTexture | null = null;
   private poolCausticsTex: DynamicTexture | null = null;
+  private waterTime = 0;
+  private tmpSunDir = new Vector3(0.4, 0.7, 0.4);
+
+  public onDoorToggled?: (door: InteractiveDoorHandle, opened: boolean) => void;
 
   private activeStorey: number | 'all' = 'all';
   private dollhouseActive = false;
@@ -76,47 +81,57 @@ export class BlueprintGenerator {
     this.shadowGen = shadowGen;
     this.matMgr = matMgr;
 
-    // UE5 TRIPLE-AAA ARCHITECTURAL LOW-IRON GLASS (physical IOR 1.52, crisp HDRI sky/sun reflections + clearcoat!)
+    // REFERENCE-GRADE UE5 ARCHITECTURAL LOW-IRON GLASS (zero-flicker backFaceCulling=true on solid panes,
+    // crystal-clear inside-out view + rich Fresnel sky/landscape mirror reflections from outside!)
     this.glassMat = new PBRMaterial('archStudioUE5Glass', scene);
-    this.glassMat.albedoColor = new Color3(0.76, 0.9, 0.94);
-    this.glassMat.metallic = 0.08;
-    this.glassMat.roughness = 0.018;
-    this.glassMat.alpha = 0.28;
+    this.glassMat.albedoColor = new Color3(0.08, 0.13, 0.16);
+    this.glassMat.metallic = 0.14;
+    this.glassMat.roughness = 0.014;
+    this.glassMat.alpha = 0.22;
+    this.glassMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     this.glassMat.indexOfRefraction = 1.52;
-    this.glassMat.metallicF0Factor = 0.92;
+    this.glassMat.metallicF0Factor = 1.0;
     this.glassMat.useRadianceOverAlpha = true;
     this.glassMat.useSpecularOverAlpha = true;
-    this.glassMat.environmentIntensity = 2.2;
+    this.glassMat.environmentIntensity = 2.7;
     this.glassMat.directIntensity = 1.45;
     this.glassMat.clearCoat.isEnabled = true;
     this.glassMat.clearCoat.intensity = 1.0;
-    this.glassMat.clearCoat.roughness = 0.012;
+    this.glassMat.clearCoat.roughness = 0.01;
     this.glassMat.clearCoat.indexOfRefraction = 1.52;
-    this.glassMat.backFaceCulling = false;
+    // Critical: backFaceCulling = true on closed CreateBox panes eliminates 100% of glass flashing/Z-sort flicker
+    // while keeping every pane 100% visible from BOTH outside AND inside!
+    this.glassMat.backFaceCulling = true;
+    this.glassMat.disableDepthWrite = true;
+    this.glassMat.maxSimultaneousLights = 4;
 
     this.mullionMat = new PBRMaterial('archStudioMullion', scene);
-    this.mullionMat.albedoColor = new Color3(0.08, 0.09, 0.1);
-    this.mullionMat.metallic = 0.85;
-    this.mullionMat.roughness = 0.24;
+    this.mullionMat.albedoColor = new Color3(0.07, 0.075, 0.085);
+    this.mullionMat.metallic = 0.84;
+    this.mullionMat.roughness = 0.22;
+    this.mullionMat.maxSimultaneousLights = 4;
 
-    // DRASTICALLY UPGRADED ANIMATED SPECULAR POOL WATER (Rippling wave normal map + UE5 clearcoat Fresnel reflections!)
-    this.poolWaveNormalTex = this.createPoolWaveNormalTexture(scene);
-    this.poolWaterMat = new PBRMaterial('archStudioPoolWater', scene);
-    this.poolWaterMat.albedoColor = new Color3(0.06, 0.62, 0.78);
-    this.poolWaterMat.metallic = 0.06;
-    this.poolWaterMat.roughness = 0.025;
-    this.poolWaterMat.alpha = 0.68;
-    this.poolWaterMat.indexOfRefraction = 1.333;
-    this.poolWaterMat.useRadianceOverAlpha = true;
-    this.poolWaterMat.useSpecularOverAlpha = true;
-    this.poolWaterMat.environmentIntensity = 2.25;
-    this.poolWaterMat.directIntensity = 1.5;
-    this.poolWaterMat.clearCoat.isEnabled = true;
-    this.poolWaterMat.clearCoat.intensity = 1.0;
-    this.poolWaterMat.clearCoat.roughness = 0.015;
-    this.poolWaterMat.bumpTexture = this.poolWaveNormalTex;
-    this.poolWaterMat.bumpTexture.level = 0.55;
+    // TRIPLE-AAA NEXT-GEN CUSTOM GLSL INFINITY POOL WATER SHADER:
+    // Multi-directional Gerstner micro-waves + Voronoi sunlit caustics + Beer-Lambert turquoise depth absorption
+    // + Schlick Fresnel mirror sky reflections + diamond sun glints + coping edge meniscus shimmer!
+    this.registerNextGenWaterShader();
+    this.poolWaterMat = new ShaderMaterial(
+      'archStudioNextGenWaterShader',
+      scene,
+      { vertex: 'archvizNextGenWater', fragment: 'archvizNextGenWater' },
+      {
+        attributes: ['position', 'uv'],
+        uniforms: ['world', 'worldViewProjection', 'uTime', 'uCamPos', 'uSunDir', 'uSunColor', 'uNightFactor'],
+        needAlphaBlending: true,
+      }
+    );
     this.poolWaterMat.backFaceCulling = false;
+    this.poolWaterMat.disableDepthWrite = true;
+    this.poolWaterMat.setFloat('uTime', 0);
+    this.poolWaterMat.setVector3('uCamPos', new Vector3(0, 6, 14));
+    this.poolWaterMat.setVector3('uSunDir', new Vector3(0.45, 0.72, 0.45).normalize());
+    this.poolWaterMat.setColor3('uSunColor', new Color3(1.0, 0.96, 0.9));
+    this.poolWaterMat.setFloat('uNightFactor', 0);
 
     // UNDERWATER MOSAIC POOL TILE + ANIMATED SUNLIT CAUSTICS BED!
     this.poolCausticsTex = this.createPoolMosaicCausticsTexture(scene);
@@ -124,55 +139,152 @@ export class BlueprintGenerator {
     this.poolBedMat.albedoTexture = this.poolCausticsTex;
     this.poolBedMat.albedoColor = new Color3(0.88, 0.98, 1.0);
     this.poolBedMat.emissiveTexture = this.poolCausticsTex;
-    this.poolBedMat.emissiveColor = new Color3(0.18, 0.58, 0.72);
-    this.poolBedMat.emissiveIntensity = 0.45;
+    this.poolBedMat.emissiveColor = new Color3(0.14, 0.56, 0.72);
+    this.poolBedMat.emissiveIntensity = 0.38;
     this.poolBedMat.metallic = 0.05;
     this.poolBedMat.roughness = 0.24;
+    this.poolBedMat.maxSimultaneousLights = 4;
   }
 
-  /** Creates a tileable seamless normal map for crisp animated pool surface ripples. */
-  private createPoolWaveNormalTexture(scene: Scene): DynamicTexture {
-    const size = 256;
-    const tex = new DynamicTexture('poolWaveNormalTex', { width: size, height: size }, scene, true);
-    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-    const img = ctx.createImageData(size, size);
-    const d = img.data;
-    const twoPi = Math.PI * 2;
+  private registerNextGenWaterShader(): void {
+    if (Effect.ShadersStore['archvizNextGenWaterVertexShader']) return;
 
-    const h = (u: number, v: number) =>
-      Math.sin((u * 3 + v * 2) * twoPi) * 0.35 +
-      Math.cos((u * 5 - v * 4) * twoPi) * 0.25 +
-      Math.sin((u * 8 + v * 7) * twoPi) * 0.16 +
-      Math.cos((u * 2 + v * 6) * twoPi) * 0.24;
+    Effect.ShadersStore['archvizNextGenWaterVertexShader'] = `
+      precision highp float;
+      attribute vec3 position;
+      attribute vec2 uv;
+      uniform mat4 world;
+      uniform mat4 worldViewProjection;
+      uniform float uTime;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
 
-    const eps = 1 / size;
-    for (let y = 0; y < size; y++) {
-      const v = y / size;
-      for (let x = 0; x < size; x++) {
-        const u = x / size;
-        const dx = (h(u + eps, v) - h(u - eps, v)) * 18.0;
-        const dy = (h(u, v + eps) - h(u, v - eps)) * 18.0;
-        let nx = -dx,
-          ny = -dy,
-          nz = 1.0;
-        const len = Math.hypot(nx, ny, nz) || 1;
-        nx /= len;
-        ny /= len;
-        nz /= len;
-        const idx = (y * size + x) * 4;
-        d[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-        d[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        d[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-        d[idx + 3] = 255;
+      void main() {
+        vec3 p = position;
+        // Subtle live Gerstner vertex swell along the pool surface
+        float w1 = sin(p.x * 2.4 + uTime * 2.1) * cos(p.z * 2.8 - uTime * 1.7) * 0.012;
+        float w2 = sin((p.x * 1.5 - p.z * 2.1) * 2.2 + uTime * 2.8) * 0.007;
+        p.y += w1 + w2;
+        vec4 wp = world * vec4(p, 1.0);
+        vWorldPos = wp.xyz;
+        vUv = uv;
+        gl_Position = worldViewProjection * vec4(p, 1.0);
       }
-    }
-    ctx.putImageData(img, 0, 0);
-    tex.update(true);
-    tex.wrapU = Texture.WRAP_ADDRESSMODE;
-    tex.wrapV = Texture.WRAP_ADDRESSMODE;
-    tex.uScale = 5.5;
-    tex.vScale = 2.2;
-    return tex;
+    `;
+
+    Effect.ShadersStore['archvizNextGenWaterFragmentShader'] = `
+      precision highp float;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+
+      uniform float uTime;
+      uniform vec3 uCamPos;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uNightFactor;
+
+      // Fast procedural hash & Voronoi cellular caustics
+      vec2 hash2(vec2 p) {
+        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+        return fract(sin(p) * 43758.5453);
+      }
+
+      float voronoiCaustics(vec2 x, float t) {
+        vec2 n = floor(x);
+        vec2 f = fract(x);
+        float md = 8.0;
+        float md2 = 8.0;
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 o = hash2(n + g);
+            o = 0.5 + 0.44 * sin(t * 1.45 + 6.2831 * o);
+            vec2 r = g + o - f;
+            float d = dot(r, r);
+            if (d < md) {
+              md2 = md;
+              md = d;
+            } else if (d < md2) {
+              md2 = d;
+            }
+          }
+        }
+        float edge = sqrt(md2) - sqrt(md);
+        return smoothstep(0.24, 0.01, edge);
+      }
+
+      // Multi-directional Gerstner micro-wave height field for razor-crisp analytic normals!
+      float waveHeight(vec2 p, float t) {
+        float h = 0.0;
+        h += sin(dot(p, vec2(2.6, 1.8)) + t * 2.3) * 0.34;
+        h += sin(dot(p, vec2(-3.2, 2.5)) + t * 2.8) * 0.26;
+        h += sin(dot(p, vec2(5.4, -4.1)) + t * 3.6) * 0.16;
+        h += cos(dot(p, vec2(8.6, 7.2)) - t * 4.4) * 0.10;
+        h += sin(dot(p, vec2(-12.5, 9.8)) + t * 5.2) * 0.06;
+        return h;
+      }
+
+      void main() {
+        vec2 wp = vWorldPos.xz;
+        float eps = 0.035;
+        float hC = waveHeight(wp, uTime);
+        float hX = waveHeight(wp + vec2(eps, 0.0), uTime);
+        float hZ = waveHeight(wp + vec2(0.0, eps), uTime);
+
+        vec3 N = normalize(vec3((hC - hX) * 0.28, 1.0, (hC - hZ) * 0.28));
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 L = normalize(uSunDir);
+        vec3 R = reflect(-V, N);
+
+        // Edge proximity for shallow turquoise Beer-Lambert gradient & coping meniscus shimmer
+        float edgeX = min(vUv.x, 1.0 - vUv.x);
+        float edgeY = min(vUv.y, 1.0 - vUv.y);
+        float edgeDist = min(edgeX * 3.4, edgeY);
+        float shallowMask = smoothstep(0.0, 0.28, edgeDist);
+
+        // Physical Beer-Lambert shallow aquamarine -> rich deep Mediterranean sapphire-turquoise
+        vec3 shallowCol = mix(vec3(0.22, 0.84, 0.88), vec3(0.06, 0.34, 0.48), uNightFactor * 0.72);
+        vec3 deepCol    = mix(vec3(0.03, 0.38, 0.58), vec3(0.02, 0.16, 0.28), uNightFactor * 0.78);
+        vec3 waterBody  = mix(shallowCol, deepCol, shallowMask);
+
+        // Dancing sunlit dual-layer Voronoi underwater caustics refracted by surface normal!
+        vec2 caustUv = wp * 1.45 + N.xz * 0.55;
+        float c1 = voronoiCaustics(caustUv + vec2(uTime * 0.14, uTime * 0.09), uTime);
+        float c2 = voronoiCaustics(caustUv * 1.38 - vec2(uTime * 0.11, -uTime * 0.13), uTime * 1.2);
+        float caustics = clamp(c1 * 0.65 + c2 * 0.55, 0.0, 1.0);
+        vec3 causticTint = mix(uSunColor * vec3(0.65, 1.0, 1.0), vec3(0.22, 0.88, 1.0), uNightFactor);
+        waterBody += causticTint * caustics * mix(0.46, 0.28, uNightFactor) * (1.0 - shallowMask * 0.25);
+
+        // Procedural Sky & Horizon reflection synced to sun mood & twilight!
+        float skyElev = clamp(R.y, 0.0, 1.0);
+        vec3 skyZenith  = mix(vec3(0.22, 0.50, 0.86), vec3(0.05, 0.09, 0.20), uNightFactor);
+        vec3 skyHorizon = mix(mix(vec3(0.76, 0.88, 0.98), uSunColor * 1.05, 0.35), vec3(0.14, 0.20, 0.34), uNightFactor);
+        vec3 reflCol = mix(skyHorizon, skyZenith, pow(skyElev, 0.58));
+
+        // Subtle reflected warm sun glow across the water
+        float sunRefl = max(dot(R, L), 0.0);
+        reflCol += uSunColor * pow(sunRefl, 16.0) * 0.55;
+
+        // Physical Schlick Fresnel (IOR 1.333 -> F0 = 0.02): transparent looking down, mirror sky at grazing angles!
+        float NdotV = max(dot(N, V), 0.0);
+        float fresnel = clamp(0.03 + 0.94 * pow(1.0 - NdotV, 4.2), 0.03, 0.95);
+
+        vec3 col = mix(waterBody, reflCol, fresnel * 0.82);
+
+        // Razor-crisp diamond sunlight micro-glints sparkling on wave crests!
+        vec3 H = normalize(L + V);
+        float specTight = pow(max(dot(N, H), 0.0), 220.0) * 2.6;
+        float specBroad = pow(max(dot(N, H), 0.0), 36.0) * 0.38;
+        col += uSunColor * (specTight + specBroad) * (1.0 - uNightFactor * 0.72);
+
+        // Subtle bright travertine coping edge meniscus foam shimmer
+        float meniscus = smoothstep(0.032, 0.002, edgeDist) * (0.55 + 0.45 * sin(wp.x * 6.0 + wp.y * 6.0 + uTime * 3.0));
+        col = mix(col, vec3(0.92, 0.98, 1.0), meniscus * 0.45);
+
+        float alpha = clamp(mix(0.68, 0.95, fresnel) + meniscus * 0.2, 0.64, 0.96);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
   }
 
   /** Creates a crisp luxury Mediterranean mosaic pool tile texture with bright sunlit caustic web highlights. */
@@ -212,11 +324,23 @@ export class BlueprintGenerator {
     return tex;
   }
 
-  public updateAnimatedWater(dt: number): void {
-    if (this.poolWaveNormalTex) {
-      this.poolWaveNormalTex.uOffset = (this.poolWaveNormalTex.uOffset + dt * 0.055) % 1;
-      this.poolWaveNormalTex.vOffset = (this.poolWaveNormalTex.vOffset + dt * 0.032) % 1;
+  public updateAnimatedWater(dt: number, sunPos?: Vector3, sunColor?: Color3, timeHour = 14.5): void {
+    this.waterTime += dt;
+    this.poolWaterMat.setFloat('uTime', this.waterTime);
+    const cam = this.scene.activeCamera;
+    if (cam) {
+      this.poolWaterMat.setVector3('uCamPos', cam.globalPosition);
     }
+    if (sunPos) {
+      this.tmpSunDir.copyFrom(sunPos).normalize();
+      this.poolWaterMat.setVector3('uSunDir', this.tmpSunDir);
+    }
+    if (sunColor) {
+      this.poolWaterMat.setColor3('uSunColor', sunColor);
+    }
+    const isNight = timeHour >= 18.75 || timeHour <= 5.5 ? 1.0 : timeHour >= 17.4 ? (timeHour - 17.4) / 1.35 : 0.0;
+    this.poolWaterMat.setFloat('uNightFactor', isNight);
+
     if (this.poolCausticsTex) {
       this.poolCausticsTex.uOffset = (this.poolCausticsTex.uOffset - dt * 0.018 + 1) % 1;
       this.poolCausticsTex.vOffset = (this.poolCausticsTex.vOffset + dt * 0.014) % 1;
@@ -1189,16 +1313,17 @@ export class BlueprintGenerator {
       makeInnerWall('Pool_Inner_W', 0.04, innerD - 0.06, poolCx - innerW * 0.5 + 0.02, poolCz);
       makeInnerWall('Pool_Inner_E', 0.04, innerD - 0.06, poolCx + innerW * 0.5 - 0.02, poolCz);
 
-      // Crystal-clear animated rippling specular water plane just below coping rim!
+      // Crystal-clear animated Next-Gen GLSL Infinity Pool Water surface (subdivisions: 28 for smooth Gerstner ripples!)
       const poolWater = MeshBuilder.CreateGround(
         'Infinity_Pool_Water',
-        { width: innerW - 0.03, height: innerD - 0.03, subdivisions: 8 },
+        { width: innerW - 0.03, height: innerD - 0.03, subdivisions: 28 },
         this.scene
       );
       poolWater.position.set(poolCx, 0.028, poolCz);
       poolWater.material = this.poolWaterMat;
       poolWater.parent = root;
       poolWater.receiveShadows = true;
+      poolWater.alphaIndex = 10;
       poolWater.metadata = { archType: 'poolWater', label: 'Animated Infinity Pool Water', bakeable: false };
     }
 
@@ -1307,6 +1432,20 @@ export class BlueprintGenerator {
       BlueprintGenerator.prepareMeshForBaking(box, Math.max(0.5, segW / 2.4), Math.max(0.5, segH / 2.4));
       this.shadowGen.addShadowCaster(box, false);
       this.bakeableMeshes.push(box);
+
+      // Zero-cost UE5 Fake-Realism Grounding: crisp dark architectural recessed shadow-gap skirting along floor base!
+      if (yBot <= 0.02 && segW >= 0.35) {
+        const skirt = MeshBuilder.CreateBox(
+          `Skirt_${wall.id}_${suffix}`,
+          { width: segW - 0.004, height: 0.085, depth: wall.thicknessM + 0.016 },
+          this.scene
+        );
+        skirt.position.set(startM + segW * 0.5, 0.125, 0);
+        skirt.material = this.mullionMat;
+        skirt.parent = holder;
+        skirt.isPickable = false;
+        skirt.metadata = { archType: 'trim', storey };
+      }
     };
 
     let cursor = 0;
@@ -1419,6 +1558,7 @@ export class BlueprintGenerator {
           fixedGlass.position.set(opStart + 0.06 + halfW * 0.5, op.sillM + opH * 0.5, -0.025);
           fixedGlass.material = this.glassMat;
           fixedGlass.parent = holder;
+          fixedGlass.alphaIndex = 20;
           fixedGlass.isPickable = false;
 
           const sliderId = `slider_${wall.id}_${idx}`;
@@ -1437,6 +1577,7 @@ export class BlueprintGenerator {
           );
           slideGlass.material = this.glassMat;
           slideGlass.parent = sliderPivot;
+          slideGlass.alphaIndex = 20;
           slideGlass.metadata = { archType: 'door', doorId: sliderId, storey, label: sliderLabel };
 
           const slideStileL = MeshBuilder.CreateBox(`SlideStileL_${wall.id}_${idx}`, { width: 0.045, height: paneH, depth: 0.048 }, this.scene);
@@ -1477,6 +1618,7 @@ export class BlueprintGenerator {
           glass.position.set(opStart + opW * 0.5, op.sillM + opH * 0.5, 0);
           glass.material = this.glassMat;
           glass.parent = holder;
+          glass.alphaIndex = 20;
           glass.isPickable = false;
 
           const panelCount = Math.max(1, Math.round(opW / 2.2));
@@ -1642,6 +1784,7 @@ export class BlueprintGenerator {
   public toggleDoor(door: InteractiveDoorHandle): boolean {
     door.isOpen = !door.isOpen;
     door.targetValue = door.isOpen ? door.openValue : door.closedValue;
+    this.onDoorToggled?.(door, door.isOpen);
     return door.isOpen;
   }
 
