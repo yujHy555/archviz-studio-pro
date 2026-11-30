@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Archviz Studio Pro — SketchUp (.skp) AAA PBR Importer",
     "author": "Archviz Studio Pro",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (4, 1, 0),
     "location": "File > Import > SketchUp AAA PBR (.skp)  |  View3D > Sidebar (N) > Archviz SKP",
     "description": "Directly imports SketchUp (.skp) files, auto-relinks textures, upgrades all materials to Triple-AAA Principled PBR node trees, sets up Archviz studio lighting, and sends scenes directly to Archviz Studio Pro.",
@@ -13,6 +13,7 @@ import sys
 import json
 import types
 import tempfile
+import subprocess
 import urllib.request
 import urllib.parse
 import bpy
@@ -23,15 +24,135 @@ from . import pbr_upgrader
 
 
 # ---------------------------------------------------------------------------
-# Bundled Native SketchUpAPI Loader (100% self-contained inside skp_core/)
+# Bundled Native SketchUpAPI Loader (Direct on Py3.11 + Auto Bridge on Py3.12/3.13+)
 # ---------------------------------------------------------------------------
 
 _DLL_DIR_HANDLE = None
 _SKP_MODULE = None
 
 
+def _has_matching_native_pyd() -> bool:
+    addon_dir = os.path.dirname(os.path.abspath(__file__))
+    skp_core_dir = os.path.join(addon_dir, "skp_core")
+    py_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    if not os.path.isdir(skp_core_dir):
+        return False
+    for fn in os.listdir(skp_core_dir):
+        low = fn.lower()
+        if low.startswith("sketchup.") and py_tag in low and low.endswith(".pyd"):
+            return True
+    return False
+
+
+def _find_py311_blender_exe(custom_path: str = "") -> str | None:
+    """Locate an installed Blender 4.1–5.0 (Python 3.11) executable for seamless SketchUpAPI bridging on Blender 5.1/5.2+."""
+    candidates = []
+    if custom_path and os.path.isfile(custom_path):
+        candidates.append(custom_path)
+
+    env_exe = os.environ.get("ARCHVIZ_SKP_BLENDER_EXE", "")
+    if env_exe and os.path.isfile(env_exe):
+        candidates.append(env_exe)
+
+    # Scan standard Windows Blender Foundation install directories (prefer newest Py3.11: 5.0 -> 4.4 -> 4.3 -> 4.2 -> 4.1)
+    bf_root = r"C:\Program Files\Blender Foundation"
+    for ver in ("Blender 5.0", "Blender 4.4", "Blender 4.3", "Blender 4.2", "Blender 4.1"):
+        exe = os.path.join(bf_root, ver, "blender.exe")
+        if os.path.isfile(exe):
+            candidates.append(exe)
+
+    # Also check sibling folders next to current Blender executable
+    cur_exe = bpy.app.binary_path
+    if cur_exe:
+        parent_root = os.path.dirname(os.path.dirname(cur_exe))
+        if os.path.isdir(parent_root):
+            for ver in ("Blender 5.0", "Blender 4.4", "Blender 4.3", "Blender 4.2", "Blender 4.1"):
+                exe = os.path.join(parent_root, ver, "blender.exe")
+                if os.path.isfile(exe) and exe not in candidates:
+                    candidates.append(exe)
+
+    return candidates[0] if candidates else None
+
+
+def _import_skp_via_py311_bridge(
+    context,
+    skp_filepath: str,
+    relink_textures: bool,
+    remove_skp_cameras: bool,
+    custom_helper_exe: str = "",
+):
+    """Decodes .skp via bundled SketchUpAPI.dll in a background Py3.11 Blender worker and appends cleanly into Blender 5.2+."""
+    helper_exe = _find_py311_blender_exe(custom_helper_exe)
+    if not helper_exe:
+        py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+        raise RuntimeError(
+            f"Blender {bpy.app.version_string} uses Python {py_ver}, while Trimble's SketchUpAPI binary is built for Python 3.11. "
+            f"Please keep Blender 5.0 (or 4.2–4.4) installed at C:\\Program Files\\Blender Foundation\\Blender 5.0\\blender.exe "
+            f"or set Helper Blender Path in the Archviz SKP panel."
+        )
+
+    addon_dir = os.path.dirname(os.path.abspath(__file__))
+    worker_py = os.path.join(addon_dir, "skp_bridge_worker.py")
+    if not os.path.isfile(worker_py):
+        raise RuntimeError(f"Bridge worker script missing: {worker_py}")
+
+    tmp_fd, tmp_blend = tempfile.mkstemp(suffix=".blend", prefix="archviz_skp_bridge_")
+    os.close(tmp_fd)
+    try:
+        cmd = [
+            helper_exe,
+            "--background",
+            "--factory-startup",
+            "--python",
+            worker_py,
+            "--",
+            skp_filepath,
+            tmp_blend,
+            "1" if relink_textures else "0",
+            "1" if remove_skp_cameras else "0",
+        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=240,
+            creationflags=creationflags,
+        )
+        if proc.returncode != 0 or not os.path.isfile(tmp_blend) or os.path.getsize(tmp_blend) < 1024:
+            tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+            raise RuntimeError(f"SketchUp bridge worker failed (exit {proc.returncode}): {tail}")
+
+        # Append all objects cleanly into a new Collection in the active Blender 5.2 scene!
+        base_name = os.path.splitext(os.path.basename(skp_filepath))[0]
+        target_col = bpy.data.collections.new(f"SKP_{base_name}")
+        context.scene.collection.children.link(target_col)
+
+        before_objs = set(bpy.data.objects)
+        before_mats = set(bpy.data.materials)
+
+        with bpy.data.libraries.load(tmp_blend, link=False) as (data_from, data_to):
+            data_to.objects = list(data_from.objects)
+
+        appended_objs = []
+        for obj in data_to.objects:
+            if obj is not None:
+                target_col.objects.link(obj)
+                appended_objs.append(obj)
+
+        new_objs = [o for o in bpy.data.objects if o not in before_objs] or appended_objs
+        new_mats = [m for m in bpy.data.materials if m not in before_mats]
+        return new_objs, new_mats
+    finally:
+        if os.path.exists(tmp_blend):
+            try:
+                os.remove(tmp_blend)
+            except Exception:
+                pass
+
+
 def _load_skp_core():
-    """Safely load the bundled official SketchUpAPI importer module."""
+    """Safely load the bundled official SketchUpAPI importer module (direct in-process on Python 3.11)."""
     global _DLL_DIR_HANDLE, _SKP_MODULE
     if _SKP_MODULE is not None:
         return _SKP_MODULE
@@ -229,6 +350,12 @@ class ArchvizSkpProps(bpy.types.PropertyGroup):
         description="Bake modifiers when sending/exporting to Archviz Studio Pro",
         default=True,
     )
+    helper_blender_exe: bpy.props.StringProperty(
+        name="Py3.11 Helper Blender",
+        description="Auto-detected Blender 5.0/4.x executable used automatically on Blender 5.1/5.2+ (Python 3.13)",
+        subtype="FILE_PATH",
+        default="",
+    )
     status_text: bpy.props.StringProperty(
         name="Status",
         default="Ready — Import any .SKP or upgrade materials to AAA PBR!",
@@ -294,49 +421,69 @@ class IMPORT_SCENE_OT_archviz_skp_aaa(bpy.types.Operator, ImportHelper):
             self.report({"ERROR"}, f"SketchUp file not found: {filepath}")
             return {"CANCELLED"}
 
-        try:
-            skp_mod = _load_skp_core()
-        except Exception as exc:
-            self.report({"ERROR"}, f"Could not load bundled SketchUpAPI: {exc}")
-            return {"CANCELLED"}
+        props = getattr(context.scene, "archviz_skp", None)
+        used_bridge = False
+        relinked = 0
 
-        before_objs = set(bpy.data.objects)
-        before_mats = set(bpy.data.materials)
+        if _has_matching_native_pyd():
+            try:
+                skp_mod = _load_skp_core()
+            except Exception as exc:
+                self.report({"ERROR"}, f"Could not load bundled SketchUpAPI: {exc}")
+                return {"CANCELLED"}
 
-        try:
-            importer = skp_mod.SceneImporter()
-            importer.set_filename(filepath)
-            ctx_proxy = _ContextProxy(context)
-            importer.load(
-                ctx_proxy,
-                filepath=filepath,
-                import_scene="",
-                scenes_as_camera=False,
-                import_camera=not self.remove_skp_cameras,
-                reuse_material=True,
-                dedub_only=False,
-                reuse_existing_groups=False,
-                max_instance=50,
-                dedub_type="VERTEX",
-            )
-        except Exception as exc:
-            self.report({"ERROR"}, f"SketchUp import failed: {exc}")
-            return {"CANCELLED"}
+            before_objs = set(bpy.data.objects)
+            before_mats = set(bpy.data.materials)
 
-        new_objs = [o for o in bpy.data.objects if o not in before_objs]
-        new_mats = [m for m in bpy.data.materials if m not in before_mats]
+            try:
+                importer = skp_mod.SceneImporter()
+                importer.set_filename(filepath)
+                ctx_proxy = _ContextProxy(context)
+                importer.load(
+                    ctx_proxy,
+                    filepath=filepath,
+                    import_scene="",
+                    scenes_as_camera=False,
+                    import_camera=not self.remove_skp_cameras,
+                    reuse_material=True,
+                    dedub_only=False,
+                    reuse_existing_groups=False,
+                    max_instance=50,
+                    dedub_type="VERTEX",
+                )
+            except Exception as exc:
+                self.report({"ERROR"}, f"SketchUp import failed: {exc}")
+                return {"CANCELLED"}
 
-        # Remove empty meshes or unwanted cameras
-        for obj in list(new_objs):
-            if obj.type == "MESH" and (not obj.data or len(obj.data.polygons) == 0):
-                bpy.data.objects.remove(obj, do_unlink=True)
-                new_objs.remove(obj)
-            elif self.remove_skp_cameras and obj.type == "CAMERA":
-                bpy.data.objects.remove(obj, do_unlink=True)
-                new_objs.remove(obj)
+            new_objs = [o for o in bpy.data.objects if o not in before_objs]
+            new_mats = [m for m in bpy.data.materials if m not in before_mats]
 
-        # Relink sibling Texture folders
-        relinked = pbr_upgrader.relink_sibling_textures(filepath) if self.relink_textures else 0
+            # Remove empty meshes or unwanted cameras
+            for obj in list(new_objs):
+                if obj.type == "MESH" and (not obj.data or len(obj.data.polygons) == 0):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+                    new_objs.remove(obj)
+                elif self.remove_skp_cameras and obj.type == "CAMERA":
+                    bpy.data.objects.remove(obj, do_unlink=True)
+                    new_objs.remove(obj)
+
+            # Relink sibling Texture folders
+            relinked = pbr_upgrader.relink_sibling_textures(filepath) if self.relink_textures else 0
+        else:
+            # Automatic Cross-Python Bridge for Blender 5.1 / 5.2+ (Python 3.13+)!
+            used_bridge = True
+            try:
+                custom_exe = props.helper_blender_exe if props else ""
+                new_objs, new_mats = _import_skp_via_py311_bridge(
+                    context,
+                    filepath,
+                    relink_textures=self.relink_textures,
+                    remove_skp_cameras=self.remove_skp_cameras,
+                    custom_helper_exe=custom_exe,
+                )
+            except Exception as exc:
+                self.report({"ERROR"}, f"SketchUp import failed: {exc}")
+                return {"CANCELLED"}
 
         # Optimize oversized textures
         max_px = int(self.max_texture_size)
@@ -357,22 +504,23 @@ class IMPORT_SCENE_OT_archviz_skp_aaa(bpy.types.Operator, ImportHelper):
             pbr_upgrader.setup_archviz_studio_lighting(context.scene)
 
         # Switch viewport to Material Preview so the user immediately sees their AAA PBR scene!
-        for area in context.screen.areas:
-            if area.type == "VIEW_3D":
-                for space in area.spaces:
-                    if space.type == "VIEW_3D" and space.shading.type == "SOLID":
-                        space.shading.type = "MATERIAL"
-                        if hasattr(space.shading, "use_scene_lights"):
-                            space.shading.use_scene_lights = True
-                        if hasattr(space.shading, "use_scene_world"):
-                            space.shading.use_scene_world = True
+        if context.screen:
+            for area in context.screen.areas:
+                if area.type == "VIEW_3D":
+                    for space in area.spaces:
+                        if space.type == "VIEW_3D" and space.shading.type == "SOLID":
+                            space.shading.type = "MATERIAL"
+                            if hasattr(space.shading, "use_scene_lights"):
+                                space.shading.use_scene_lights = True
+                            if hasattr(space.shading, "use_scene_world"):
+                                space.shading.use_scene_world = True
 
         # Store nice default asset name
-        props = getattr(context.scene, "archviz_skp", None)
         base_name = os.path.splitext(os.path.basename(filepath))[0]
         total_mats = sum(mat_counts.values())
         msg = (
             f"Imported '{base_name}' ({len(new_objs)} objects, {total_mats} AAA PBR mats"
+            f"{', Py3.11 bridge' if used_bridge else ''}"
             f"{f', {relinked} relinked' if relinked else ''}"
             f"{f', {resized} optimized' if resized else ''})"
         )
