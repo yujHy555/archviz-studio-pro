@@ -155,6 +155,9 @@
         <button id="btnGizmoRotate" class="chip-btn" title="Rotate Gizmo (E)">Rotate [E]</button>
         <button id="btnGizmoScale" class="chip-btn" title="Scale Gizmo (R)">Scale [R]</button>
         <button id="btnToolCubeGrid" class="chip-btn accent-cyan" title="UE5 CubeGrid Push/Pull Architectural Blockout Tool [B]">🧱 CubeGrid [B]</button>
+        <button id="btnToolSculptPie" class="chip-btn" title="Open Next-Gen Terrain Sculpt Pie Menu [Shift+S] (Raise, Lower, Flatten, Smooth)">⛰️ Sculpt [⇧S]</button>
+        <button id="btnToolPaintPie" class="chip-btn" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
+        <button id="btnToggleSlopeAlign" class="chip-btn" title="Toggle Object Placement Slope Alignment (Upright vs Align to Terrain Normal)">📐 Slope Align</button>
         <button id="btnToolMeasure" class="chip-btn" title="3D Metric Measure">Measure</button>
       </div>
 
@@ -1135,6 +1138,15 @@
             <button class="cg-grid-chip" data-cgstep="1" type="button">1m</button>
             <button class="cg-grid-chip" data-cgstep="2" type="button">2m</button>
             <span class="cg-sep"></span>
+            <span class="cg-mini-lbl">Wall Size:</span>
+            <select id="selCgWallSize" class="mini-select" title="Standard Architectural Wall Height &amp; Thickness for Pulled Surfaces / Hollow Rooms">
+              <option value="2.5:1">2.5m Standard (25cm)</option>
+              <option value="2.75:1">2.75m Modern Res (25cm)</option>
+              <option value="3.0:1" selected>3.0m Luxury Villa (25cm)</option>
+              <option value="3.5:1">3.5m High / Office (25cm)</option>
+              <option value="3.0:2">3.0m Heavy Exterior (50cm)</option>
+            </select>
+            <span class="cg-sep"></span>
             <select id="selCgMaterial" class="mini-select" title="Active CubeGrid PBR Material">
               <option value="arch_concrete" selected>Fair-Faced Concrete</option>
               <option value="stucco_plaster">Architectural Plaster</option>
@@ -1499,6 +1511,46 @@
 
         <div class="divider"></div>
 
+        <!-- REAL-WORLD TERRAIN (MAPNG) & ADAPTIVE SLOPED FOUNDATION -->
+        <div class="section-heading">TERRAIN &amp; SLOPED FOUNDATION</div>
+        <div class="inspector-card">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 6px">
+            <button id="btnQuickMapNgTerrain" class="chip-btn accent-cyan" title="Add or configure Real-World MapNG Terrain">🗺️ MapNG Terrain</button>
+            <button id="btnApplySlopedFoundation" class="chip-btn" title="Re-align active building to terrain slope">🏗️ Fit to Slope</button>
+          </div>
+          <label class="ctrl-label">Foundation Alignment Mode</label>
+          <select id="selFoundationMode" class="studio-select">
+            <option value="plinth" selected>Mode A — Exposed Retaining Plinth</option>
+            <option value="pad">Mode B — Cut-and-Fill Graded Pad</option>
+            <option value="hybrid">Mode C — Hybrid Terrace + Plinth</option>
+            <option value="off">Off — Direct Terrain Elevation</option>
+          </select>
+          <label class="ctrl-label" style="margin-top: 6px">Foundation PBR Material</label>
+          <select id="selFoundationMat" class="studio-select">
+            <option value="concrete" selected>Board-Formed Concrete</option>
+            <option value="stone">Stacked Sandstone</option>
+            <option value="stucco">Architectural Stucco</option>
+          </select>
+          <div class="slider-group" style="margin-top: 6px">
+            <div class="slider-head">
+              <span>Elevation Offset</span>
+              <span id="valFoundOffset" class="slider-val">+0.25 m</span>
+            </div>
+            <input id="slFoundOffset" type="range" min="-2.0" max="4.0" step="0.05" value="0.25" class="studio-range" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head">
+              <span>Pad Margin &amp; Embankment Blend</span>
+              <span id="valFoundBlend" class="slider-val">6.0 m</span>
+            </div>
+            <input id="slFoundBlend" type="range" min="1.5" max="16.0" step="0.5" value="6.0" class="studio-range" />
+          </div>
+          <label class="toggle-row" style="margin-top: 4px">
+            <span>Auto Entrance Steps to Slope</span>
+            <input id="chkFoundAutoSteps" type="checkbox" checked />
+          </label>
+        </div>
+
         <!-- EXTERIOR FOLIAGE & WIND SYSTEM (EXCLUDED BY DEFAULT — DRAG FROM MODELS → TREES OR POPULATE) -->
         <div class="section-heading">EXTERIOR FOLIAGE &amp; WIND</div>
         <div class="pane-hint" style="margin-bottom: 6px">
@@ -1644,12 +1696,56 @@
         </div>
 
         <div class="plot-modal-body">
+          <div class="plot-mode-tabs" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px">
+            <button id="btnPlotModeFlat" type="button" class="chip-btn active" style="justify-content: center; padding: 7px 10px">
+              🌱 Flat Clean Plot (2K PBR)
+            </button>
+            <button id="btnPlotModeMapNg" type="button" class="chip-btn accent-cyan" style="justify-content: center; padding: 7px 10px">
+              🗺️ Real-World Terrain (MapNG)
+            </button>
+          </div>
+
           <label class="plot-field">
             <span class="plot-label">Project / Stand Name</span>
             <input id="inpPlotName" type="text" class="plot-input" value="Stand 01 — Custom Estate Plot" />
           </label>
 
-          <div class="plot-field">
+          <!-- REAL-WORLD MAPNG TERRAIN INPUTS (HIDDEN IN FLAT MODE) -->
+          <div id="mapNgPlotFields" class="hidden" style="display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 9px; background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(56, 189, 248, 0.28); margin-bottom: 6px">
+            <div style="font-size: 11px; color: #7dd3fc; font-weight: 700; letter-spacing: 0.04em">
+              MAPNG ELEVATION HEIGHTMAP + SATELLITE COLOR IMAGERY
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+              <label class="plot-field">
+                <span class="plot-label">Heightmap Image (MapNG PNG/JPG)</span>
+                <input id="inpMapNgHeightmap" type="file" accept="image/png,image/jpeg,image/webp" class="plot-input" style="padding: 4px; font-size: 11px" />
+              </label>
+              <label class="plot-field">
+                <span class="plot-label">Satellite Color Map (Optional)</span>
+                <input id="inpMapNgSatellite" type="file" accept="image/png,image/jpeg,image/webp" class="plot-input" style="padding: 4px; font-size: 11px" />
+              </label>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px">
+              <label class="plot-field">
+                <span class="plot-label">Min Elevation (m)</span>
+                <input id="inpMapNgMinElev" type="number" class="plot-input" step="1" value="-3" />
+              </label>
+              <label class="plot-field">
+                <span class="plot-label">Max Elevation (m)</span>
+                <input id="inpMapNgMaxElev" type="number" class="plot-input" step="1" value="14" />
+              </label>
+              <label class="plot-field">
+                <span class="plot-label">Fallback Relief Preset</span>
+                <select id="selMapNgPreset" class="plot-input">
+                  <option value="hillside_slope" selected>Hillside Slope</option>
+                  <option value="rolling_hills">Rolling Estate Hills</option>
+                  <option value="flat_estate">Flat Sculptable Estate</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="plot-field" id="flatPlotPresetWrap">
             <span class="plot-label">Quick Plot Size Presets</span>
             <div class="plot-preset-grid" id="plotPresetGrid">
               <button type="button" class="plot-preset-card" data-w="20" data-d="25">
@@ -1720,6 +1816,59 @@
           <button id="btnCreateNewPlot" type="button" class="btn-primary-blue">🌱 Create Clean Plot Scene</button>
         </div>
       </div>
+    </div>
+
+    <!-- NEXT-GEN TERRAIN SCULPT RADIAL PIE MENU (Shift+S) -->
+    <div id="terrainSculptPie" class="terrain-pie-overlay hidden">
+      <div class="terrain-pie-ring">
+        <div class="terrain-pie-center">
+          <strong>⛰️ SCULPT</strong>
+          <span>Click a slice</span>
+        </div>
+        <button type="button" class="terrain-pie-slice pie-n" data-sculpt="raise">⬆️ Raise<span>Pull terrain up</span></button>
+        <button type="button" class="terrain-pie-slice pie-e" data-sculpt="flatten">➖ Flatten<span>Level to click Y</span></button>
+        <button type="button" class="terrain-pie-slice pie-s" data-sculpt="lower">⬇️ Lower<span>Carve valley down</span></button>
+        <button type="button" class="terrain-pie-slice pie-w" data-sculpt="smooth">〰️ Smooth<span>Soften slopes</span></button>
+        <button type="button" class="terrain-pie-slice pie-ne" data-sculpt="size_up">➕ Brush +<span>Wider radius</span></button>
+        <button type="button" class="terrain-pie-slice pie-nw" data-sculpt="size_down">➖ Brush -<span>Finer radius</span></button>
+        <button type="button" class="terrain-pie-slice pie-se" data-sculpt="switch_paint">🖌️ Paint Pie<span>2-Mat PBR Splat</span></button>
+        <button type="button" class="terrain-pie-slice pie-sw" data-sculpt="off">✕ Exit Tool<span>Back to Orbit</span></button>
+      </div>
+    </div>
+
+    <!-- NEXT-GEN 2-MATERIAL PBR SPLAT PAINT RADIAL PIE MENU (Shift+P) -->
+    <div id="terrainPaintPie" class="terrain-pie-overlay hidden">
+      <div class="terrain-pie-ring">
+        <div class="terrain-pie-center">
+          <strong>🖌️ PBR PAINT</strong>
+          <span>2-Material Blend</span>
+        </div>
+        <button type="button" class="terrain-pie-slice pie-n" data-paint="layer_b">🟤 Paint Layer B<span>Soil / Detail</span></button>
+        <button type="button" class="terrain-pie-slice pie-s" data-paint="layer_a">🌿 Paint Layer A<span>Grass / Base</span></button>
+        <button type="button" class="terrain-pie-slice pie-e" data-paint="pair_grass_soil">🌿↔🟤 Grass/Soil<span>Organic blend</span></button>
+        <button type="button" class="terrain-pie-slice pie-w" data-paint="pair_grass_gravel">🌿↔🪨 Grass/Gravel<span>Driveway/Path</span></button>
+        <button type="button" class="terrain-pie-slice pie-ne" data-paint="pair_grass_rock">🌿↔⛰️ Grass/Rock<span>Hillside cliff</span></button>
+        <button type="button" class="terrain-pie-slice pie-nw" data-paint="pair_sand_rock">🏖️↔⛰️ Sand/Rock<span>Coastal terrain</span></button>
+        <button type="button" class="terrain-pie-slice pie-se" data-paint="switch_sculpt">⛰️ Sculpt Pie<span>Raise/Lower</span></button>
+        <button type="button" class="terrain-pie-slice pie-sw" data-paint="off">✕ Exit Tool<span>Back to Orbit</span></button>
+      </div>
+    </div>
+
+    <!-- ACTIVE TERRAIN SCULPT / PAINT FLOATING HUD -->
+    <div id="terrainBrushHud" class="terrain-brush-hud hidden">
+      <span id="terrainBrushHudTitle" style="font-weight: 700; color: #38bdf8">⛰️ Sculpt: Raise</span>
+      <label class="terrain-hud-slider">
+        <span>Radius</span>
+        <input id="slTerrainBrushRadius" type="range" min="1.5" max="24" step="0.5" value="6.5" />
+        <span id="valTerrainBrushRadius">6.5m</span>
+      </label>
+      <label class="terrain-hud-slider">
+        <span>Strength</span>
+        <input id="slTerrainBrushStrength" type="range" min="0.1" max="1.0" step="0.05" value="0.55" />
+        <span id="valTerrainBrushStrength">55%</span>
+      </label>
+      <button id="btnTerrainHudPie" type="button" class="chip-btn accent-cyan">Pie Menu</button>
+      <button id="btnTerrainHudExit" type="button" class="chip-btn">✕ Done</button>
     </div>
 
     <!-- NEXT-GEN MODERN KEYBOARD & GAMEPAD CONTROLS DIAGRAM MODAL -->

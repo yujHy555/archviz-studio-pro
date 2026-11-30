@@ -40,6 +40,13 @@ import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/Ie
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { DynamicSkyCloudsSystem, CloudPresetId, SkyVisibilityMode } from './environment/DynamicSkyCloudsSystem';
 import { CloudNineWeatherSystem, WeatherModeId, RoofExclusionZone } from './environment/CloudNineWeatherSystem';
+import {
+  MapNgTerrainSystem,
+  FoundationMode,
+  FoundationMaterialId,
+  TerrainSculptMode,
+  TerrainPaintMaterialId,
+} from './terrain/MapNgTerrainSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
 import { exportSelectedModelAsZip, ModelExportFormatId } from './export/ModelExportPieZip';
@@ -249,6 +256,9 @@ class ArchvizStudioProApp {
   private cubeGridDoorIds: string[] = [];
   private solidObstacleCache: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
   private solidObstacleCacheTime = 0;
+  private terrainSystem!: MapNgTerrainSystem;
+  private newPlotMode: 'flat' | 'mapng' = 'flat';
+  private terrainBrushDragging = false;
 
   private getDesktopBridge(): ArchvizDesktopBridge | undefined {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
@@ -433,6 +443,8 @@ class ArchvizStudioProApp {
       onToggleFloorWheel: () => this.setFloorPieOpen(!this.floorPieOpen),
       onFloorWheelStep: (dir) => this.stepFloorPieSlice(dir),
       onFloorWheelConfirm: () => this.confirmActiveFloorPieSlice(),
+      getTerrainHeightAt: (x, z) => this.terrainSystem?.getHeightAt(x, z) ?? null,
+      getTerrainSlopeDegreesAt: (x, z) => this.terrainSystem?.getSlopeDegreesAt(x, z) ?? 0,
     });
 
     this.canvas.addEventListener('pointerdown', () => {
@@ -505,8 +517,19 @@ class ArchvizStudioProApp {
       this.orbitCam
     );
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
+    this.terrainSystem = new MapNgTerrainSystem(this.scene, this.sunRig.shadowGen);
+    this.terrainSystem.onTerrainChanged = () => {
+      this.charController?.refreshArchitectureCache();
+      this.spawnNpcSys?.refreshAllSplinesToGround();
+    };
+    this.surfacePlacer.getTerrainHeightAt = (x, z) => this.terrainSystem?.getHeightAt(x, z) ?? null;
+    this.surfacePlacer.getTerrainNormalAt = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
+
     this.cubeGrid = new CubeGridTool(this.scene, this.matMgr, this.sunRig.shadowGen);
-    this.cubeGrid.onStateChanged = (st) => this.syncCubeGridHud(st);
+    this.cubeGrid.onStateChanged = (st) => {
+      this.syncCubeGridHud(st);
+      this.syncUndoRedoButtons();
+    };
     this.cubeGrid.onGeometryRebuilt = (meshes) => {
       this.sunRig.applyActiveShadingToMeshes(meshes, true);
       this.charController?.refreshArchitectureCache();
@@ -554,7 +577,7 @@ class ArchvizStudioProApp {
     // Player Spawn Point (Live 3rd-Person Character Preview) + Background NPC Spline Loop System!
     this.spawnNpcSys = new PlayerSpawnAndNpcSystem(this.scene, this.sunRig.shadowGen);
     this.spawnNpcSys.sampleGroundY = (x, y, z) => {
-      const ray = new Ray(new Vector3(x, y, z), new Vector3(0, -1, 0), 3.2);
+      const ray = new Ray(new Vector3(x, y, z), new Vector3(0, -1, 0), 16.0);
       const hit = this.scene.pickWithRay(ray, (m) => {
         if (!m || !m.isVisible || !m.isPickable || m.isDisposed()) return false;
         const ln = m.name.toLowerCase();
@@ -572,7 +595,10 @@ class ArchvizStudioProApp {
         }
         return true;
       });
-      return hit && hit.hit && hit.pickedPoint ? hit.pickedPoint.y : null;
+      const rayY = hit && hit.hit && hit.pickedPoint ? hit.pickedPoint.y : null;
+      const terrY = this.terrainSystem?.getHeightAt(x, z) ?? null;
+      if (rayY !== null && terrY !== null) return Math.max(rayY, terrY);
+      return rayY ?? terrY;
     };
     this.spawnNpcSys.onChanged = () => this.renderSpawnAndNpcUI();
 
@@ -612,6 +638,7 @@ class ArchvizStudioProApp {
     });
 
     this.initWebPasswordGate();
+    this.bindTerrainAndFoundationUI();
 
     this.gizmoMgr = new GizmoManager(this.scene);
     this.gizmoMgr.usePointerToAttachGizmos = false;
@@ -1048,22 +1075,48 @@ class ArchvizStudioProApp {
     });
   }
 
+  private loadFileAsImage(file: File): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = (err) => {
+        URL.revokeObjectURL(url);
+        reject(err);
+      };
+      img.src = url;
+    });
+  }
+
   private async createNewCleanPlotScene(): Promise<void> {
     const name = ((document.getElementById('inpPlotName') as HTMLInputElement | null)?.value || 'Custom Estate Plot').trim();
-    const widthM = Math.max(8, Math.min(300, Number((document.getElementById('inpPlotWidth') as HTMLInputElement | null)?.value) || 25));
-    const depthM = Math.max(8, Math.min(300, Number((document.getElementById('inpPlotDepth') as HTMLInputElement | null)?.value) || 40));
+    const widthM = Math.max(8, Math.min(2000, Number((document.getElementById('inpPlotWidth') as HTMLInputElement | null)?.value) || (this.newPlotMode === 'mapng' ? 160 : 25)));
+    const depthM = Math.max(8, Math.min(2000, Number((document.getElementById('inpPlotDepth') as HTMLInputElement | null)?.value) || (this.newPlotMode === 'mapng' ? 160 : 40)));
     const groundMaterial =
       (document.getElementById('selPlotGroundMat') as HTMLSelectElement | null)?.value || 'garden_lawn_pbr';
     const showBoundary =
       (document.getElementById('chkPlotBoundary') as HTMLInputElement | null)?.checked ?? true;
 
     const plotDesign = createEmptyPlotBlueprint({
-      name,
-      widthM,
-      depthM,
+      name: this.newPlotMode === 'mapng' ? `${name} (MapNG Terrain)` : name,
+      widthM: Math.min(300, widthM),
+      depthM: Math.min(300, depthM),
       groundMaterial,
-      showBoundary,
+      showBoundary: this.newPlotMode === 'mapng' ? false : showBoundary,
     });
+
+    const isMapNg = this.newPlotMode === 'mapng';
+    const hmFile = (document.getElementById('inpMapNgHeightmap') as HTMLInputElement | null)?.files?.[0] || null;
+    const satFile = (document.getElementById('inpMapNgSatellite') as HTMLInputElement | null)?.files?.[0] || null;
+    const minElev = Number((document.getElementById('inpMapNgMinElev') as HTMLInputElement | null)?.value ?? -3);
+    const maxElev = Number((document.getElementById('inpMapNgMaxElev') as HTMLInputElement | null)?.value ?? 14);
+    const preset = ((document.getElementById('selMapNgPreset') as HTMLSelectElement | null)?.value || 'hillside_slope') as
+      | 'rolling_hills'
+      | 'hillside_slope'
+      | 'flat_estate';
 
     this.closeNewPlotDialog();
     this.activeProjectFilePath = null;
@@ -1071,18 +1124,45 @@ class ArchvizStudioProApp {
       document.getElementById(id)?.classList.remove('active')
     );
 
+    if (!isMapNg) {
+      this.terrainSystem.disposeTerrain();
+    }
+
     await this.loadBlueprint(plotDesign, false);
+
+    if (isMapNg) {
+      const hmImg = hmFile ? await this.loadFileAsImage(hmFile).catch(() => null) : null;
+      const satImg = satFile ? await this.loadFileAsImage(satFile).catch(() => null) : null;
+      const flatLand = this.scene.getMeshByName('Plot_Land_Surface');
+      if (flatLand) flatLand.setEnabled(false);
+
+      this.terrainSystem.createTerrain({
+        widthM: Math.max(40, widthM),
+        depthM: Math.max(40, depthM),
+        minElevationM: minElev,
+        maxElevationM: maxElev,
+        heightmapImg: hmImg,
+        satelliteImg: satImg,
+        proceduralPreset: preset,
+      });
+      this.charController?.refreshArchitectureCache();
+      this.spawnNpcSys?.refreshAllSplinesToGround();
+    }
+
     this.setSplitView(false);
     // Frame the exact plot cleanly from an elevated 3/4 architectural angle
     const span = Math.max(widthM, depthM);
-    this.orbitCam.setTarget(new Vector3(0, 0.3, 0));
+    const centerY = isMapNg ? (this.terrainSystem.getHeightAt(0, 0) ?? 0) : 0.3;
+    this.orbitCam.setTarget(new Vector3(0, centerY, 0));
     this.orbitCam.alpha = -Math.PI * 0.32;
     this.orbitCam.beta = Math.PI * 0.34;
-    this.orbitCam.radius = Math.max(18, Math.min(180, span * 1.18));
-    this.orbitCam.upperRadiusLimit = Math.max(120, span * 3.0);
+    this.orbitCam.radius = Math.max(18, Math.min(260, span * 0.85));
+    this.orbitCam.upperRadiusLimit = Math.max(160, span * 3.0);
 
     this.toast(
-      `🌱 Created clean ${widthM}m × ${depthM}m (${Math.round(widthM * depthM).toLocaleString()} m²) land plot — drag models, trees, or send a building from Blender!`
+      isMapNg
+        ? `🗺️ Created Real-World MapNG Terrain (${widthM}m × ${depthM}m, ${minElev}m to +${maxElev}m) — Press Shift+S to Sculpt or Shift+P to Paint!`
+        : `🌱 Created clean ${widthM}m × ${depthM}m (${Math.round(widthM * depthM).toLocaleString()} m²) land plot — drag models, trees, or send a building from Blender!`
     );
   }
 
@@ -2121,8 +2201,8 @@ class ArchvizStudioProApp {
   private syncUndoRedoButtons(): void {
     const u = document.getElementById('btnUndo') as HTMLButtonElement | null;
     const r = document.getElementById('btnRedo') as HTMLButtonElement | null;
-    if (u) u.disabled = !this.historyMgr.canUndo();
-    if (r) r.disabled = !this.historyMgr.canRedo();
+    if (u) u.disabled = !(this.historyMgr.canUndo() || this.cubeGrid?.canUndo());
+    if (r) r.disabled = !(this.historyMgr.canRedo() || this.cubeGrid?.canRedo());
   }
 
   private async restoreSnapshot(snap: ProjectSnapshot): Promise<void> {
@@ -4603,7 +4683,8 @@ class ArchvizStudioProApp {
   }
 
   private async performUndo(): Promise<void> {
-    if (this.cubeGrid.active && this.cubeGrid.undo()) {
+    if ((this.cubeGrid.active || this.cubeGrid.canUndo()) && this.cubeGrid.undo()) {
+      this.syncUndoRedoButtons();
       this.toast('CubeGrid Undo (Ctrl+Z)');
       return;
     }
@@ -4614,7 +4695,8 @@ class ArchvizStudioProApp {
   }
 
   private async performRedo(): Promise<void> {
-    if (this.cubeGrid.active && this.cubeGrid.redo()) {
+    if ((this.cubeGrid.active || this.cubeGrid.canRedo()) && this.cubeGrid.redo()) {
+      this.syncUndoRedoButtons();
       this.toast('CubeGrid Redo (Ctrl+Y)');
       return;
     }
@@ -4622,6 +4704,334 @@ class ArchvizStudioProApp {
     if (!snap) return;
     await this.restoreSnapshot(snap);
     this.toast('Redo applied (Ctrl+Y)');
+  }
+
+  private applyTerrainFoundationToActiveBuilding(): void {
+    if (!this.terrainSystem?.isActive) return;
+    const root = this.activeResult?.root || null;
+    if (!root) return;
+    const w = this.activeDesign?.widthM || 18;
+    const d = this.activeDesign?.depthM || 14;
+    const res = this.terrainSystem.applyAdaptiveFoundation(root, w, d);
+    if (res) {
+      this.charController?.refreshArchitectureCache();
+      this.spawnNpcSys?.refreshAllSplinesToGround();
+      this.toast(
+        `🏗️ Foundation fitted (${this.terrainSystem.foundationConfig.mode.toUpperCase()}): Base Y=${res.baseY.toFixed(2)}m • Slope Δ=${res.slopeDeltaM.toFixed(2)}m`
+      );
+    }
+  }
+
+  private bindTerrainAndFoundationUI(): void {
+    // 1. New Project Modal: Flat Plot vs Real-World Terrain (MapNG) tab toggle
+    const btnFlat = document.getElementById('btnPlotModeFlat');
+    const btnMapNg = document.getElementById('btnPlotModeMapNg');
+    const mapNgFields = document.getElementById('mapNgPlotFields');
+    const flatPresets = document.getElementById('flatPlotPresetWrap');
+    const createBtn = document.getElementById('btnCreateNewPlot');
+    const inpW = document.getElementById('inpPlotWidth') as HTMLInputElement | null;
+    const inpD = document.getElementById('inpPlotDepth') as HTMLInputElement | null;
+
+    const setNewPlotMode = (mode: 'flat' | 'mapng') => {
+      this.newPlotMode = mode;
+      btnFlat?.classList.toggle('active', mode === 'flat');
+      btnMapNg?.classList.toggle('active', mode === 'mapng');
+      mapNgFields?.classList.toggle('hidden', mode !== 'mapng');
+      flatPresets?.classList.toggle('hidden', mode === 'mapng');
+      if (mode === 'mapng') {
+        if (inpW && Number(inpW.value) < 60) inpW.value = '160';
+        if (inpD && Number(inpD.value) < 60) inpD.value = '160';
+        if (createBtn) createBtn.textContent = '🗺️ Create Real-World MapNG Terrain';
+      } else {
+        if (inpW && Number(inpW.value) > 100) inpW.value = '25';
+        if (inpD && Number(inpD.value) > 100) inpD.value = '40';
+        if (createBtn) createBtn.textContent = '🌱 Create Clean Plot Scene';
+      }
+      this.updateNewPlotAreaReadout();
+    };
+    btnFlat?.addEventListener('click', () => setNewPlotMode('flat'));
+    btnMapNg?.addEventListener('click', () => setNewPlotMode('mapng'));
+
+    // Quick MapNG Terrain button in Right Inspector
+    document.getElementById('btnQuickMapNgTerrain')?.addEventListener('click', () => {
+      setNewPlotMode('mapng');
+      document.getElementById('newPlotModal')?.classList.remove('hidden');
+    });
+
+    // 2. 3-Mode Adaptive Sloped Foundation Controls
+    const selMode = document.getElementById('selFoundationMode') as HTMLSelectElement | null;
+    const selMat = document.getElementById('selFoundationMat') as HTMLSelectElement | null;
+    const slOffset = document.getElementById('slFoundOffset') as HTMLInputElement | null;
+    const valOffset = document.getElementById('valFoundOffset');
+    const slBlend = document.getElementById('slFoundBlend') as HTMLInputElement | null;
+    const valBlend = document.getElementById('valFoundBlend');
+    const chkSteps = document.getElementById('chkFoundAutoSteps') as HTMLInputElement | null;
+
+    const syncFoundationFromUi = () => {
+      this.terrainSystem.foundationConfig = {
+        mode: (selMode?.value as FoundationMode) || 'plinth',
+        material: (selMat?.value as FoundationMaterialId) || 'concrete',
+        elevationOffsetM: Number(slOffset?.value ?? 0.25),
+        padMarginM: Math.max(1.5, Number(slBlend?.value ?? 6.0) * 0.42),
+        blendRadiusM: Number(slBlend?.value ?? 6.0),
+        autoSteps: chkSteps?.checked ?? true,
+      };
+      if (valOffset) {
+        const v = this.terrainSystem.foundationConfig.elevationOffsetM;
+        valOffset.textContent = `${v >= 0 ? '+' : ''}${v.toFixed(2)} m`;
+      }
+      if (valBlend) valBlend.textContent = `${this.terrainSystem.foundationConfig.blendRadiusM.toFixed(1)} m`;
+      if (this.terrainSystem.isActive) {
+        this.applyTerrainFoundationToActiveBuilding();
+      }
+    };
+    selMode?.addEventListener('change', syncFoundationFromUi);
+    selMat?.addEventListener('change', syncFoundationFromUi);
+    slOffset?.addEventListener('input', syncFoundationFromUi);
+    slBlend?.addEventListener('input', syncFoundationFromUi);
+    chkSteps?.addEventListener('change', syncFoundationFromUi);
+    document.getElementById('btnApplySlopedFoundation')?.addEventListener('click', () => {
+      if (!this.terrainSystem.isActive) {
+        // Auto-spawn a hillside MapNG terrain beneath the current building so user can test sloped foundations immediately!
+        const flatLawn = this.scene.getMeshByName('Site_AAA_Estate_Lawn');
+        if (flatLawn) flatLawn.setEnabled(false);
+        this.terrainSystem.createTerrain({
+          widthM: 140,
+          depthM: 140,
+          minElevationM: -3,
+          maxElevationM: 10,
+          proceduralPreset: 'hillside_slope',
+        });
+      }
+      syncFoundationFromUi();
+    });
+
+    // 3. Object Placement Slope Alignment Toggle
+    const btnSlopeAlign = document.getElementById('btnToggleSlopeAlign');
+    btnSlopeAlign?.addEventListener('click', () => {
+      this.surfacePlacer.alignToSlope = !this.surfacePlacer.alignToSlope;
+      btnSlopeAlign.classList.toggle('active', this.surfacePlacer.alignToSlope);
+      this.toast(
+        this.surfacePlacer.alignToSlope
+          ? '📐 Placement Slope Align: ON — objects conform to terrain slope normal'
+          : '📐 Placement Slope Align: OFF — objects stay upright (gravity-aligned)'
+      );
+    });
+
+    // 4. CubeGrid Standard Architectural Wall Size Selector
+    const selCgWallSize = document.getElementById('selCgWallSize') as HTMLSelectElement | null;
+    selCgWallSize?.addEventListener('change', () => {
+      const [hStr, wtStr] = (selCgWallSize.value || '3.0:1').split(':');
+      const h = parseFloat(hStr) || 3.0;
+      const wt = parseInt(wtStr, 10) || 1;
+      this.cubeGrid.wallHeightM = h;
+      this.cubeGrid.wallThicknessQ = wt;
+      this.cubeGrid.setPushPullDepth(h);
+      this.toast(`🧱 CubeGrid Wall Size: ${h.toFixed(2)}m H × ${wt * 25}cm thick`);
+    });
+
+    // 5. Next-Gen Terrain Sculpt (Shift+S) & 2-Material PBR Paint (Shift+P) Radial Pie Menus + Floating HUD
+    const sculptPie = document.getElementById('terrainSculptPie');
+    const paintPie = document.getElementById('terrainPaintPie');
+    const brushHud = document.getElementById('terrainBrushHud');
+    const hudTitle = document.getElementById('terrainBrushHudTitle');
+    const slRad = document.getElementById('slTerrainBrushRadius') as HTMLInputElement | null;
+    const valRad = document.getElementById('valTerrainBrushRadius');
+    const slStr = document.getElementById('slTerrainBrushStrength') as HTMLInputElement | null;
+    const valStr = document.getElementById('valTerrainBrushStrength');
+
+    const ensureTerrainReadyForBrush = () => {
+      if (!this.terrainSystem.isActive) {
+        const flatLand = this.scene.getMeshByName('Plot_Land_Surface') || this.scene.getMeshByName('Site_AAA_Estate_Lawn');
+        if (flatLand) flatLand.setEnabled(false);
+        this.terrainSystem.createTerrain({
+          widthM: 140,
+          depthM: 140,
+          minElevationM: -3,
+          maxElevationM: 12,
+          proceduralPreset: 'hillside_slope',
+        });
+        this.toast('🗺️ Activated Sculptable Real-World Terrain (140m × 140m)');
+      }
+    };
+
+    const syncTerrainBrushHud = () => {
+      const active = this.terrainSystem.activeTool !== 'none';
+      brushHud?.classList.toggle('hidden', !active);
+      document.getElementById('btnToolSculptPie')?.classList.toggle('active', this.terrainSystem.activeTool === 'sculpt');
+      document.getElementById('btnToolPaintPie')?.classList.toggle('active', this.terrainSystem.activeTool === 'paint');
+      if (hudTitle) {
+        if (this.terrainSystem.activeTool === 'sculpt') {
+          hudTitle.textContent = `⛰️ Sculpt: ${this.terrainSystem.sculptMode.toUpperCase()}`;
+        } else if (this.terrainSystem.activeTool === 'paint') {
+          const mats = this.terrainSystem.getPaintMaterials();
+          const cur = this.terrainSystem.paintTargetLayer === 1 ? mats.layerB : mats.layerA;
+          hudTitle.textContent = `🖌️ Paint: ${cur.toUpperCase()} (${mats.layerA} ↔ ${mats.layerB})`;
+        }
+      }
+      if (slRad) slRad.value = String(this.terrainSystem.brushRadiusM);
+      if (valRad) valRad.textContent = `${this.terrainSystem.brushRadiusM.toFixed(1)}m`;
+      if (slStr) slStr.value = String(this.terrainSystem.brushStrength);
+      if (valStr) valStr.textContent = `${Math.round(this.terrainSystem.brushStrength * 100)}%`;
+      if (!active) this.terrainSystem.updateBrushCursor(null);
+    };
+
+    const closePies = () => {
+      sculptPie?.classList.add('hidden');
+      paintPie?.classList.add('hidden');
+    };
+    const openSculptPie = () => {
+      paintPie?.classList.add('hidden');
+      sculptPie?.classList.toggle('hidden');
+    };
+    const openPaintPie = () => {
+      sculptPie?.classList.add('hidden');
+      paintPie?.classList.toggle('hidden');
+    };
+
+    document.getElementById('btnToolSculptPie')?.addEventListener('click', openSculptPie);
+    document.getElementById('btnToolPaintPie')?.addEventListener('click', openPaintPie);
+    document.getElementById('btnTerrainHudPie')?.addEventListener('click', () => {
+      if (this.terrainSystem.activeTool === 'paint') openPaintPie();
+      else openSculptPie();
+    });
+    document.getElementById('btnTerrainHudExit')?.addEventListener('click', () => {
+      this.terrainSystem.activeTool = 'none';
+      closePies();
+      syncTerrainBrushHud();
+    });
+
+    sculptPie?.addEventListener('click', (e) => {
+      if (e.target === sculptPie) closePies();
+    });
+    paintPie?.addEventListener('click', (e) => {
+      if (e.target === paintPie) closePies();
+    });
+
+    sculptPie?.querySelectorAll<HTMLButtonElement>('[data-sculpt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.sculpt || 'off';
+        if (act === 'switch_paint') { openPaintPie(); return; }
+        if (act === 'off') {
+          this.terrainSystem.activeTool = 'none';
+          closePies();
+          syncTerrainBrushHud();
+          return;
+        }
+        ensureTerrainReadyForBrush();
+        if (act === 'size_up') {
+          this.terrainSystem.brushRadiusM = Math.min(24, this.terrainSystem.brushRadiusM + 2.5);
+          this.terrainSystem.activeTool = 'sculpt';
+        } else if (act === 'size_down') {
+          this.terrainSystem.brushRadiusM = Math.max(1.5, this.terrainSystem.brushRadiusM - 2.5);
+          this.terrainSystem.activeTool = 'sculpt';
+        } else {
+          this.terrainSystem.activeTool = 'sculpt';
+          this.terrainSystem.sculptMode = act as TerrainSculptMode;
+        }
+        closePies();
+        syncTerrainBrushHud();
+      });
+    });
+
+    paintPie?.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.paint || 'off';
+        if (act === 'switch_sculpt') { openSculptPie(); return; }
+        if (act === 'off') {
+          this.terrainSystem.activeTool = 'none';
+          closePies();
+          syncTerrainBrushHud();
+          return;
+        }
+        ensureTerrainReadyForBrush();
+        this.terrainSystem.activeTool = 'paint';
+        if (act === 'layer_a') {
+          this.terrainSystem.paintTargetLayer = 0;
+        } else if (act === 'layer_b') {
+          this.terrainSystem.paintTargetLayer = 1;
+        } else if (act.startsWith('pair_')) {
+          const [, a, b] = act.split('_');
+          this.terrainSystem.setPaintMaterials(a as TerrainPaintMaterialId, b as TerrainPaintMaterialId);
+          this.terrainSystem.paintTargetLayer = 1;
+        }
+        closePies();
+        syncTerrainBrushHud();
+      });
+    });
+
+    slRad?.addEventListener('input', () => {
+      this.terrainSystem.brushRadiusM = Number(slRad.value) || 6.5;
+      if (valRad) valRad.textContent = `${this.terrainSystem.brushRadiusM.toFixed(1)}m`;
+    });
+    slStr?.addEventListener('input', () => {
+      this.terrainSystem.brushStrength = Number(slStr.value) || 0.55;
+      if (valStr) valStr.textContent = `${Math.round(this.terrainSystem.brushStrength * 100)}%`;
+    });
+
+    // Hotkeys: Shift+S (Sculpt Pie), Shift+P (Paint Pie), Esc (Close Pie / Exit Brush)
+    window.addEventListener('keydown', (e) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.shiftKey && e.code === 'KeyS') {
+        e.preventDefault();
+        openSculptPie();
+      } else if (e.shiftKey && e.code === 'KeyP') {
+        e.preventDefault();
+        openPaintPie();
+      } else if (e.code === 'Escape') {
+        if (sculptPie && !sculptPie.classList.contains('hidden')) {
+          closePies();
+        } else if (paintPie && !paintPie.classList.contains('hidden')) {
+          closePies();
+        } else if (this.terrainSystem.activeTool !== 'none') {
+          this.terrainSystem.activeTool = 'none';
+          syncTerrainBrushHud();
+        }
+      }
+    });
+
+    // 60FPS Live Terrain Sculpting & 2-Material PBR Splat Painting Pointer Loop
+    const pickTerrainHit = (ev: PointerEvent): Vector3 | null => {
+      if (!this.terrainSystem.isActive || !this.terrainSystem.terrainMesh) return null;
+      const rect = this.canvas.getBoundingClientRect();
+      const hit = this.scene.pick(
+        ev.clientX - rect.left,
+        ev.clientY - rect.top,
+        (m) => m === this.terrainSystem.terrainMesh
+      );
+      return hit && hit.hit && hit.pickedPoint ? hit.pickedPoint : null;
+    };
+
+    this.canvas.addEventListener('pointerdown', (ev) => {
+      if (this.terrainSystem.activeTool === 'none' || ev.button !== 0) return;
+      const pt = pickTerrainHit(ev);
+      if (!pt) return;
+      this.terrainBrushDragging = true;
+      this.orbitCam.detachControl();
+      this.terrainSystem.beginStroke(pt);
+      if (this.terrainSystem.activeTool === 'sculpt') this.terrainSystem.sculptAt(pt, 0.032);
+      else this.terrainSystem.paintAt(pt);
+    });
+
+    this.canvas.addEventListener('pointermove', (ev) => {
+      if (this.terrainSystem.activeTool === 'none') return;
+      const pt = pickTerrainHit(ev);
+      this.terrainSystem.updateBrushCursor(pt);
+      if (this.terrainBrushDragging && pt) {
+        if (this.terrainSystem.activeTool === 'sculpt') this.terrainSystem.sculptAt(pt, 0.024);
+        else this.terrainSystem.paintAt(pt);
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!this.terrainBrushDragging) return;
+      this.terrainBrushDragging = false;
+      this.terrainSystem.endStroke();
+      if (this.scene.activeCamera === this.orbitCam) {
+        this.orbitCam.attachControl(this.canvas, true);
+      }
+    });
   }
 
   private deleteSelected(): void {
@@ -5217,7 +5627,7 @@ class ArchvizStudioProApp {
       if (this.cubeGrid.push(1) === 0) this.toast('Select a face on a CubeGrid block, then click Push / Carve [Q]!');
     });
     document.getElementById('btnCgHollowRoom')?.addEventListener('click', () => {
-      if (this.cubeGrid.stampHollowRoom(3.0) === 0) {
+      if (this.cubeGrid.stampHollowRoom(this.cubeGrid.wallHeightM) === 0) {
         this.toast('Drag a floor rectangle (e.g. 5m × 4m) first, then click Hollow Room!');
       } else {
         this.toast('🏠 Stamped 3.0m Hollow Room — drag on any wall face & press [Q] to carve doors/windows!');

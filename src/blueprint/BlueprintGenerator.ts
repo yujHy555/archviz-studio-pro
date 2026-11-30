@@ -1374,7 +1374,7 @@ export class BlueprintGenerator {
         BlueprintGenerator.prepareMeshForBaking(driveway, 1, 1, 1.65);
         driveway.freezeWorldMatrix();
       }
-    } else {
+    } else if (!design.id.startsWith('cad-')) {
       // CORPORATE 4-STOREY FLAGSHIP CORE: Atrium Marble Reception + Dual Panoramic Glass Elevators + 4-Storey Emergency Stairwell!
       const desk = MeshBuilder.CreateBox('Reception_Marble_Desk', { width: 4.4, height: 1.06, depth: 1.1 }, this.scene);
       desk.position.set(-1.2, 0.085 + 0.53, -3.2);

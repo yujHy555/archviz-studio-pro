@@ -128,6 +128,26 @@ export class PlayerSpawnAndNpcSystem {
   public sampleGroundY?: (x: number, y: number, z: number) => number | null;
   public onChanged?: () => void;
 
+  /** Re-projects all NPC spline paths & player spawn marker onto updated sloped terrain! */
+  public refreshAllSplinesToGround(): void {
+    const sy = this.sampleGroundY?.(this.spawnPos.x, this.spawnPos.y + 8, this.spawnPos.z);
+    if (sy !== null && sy !== undefined) {
+      this.spawnPos.y = sy;
+      if (this.spawnRingMesh) this.spawnRingMesh.position.y = sy + 0.04;
+      if (this.spawnPreviewPuppet) this.spawnPreviewPuppet.root.position.y = sy;
+    }
+    for (const rt of this.npcs) {
+      this.buildNpcCurveAndGuides(rt);
+    }
+    if (this.draftWaypoints.length > 0) {
+      for (const wp of this.draftWaypoints) {
+        const gy = this.sampleGroundY?.(wp.x, wp.y + 8, wp.z);
+        if (gy !== null && gy !== undefined) wp.y = gy;
+      }
+      this.rebuildDraftVisuals();
+    }
+  }
+
   constructor(scene: Scene, shadowGen: ShadowGenerator) {
     this.scene = scene;
     this.shadowGen = shadowGen;
@@ -625,8 +645,16 @@ export class PlayerSpawnAndNpcSystem {
     }
 
     const subDiv = 14;
-    const curve = Curve3.CreateCatmullRomSpline(wps, subDiv, rt.config.closedLoop);
-    const pts = curve.getPoints();
+    // Conform waypoints to sloped terrain before generating smooth Catmull-Rom curve!
+    const groundedWps = wps.map((p) => {
+      const gy = this.sampleGroundY?.(p.x, p.y + 4.5, p.z);
+      return new Vector3(p.x, gy !== null && gy !== undefined ? gy : p.y, p.z);
+    });
+    const curve = Curve3.CreateCatmullRomSpline(groundedWps, subDiv, rt.config.closedLoop);
+    const pts = curve.getPoints().map((p) => {
+      const gy = this.sampleGroundY?.(p.x, p.y + 4.5, p.z);
+      return new Vector3(p.x, gy !== null && gy !== undefined ? gy : p.y, p.z);
+    });
     const cum: number[] = [0];
     let total = 0;
     for (let i = 1; i < pts.length; i++) {

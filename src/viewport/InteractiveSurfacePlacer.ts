@@ -55,6 +55,10 @@ export class InteractiveSurfacePlacer {
 
   public active: ActivePlacementState | null = null;
   public dragPreviewActive = false;
+  public alignToSlope = false;
+  public lastHitNormal: Vector3 = Vector3.Up();
+  public getTerrainHeightAt?: (x: number, z: number) => number | null;
+  public getTerrainNormalAt?: (x: number, z: number) => Vector3;
 
   constructor(scene: Scene, matMgr: AssetMaterialManager) {
     this.scene = scene;
@@ -154,6 +158,14 @@ export class InteractiveSurfacePlacer {
       return;
     }
     this.ghostItem.root.setEnabled(true);
+    if (this.alignToSlope && this.lastHitNormal) {
+      const n = this.lastHitNormal;
+      this.ghostItem.root.rotation.x = Math.atan2(n.z, n.y);
+      this.ghostItem.root.rotation.z = -Math.atan2(n.x, n.y);
+    } else {
+      this.ghostItem.root.rotation.x = 0;
+      this.ghostItem.root.rotation.z = 0;
+    }
     this.ghostItem.root.rotation.y = rotationY;
     this.ghostItem.root.position.set(0, 0, 0);
     const b = AssetMaterialManager.computeAccurateBounds(this.ghostItem.root);
@@ -304,6 +316,14 @@ export class InteractiveSurfacePlacer {
     if (!this.ghostItem.root.isEnabled()) {
       this.ghostItem.root.setEnabled(true);
     }
+    if (this.alignToSlope && this.lastHitNormal) {
+      const n = this.lastHitNormal;
+      this.ghostItem.root.rotation.x = Math.atan2(n.z, n.y);
+      this.ghostItem.root.rotation.z = -Math.atan2(n.x, n.y);
+    } else {
+      this.ghostItem.root.rotation.x = 0;
+      this.ghostItem.root.rotation.z = 0;
+    }
     this.ghostItem.root.rotation.y = rotationY;
     this.ghostItem.root.position.set(
       pt.x - this.ghostMetrics.cx,
@@ -400,14 +420,27 @@ export class InteractiveSurfacePlacer {
     if (pick && pick.hit && pick.pickedPoint && pick.pickedMesh) {
       pt = pick.pickedPoint.clone();
       surfaceLabel = (pick.pickedMesh.metadata?.label as string) || pick.pickedMesh.name || '3D Surface';
+      const pickedN = pick.getNormal(true, true);
+      if (pick.pickedMesh.metadata?.archType === 'terrain' && this.getTerrainNormalAt) {
+        this.lastHitNormal = this.getTerrainNormalAt(pt.x, pt.z);
+      } else if (pickedN && pickedN.y > 0.25) {
+        this.lastHitNormal = pickedN.normalize();
+      } else {
+        this.lastHitNormal = Vector3.Up();
+      }
     } else {
+      this.lastHitNormal = Vector3.Up();
       // Zero-flicker mathematical ground-plane (y = 0) fallback when hovering near plot edges!
       const ray = this.scene.createPickingRay(canvasX, canvasY, null, this.scene.activeCamera);
       if (ray.direction.y < -0.02) {
         const t = -ray.origin.y / ray.direction.y;
         if (t > 0.2 && t < 180) {
           pt = ray.origin.add(ray.direction.scale(t));
-          pt.y = 0;
+          const ty = this.getTerrainHeightAt?.(pt.x, pt.z);
+          pt.y = ty !== null && ty !== undefined ? ty : 0;
+          if (ty !== null && ty !== undefined && this.getTerrainNormalAt) {
+            this.lastHitNormal = this.getTerrainNormalAt(pt.x, pt.z);
+          }
         }
       }
     }

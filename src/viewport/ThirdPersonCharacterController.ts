@@ -48,6 +48,8 @@ export interface CharacterControllerCallbacks {
   onToggleFloorWheel?: () => void;
   onFloorWheelStep?: (dir: -1 | 1) => void;
   onFloorWheelConfirm?: () => void;
+  getTerrainHeightAt?: (x: number, z: number) => number | null;
+  getTerrainSlopeDegreesAt?: (x: number, z: number) => number;
 }
 
 /**
@@ -816,6 +818,12 @@ export class ThirdPersonCharacterController {
       }
       return { y: hit.pickedPoint.y, isPoolWater, isStair, surface, climbDir: 0 };
     }
+
+    // 3. O(1) MapNG Real-World Terrain Bilinear Elevation Fallback (state-of-the-art slope tracking!)
+    const terrainY = this.callbacks.getTerrainHeightAt?.(x, z);
+    if (terrainY !== null && terrainY !== undefined && terrainY <= fromY + 0.85 && terrainY >= fromY - maxDrop) {
+      return { y: terrainY, isPoolWater: false, isStair: false, surface: 'grass', climbDir: 0 };
+    }
     return null;
   }
 
@@ -945,6 +953,14 @@ export class ThirdPersonCharacterController {
       if (rise > MAX_STEP_UP) {
         return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
       }
+      // State-of-the-art slope angle enforcement (block climbing steep terrain cliffs > 44 deg unless on stairs!)
+      if (!nextIsStair && rise > 0.03) {
+        const slopeDeg = this.callbacks.getTerrainSlopeDegreesAt?.(candX, candZ) ?? 0;
+        const stepSlopeDeg = (Math.atan2(rise, Math.max(0.05, stepDist)) * 180) / Math.PI;
+        if (Math.max(slopeDeg, stepSlopeDeg) > 44) {
+          return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
+        }
+      }
       if (rise >= -MAX_STEP_DOWN) {
         stepY = surf.y;
       }
@@ -1061,6 +1077,9 @@ export class ThirdPersonCharacterController {
         if (hits) {
           for (const h of hits) {
             if (h.hit && h.pickedMesh && h.distance > 0.15 && h.distance <= dist + 0.22) {
+              // Never vanish merged CubeGrid structure meshes (which combine all 4 walls + roof into one mesh!)
+              // The spring-arm ray above pulls the camera cleanly inside without making the entire room disappear!
+              if (h.pickedMesh.name.startsWith('cubeGridMesh_')) continue;
               activeSet.add(h.pickedMesh);
             }
           }

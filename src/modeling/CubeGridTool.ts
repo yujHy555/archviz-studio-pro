@@ -86,6 +86,16 @@ export class CubeGridTool {
   public active = false;
   public gridSizeM: number = 0.5;
   public pushPullDepthM: number = 0.5;
+  public wallHeightM: number = 3.0;
+  public wallThicknessQ: number = 1; // 1 = 25cm standard wall, 2 = 50cm heavy structural wall
+
+  public canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  public canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
   public activeMaterialId: string = 'arch_concrete';
 
   private selection: CubeGridSelection | null = null;
@@ -478,14 +488,62 @@ export class CubeGridTool {
 
     let added = 0;
     const coord = [0, 0, 0];
-    for (let a = aStart; a < aEnd; a++) {
-      coord[sel.axis] = a;
-      for (let u = sel.uMinQ; u < sel.uMaxQ; u++) {
-        coord[uAxis] = u;
-        for (let v = sel.vMinQ; v < sel.vMaxQ; v++) {
-          coord[vAxis] = v;
-          this.cells.set(cellKey(coord[0], coord[1], coord[2]), this.activeMaterialId);
-          added++;
+    const uSpanQ = sel.uMaxQ - sel.uMinQ;
+    const vSpanQ = sel.vMaxQ - sel.vMinQ;
+    // Architectural Hollow Room Auto-Shell: when pulling upward on a room-sized footprint (>= 1.5m × 1.5m),
+    // automatically build a walkable hollow room (Floor Slab + 4 Perimeter Walls + Roof Slab) so carving
+    // doors/windows immediately opens into a real interior room instead of a solid block!
+    const isUpwardRoomPull =
+      sel.axis === 1 && sel.sign > 0 && uSpanQ >= 6 && vSpanQ >= 6 && (aEnd - aStart) >= 2;
+
+    if (isUpwardRoomPull) {
+      // If continuing an upward pull from a previous roof slab, hollow out the old ceiling interior so the room grows taller cleanly!
+      const prevRoofY = aStart - 1;
+      const belowPrevY = aStart - 2;
+      if (prevRoofY >= 1) {
+        const innerPrevFilled = this.cells.has(cellKey(sel.uMinQ + 2, prevRoofY, sel.vMinQ + 2));
+        const innerBelowEmpty = !this.cells.has(cellKey(sel.uMinQ + 2, belowPrevY, sel.vMinQ + 2));
+        if (innerPrevFilled && innerBelowEmpty) {
+          for (let u = sel.uMinQ + 1; u < sel.uMaxQ - 1; u++) {
+            for (let v = sel.vMinQ + 1; v < sel.vMaxQ - 1; v++) {
+              this.cells.delete(cellKey(u, prevRoofY, v));
+            }
+          }
+        }
+      }
+
+      const hasExistingFloorBelow =
+        aStart >= 1 && this.cells.has(cellKey(sel.uMinQ + 2, aStart - 1, sel.vMinQ + 2));
+      const wt = Math.max(1, Math.min(2, this.wallThicknessQ));
+
+      for (let a = aStart; a < aEnd; a++) {
+        const isFloorSlice = a === aStart && !hasExistingFloorBelow;
+        const isRoofSlice = a === aEnd - 1;
+        coord[sel.axis] = a;
+        for (let u = sel.uMinQ; u < sel.uMaxQ; u++) {
+          coord[uAxis] = u;
+          const onUEdge = u < sel.uMinQ + wt || u >= sel.uMaxQ - wt;
+          for (let v = sel.vMinQ; v < sel.vMaxQ; v++) {
+            coord[vAxis] = v;
+            const onVEdge = v < sel.vMinQ + wt || v >= sel.vMaxQ - wt;
+            if (isFloorSlice || isRoofSlice || onUEdge || onVEdge) {
+              const matId = isFloorSlice ? 'porcelain_tile' : this.activeMaterialId;
+              this.cells.set(cellKey(coord[0], coord[1], coord[2]), matId);
+              added++;
+            }
+          }
+        }
+      }
+    } else {
+      for (let a = aStart; a < aEnd; a++) {
+        coord[sel.axis] = a;
+        for (let u = sel.uMinQ; u < sel.uMaxQ; u++) {
+          coord[uAxis] = u;
+          for (let v = sel.vMinQ; v < sel.vMaxQ; v++) {
+            coord[vAxis] = v;
+            this.cells.set(cellKey(coord[0], coord[1], coord[2]), this.activeMaterialId);
+            added++;
+          }
         }
       }
     }
@@ -705,7 +763,9 @@ export class CubeGridTool {
     let lastSolidLayer = -1;
     const coord = [0, 0, 0];
 
-    for (let layer = 0; layer < maxDepthQ; layer++) {
+    // Cap wall thickness probe to 4 quanta (1.0m) so door/window carving NEVER tunnels across an entire room!
+    const safeMaxDepth = Math.min(maxDepthQ, 4);
+    for (let layer = 0; layer < safeMaxDepth; layer++) {
       const a = sel.sign > 0 ? sel.planeQ - 1 - layer : sel.planeQ + layer;
       coord[axis] = a;
       let hasWallCell = false;

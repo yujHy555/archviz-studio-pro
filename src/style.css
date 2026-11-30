@@ -2320,8 +2320,33 @@ body {
   top: 10px;
   left: 10px;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  z-index: 5;
+  max-width: calc(100% - 112px);
+  padding: 5px 7px;
+  border-radius: 9px;
+  background: rgba(6, 10, 18, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  z-index: 6;
+}
+.char-stage-controls .chip-btn {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(148, 163, 184, 0.36);
+  color: #f1f5f9;
+}
+.char-stage-controls .chip-btn:hover {
+  background: rgba(30, 41, 59, 0.98);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.char-stage-controls .chip-btn.active {
+  background: rgba(14, 165, 233, 0.34);
+  border-color: #38bdf8;
+  color: #ffffff;
 }
 .char-stage-status {
   position: absolute;
@@ -3482,3 +3507,134 @@ body.game-view-mode #cubeGridHud {
 .exp-fmt-btn.obj   { border-color: rgba(124, 58, 237, 0.65); background: rgba(124, 58, 237, 0.16); }
 .exp-fmt-btn.stl   { border-color: rgba(100, 116, 139, 0.65); background: rgba(100, 116, 139, 0.18); }
 .exp-fmt-btn.bundle { border-color: rgba(16, 185, 129, 0.72); background: rgba(16, 185, 129, 0.20); }
+
+
+/* ==================== NEXT-GEN TERRAIN SCULPT & PBR PAINT RADIAL PIE MENUS ==================== */
+.terrain-pie-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 7, 16, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.terrain-pie-overlay.hidden {
+  display: none;
+}
+.terrain-pie-ring {
+  position: relative;
+  width: 390px;
+  height: 390px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.42) 0%, rgba(15, 23, 42, 0.08) 70%, transparent 100%);
+  animation: piePopIn 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+@keyframes piePopIn {
+  from { transform: scale(0.84); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.terrain-pie-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(7, 11, 20, 0.94);
+  border: 2px solid rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 28px rgba(14, 165, 233, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #f8fafc;
+  pointer-events: none;
+}
+.terrain-pie-center strong {
+  font-size: 12px;
+  letter-spacing: 0.05em;
+}
+.terrain-pie-center span {
+  font-size: 9.5px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+.terrain-pie-slice {
+  position: absolute;
+  width: 122px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(10, 16, 28, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.terrain-pie-slice span {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+.terrain-pie-slice:hover,
+.terrain-pie-slice.active {
+  background: rgba(14, 165, 233, 0.34);
+  border-color: #38bdf8;
+  color: #ffffff;
+  transform: scale(1.07);
+}
+.terrain-pie-slice.pie-n  { top: 4px; left: 50%; transform: translateX(-50%); }
+.terrain-pie-slice.pie-n:hover { transform: translateX(-50%) scale(1.07); }
+.terrain-pie-slice.pie-s  { bottom: 4px; left: 50%; transform: translateX(-50%); }
+.terrain-pie-slice.pie-s:hover { transform: translateX(-50%) scale(1.07); }
+.terrain-pie-slice.pie-e  { right: -10px; top: 50%; transform: translateY(-50%); }
+.terrain-pie-slice.pie-e:hover { transform: translateY(-50%) scale(1.07); }
+.terrain-pie-slice.pie-w  { left: -10px; top: 50%; transform: translateY(-50%); }
+.terrain-pie-slice.pie-w:hover { transform: translateY(-50%) scale(1.07); }
+.terrain-pie-slice.pie-ne { top: 54px; right: 16px; }
+.terrain-pie-slice.pie-nw { top: 54px; left: 16px; }
+.terrain-pie-slice.pie-se { bottom: 54px; right: 16px; }
+.terrain-pie-slice.pie-sw { bottom: 54px; left: 16px; }
+
+.terrain-brush-hud {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(7, 12, 22, 0.92);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  font-size: 11.5px;
+  color: #e2e8f0;
+}
+.terrain-brush-hud.hidden {
+  display: none;
+}
+.terrain-hud-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.terrain-hud-slider input[type="range"] {
+  width: 82px;
+}
