@@ -1,5 +1,5 @@
 import { LibreDwg, Dwg_File_Type } from '@mlightcad/libredwg-web';
-import { BlueprintDesign, WallSegmentSpec } from './BlueprintSchema';
+import { BlueprintDesign, RoomSpec, WallSegmentSpec } from './BlueprintSchema';
 
 interface RawCadSegment {
   x1: number;
@@ -16,6 +16,22 @@ interface RawCadArc {
   layer: string;
 }
 
+interface RawCadText {
+  x: number;
+  y: number;
+  text: string;
+}
+
+interface ExtractedWall {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  len: number;
+  thicknessM: number;
+  isExterior: boolean;
+}
+
 type WallOpening = NonNullable<WallSegmentSpec['openings']>[number];
 
 let cachedLibreDwg: Awaited<ReturnType<typeof LibreDwg.create>> | null = null;
@@ -26,88 +42,114 @@ async function getLibreDwgInstance() {
   return cachedLibreDwg;
 }
 
-/** Maps AutoCAD $INSUNITS integer code to meters-per-drawing-unit. */
 function insunitsToMeters(insunits?: number): number | null {
   switch (insunits) {
-    case 1: return 0.0254; // Inches
-    case 2: return 0.3048; // Feet
-    case 4: return 0.001;  // Millimeters
-    case 5: return 0.01;   // Centimeters
-    case 6: return 1.0;    // Meters
+    case 1: return 0.0254;
+    case 2: return 0.3048;
+    case 4: return 0.001;
+    case 5: return 0.01;
+    case 6: return 1.0;
     default: return null;
   }
 }
 
-/**
- * Spatial island clustering: separates real floorplan clusters from far-away Paper-Space titleblocks,
- * dimension legends, or side-by-side upper-floor/elevation drawings.
- */
-function extractPrimaryFloorplanCluster(
-  segments: RawCadSegment[]
-): { primary: RawCadSegment[]; storeyCount: number } {
-  if (segments.length <= 24) return { primary: segments, storeyCount: 1 };
+/** Strips AutoCAD MTEXT formatting codes like {\fBookman Old Style|b1;FIRST FLOOR PLAN } -> FIRST FLOOR PLAN */
+function cleanCadText(raw: string): string {
+  return raw
+    .replace(/\{\\[^;]*;/g, '')
+    .replace(/\\[A-Za-z0-9]+;/g, ' ')
+    .replace(/[{}]/g, '')
+    .replace(/\\P/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-  // Compute robust quantile bounds (5th..95th percentile) to ignore distant titleblock/frame outliers!
+/**
+ * Splits Model Space into spatially disjoint drawing sheets (Floor Plans vs Elevations vs Titleblocks)
+ * using a 2D connected-component grid with an adaptive gap threshold.
+ */
+function clusterDrawingSheets(
+  segments: RawCadSegment[],
+  texts: RawCadText[]
+): Array<{
+  segs: RawCadSegment[];
+  texts: RawCadText[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}> {
+  if (segments.length <= 24) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const s of segments) {
+      minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
+      minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
+    }
+    return [{ segs: segments, texts, minX, maxX, minY, maxY }];
+  }
+
+  // Filter out far-away Paper-Space titleblock frames using 2%..98% quantiles
   const xs: number[] = [];
   const ys: number[] = [];
-  for (const s of segments) {
-    xs.push(s.x1, s.x2);
-    ys.push(s.y1, s.y2);
-  }
+  for (const s of segments) { xs.push(s.x1, s.x2); ys.push(s.y1, s.y2); }
   xs.sort((a, b) => a - b);
   ys.sort((a, b) => a - b);
-  const q05x = xs[Math.floor(xs.length * 0.02)];
-  const q95x = xs[Math.floor(xs.length * 0.98)];
-  const q05y = ys[Math.floor(ys.length * 0.02)];
-  const q95y = ys[Math.floor(ys.length * 0.98)];
-  const spanX = Math.max(1e-3, q95x - q05x);
-  const spanY = Math.max(1e-3, q95y - q05y);
-  const padX = spanX * 0.12;
-  const padY = spanY * 0.12;
+  const qLoX = xs[Math.floor(xs.length * 0.015)];
+  const qHiX = xs[Math.floor(xs.length * 0.985)];
+  const qLoY = ys[Math.floor(ys.length * 0.015)];
+  const qHiY = ys[Math.floor(ys.length * 0.985)];
+  const padX = Math.max(1e-3, qHiX - qLoX) * 0.06;
+  const padY = Math.max(1e-3, qHiY - qLoY) * 0.06;
 
-  const coreSegs = segments.filter((s) => {
+  const core = segments.filter((s) => {
     const mx = (s.x1 + s.x2) * 0.5;
     const my = (s.y1 + s.y2) * 0.5;
-    return mx >= q05x - padX && mx <= q95x + padX && my >= q05y - padY && my <= q95y + padY;
+    return mx >= qLoX - padX && mx <= qHiX + padX && my >= qLoY - padY && my <= qHiY + padY;
   });
-  const working = coreSegs.length >= 8 ? coreSegs : segments;
+  const working = core.length >= 12 ? core : segments;
 
-  // Grid-based connected component clustering (32x32 grid over core bounds)
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const s of working) {
-    minX = Math.min(minX, s.x1, s.x2);
-    maxX = Math.max(maxX, s.x1, s.x2);
-    minY = Math.min(minY, s.y1, s.y2);
-    maxY = Math.max(maxY, s.y1, s.y2);
+    minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
+    minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
   }
-  const gw = Math.max(1e-3, maxX - minX);
-  const gh = Math.max(1e-3, maxY - minY);
-  const N = 36;
-  const cellSegs = new Map<number, number[]>();
+  const spanX = Math.max(1e-3, maxX - minX);
+  const spanY = Math.max(1e-3, maxY - minY);
+
+  // Fine 64x64 grid so narrow empty alleys between Floor 1, Floor 2, and Elevations NEVER bridge!
+  const N = 64;
+  const cellMap = new Map<number, number[]>();
   for (let i = 0; i < working.length; i++) {
     const s = working[i];
     const mx = (s.x1 + s.x2) * 0.5;
     const my = (s.y1 + s.y2) * 0.5;
-    const gx = Math.min(N - 1, Math.max(0, Math.floor(((mx - minX) / gw) * N)));
-    const gy = Math.min(N - 1, Math.max(0, Math.floor(((my - minY) / gh) * N)));
+    const gx = Math.min(N - 1, Math.max(0, Math.floor(((mx - minX) / spanX) * N)));
+    const gy = Math.min(N - 1, Math.max(0, Math.floor(((my - minY) / spanY) * N)));
     const key = gy * N + gx;
-    const arr = cellSegs.get(key);
+    const arr = cellMap.get(key);
     if (arr) arr.push(i);
-    else cellSegs.set(key, [i]);
+    else cellMap.set(key, [i]);
   }
 
-  // BFS over occupied grid cells (8-connected)
   const visited = new Set<number>();
-  const clusters: number[][] = [];
-  for (const key of cellSegs.keys()) {
+  const rawClusters: Array<{
+    segs: RawCadSegment[];
+    texts: RawCadText[];
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  }> = [];
+
+  for (const key of cellMap.keys()) {
     if (visited.has(key)) continue;
-    const queue = [key];
+    const q = [key];
     visited.add(key);
-    const segIdxList: number[] = [];
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      const items = cellSegs.get(cur);
-      if (items) segIdxList.push(...items);
+    const idxs: number[] = [];
+    while (q.length > 0) {
+      const cur = q.shift()!;
+      const list = cellMap.get(cur);
+      if (list) idxs.push(...list);
       const cx = cur % N;
       const cy = Math.floor(cur / N);
       for (let dy = -1; dy <= 1; dy++) {
@@ -116,90 +158,403 @@ function extractPrimaryFloorplanCluster(
           const ny = cy + dy;
           if (nx < 0 || nx >= N || ny < 0 || ny >= N) continue;
           const nk = ny * N + nx;
-          if (cellSegs.has(nk) && !visited.has(nk)) {
+          if (cellMap.has(nk) && !visited.has(nk)) {
             visited.add(nk);
-            queue.push(nk);
+            q.push(nk);
           }
         }
       }
     }
-    clusters.push(segIdxList);
+    if (idxs.length < 4) continue;
+    const segs = idxs.map((i) => working[i]);
+    let cMinX = Infinity, cMaxX = -Infinity, cMinY = Infinity, cMaxY = -Infinity;
+    for (const s of segs) {
+      cMinX = Math.min(cMinX, s.x1, s.x2); cMaxX = Math.max(cMaxX, s.x1, s.x2);
+      cMinY = Math.min(cMinY, s.y1, s.y2); cMaxY = Math.max(cMaxY, s.y1, s.y2);
+    }
+    const cPadX = Math.max(1e-3, cMaxX - cMinX) * 0.14;
+    const cPadY = Math.max(1e-3, cMaxY - cMinY) * 0.18;
+    const cTexts = texts.filter(
+      (t) => t.x >= cMinX - cPadX && t.x <= cMaxX + cPadX && t.y >= cMinY - cPadY && t.y <= cMaxY + cPadY
+    );
+    rawClusters.push({ segs, texts: cTexts, minX: cMinX, maxX: cMaxX, minY: cMinY, maxY: cMaxY });
   }
 
-  clusters.sort((a, b) => b.length - a.length);
-  const primaryCluster = clusters[0] ? clusters[0].map((i) => working[i]) : working;
-  // Detect if a second substantial floorplan sits side-by-side (e.g. Ground Floor + Upper Floor!)
-  const hasSecondPlan =
-    clusters.length >= 2 &&
-    clusters[1].length >= Math.max(25, Math.floor(clusters[0].length * 0.25));
-
-  return { primary: primaryCluster, storeyCount: hasSecondPlan ? 2 : 1 };
+  return rawClusters;
 }
 
 /**
- * Smart architectural scale resolver: cross-checks $INSUNITS against actual door-swing arc radii
- * (standard architectural doors are 0.70m–1.10m) and building footprint span so misconfigured
- * AutoCAD headers (e.g., $INSUNITS=6 Meters when drawn in Centimeters or Millimeters!) NEVER
- * blow up a house to 200m × 200m.
+ * Smart architectural unit inference: cross-checks $INSUNITS against 90° door-swing arc radii
+ * (standard doors are 0.70m–1.10m) and floor-plan span so wrong AutoCAD headers NEVER blow up scale.
  */
 function inferArchitecturalScale(
-  rawSpan: number,
-  rawArcsInCluster: RawCadArc[],
+  planSpan: number,
+  planArcs: RawCadArc[],
   insunits?: number
 ): number {
-  const headerScale = insunitsToMeters(insunits);
-
-  // 1. Check door-swing ARC radii (90-degree architectural door swings are ~0.75m–1.05m!)
-  const radii = rawArcsInCluster
+  const radii = planArcs
     .map((a) => a.radius)
     .filter((r) => Number.isFinite(r) && r > 0.01)
     .sort((a, b) => a - b);
 
-  if (radii.length >= 6) {
-    // Architectural door swings sit in the upper percentiles (small radii are plumbing/furniture curves)
-    const p92 = radii[Math.floor(radii.length * 0.92)];
-    if (p92 >= 550 && p92 <= 1400 && rawSpan * 0.001 >= 4 && rawSpan * 0.001 <= 90) {
-      return 0.001; // Millimeters
-    }
-    if (p92 >= 55 && p92 <= 140 && rawSpan * 0.01 >= 4 && rawSpan * 0.01 <= 90) {
-      return 0.01; // Centimeters
-    }
-    if (p92 >= 24 && p92 <= 46 && rawSpan * 0.0254 >= 4 && rawSpan * 0.0254 <= 90) {
-      return 0.0254; // Inches
-    }
-    if (p92 >= 2.2 && p92 <= 4.2 && rawSpan * 0.3048 >= 4 && rawSpan * 0.3048 <= 90) {
-      return 0.3048; // Feet
-    }
-    if (p92 >= 0.6 && p92 <= 1.35 && rawSpan >= 4 && rawSpan <= 90) {
-      return 1.0; // Meters
-    }
+  if (radii.length >= 4) {
+    const p90 = radii[Math.floor(radii.length * 0.9)];
+    if (p90 >= 550 && p90 <= 1400 && planSpan * 0.001 >= 4 && planSpan * 0.001 <= 85) return 0.001;
+    if (p90 >= 55 && p90 <= 140 && planSpan * 0.01 >= 4 && planSpan * 0.01 <= 85) return 0.01;
+    if (p90 >= 24 && p90 <= 46 && planSpan * 0.0254 >= 4 && planSpan * 0.0254 <= 85) return 0.0254;
+    if (p90 >= 2.2 && p90 <= 4.2 && planSpan * 0.3048 >= 4 && planSpan * 0.3048 <= 85) return 0.3048;
+    if (p90 >= 0.6 && p90 <= 1.35 && planSpan >= 4 && planSpan <= 85) return 1.0;
   }
 
-  // 2. Validate headerScale against sane architectural span (5m..85m)
+  const headerScale = insunitsToMeters(insunits);
   if (headerScale !== null) {
-    const testSpan = rawSpan * headerScale;
-    if (testSpan >= 5.0 && testSpan <= 85.0) return headerScale;
+    const test = planSpan * headerScale;
+    if (test >= 5.0 && test <= 65.0) return headerScale;
   }
 
-  // 3. Fallback span-based inference
-  if (rawSpan > 5500) return 0.001; // Millimeters
-  if (rawSpan > 350) return 0.01;   // Centimeters
-  if (rawSpan > 90) return 0.3048;  // Feet
-  return 1.0;                       // Meters
+  if (planSpan > 4500) return 0.001;
+  if (planSpan > 350) return 0.01;
+  if (planSpan > 90) return 0.3048;
+  return 1.0;
 }
 
 /**
- * Converts extracted raw CAD segments & door-swing arcs (from either .DXF or .DWG) into a
- * pristine Triple-AAA 1:1 metric architectural shell on a proportionally sized designated land parcel:
- * - Accurate structural wall centerline reconstruction (merges double-line walls, drops tiny furniture hatches)
- * - Allocated PBR materials (stucco plaster, sandstone cladding, porcelain floors, bronze frames, UE5 glass)
- * - Working interactive doors (main entry, patio glass slider & interior room doors)
- * - Correctly sized architectural window fittings along exterior walls
- * - ZERO extra props, furniture, elevators or office accessories!
+ * Extracts TRUE architectural structural walls from a floorplan cluster:
+ * 1) Detects parallel double-line wall pairs (0.08m..0.38m apart with >= 0.45m overlap) and collapses each
+ *    pair into a crisp centerline wall — automatically rejecting 100% of dimension lines, section arrows,
+ *    roof ridge/hip lines, kitchen floor tiles, and furniture!
+ * 2) Falls back cleanly to single-line structural walls ONLY for simple synthetic DXFs (< 4 double-line pairs).
+ */
+function extractFloorWallsInMeters(
+  segs: RawCadSegment[],
+  scale: number,
+  originX: number,
+  originY: number
+): ExtractedWall[] {
+  const horiz: Array<{ y: number; a: number; b: number; len: number }> = [];
+  const vert: Array<{ x: number; a: number; b: number; len: number }> = [];
+  const angled: Array<{ x1: number; z1: number; x2: number; z2: number; len: number }> = [];
+
+  for (const s of segs) {
+    const x1 = (s.x1 - originX) * scale;
+    const z1 = (s.y1 - originY) * scale;
+    const x2 = (s.x2 - originX) * scale;
+    const z2 = (s.y2 - originY) * scale;
+    const dx = Math.abs(x2 - x1);
+    const dz = Math.abs(z2 - z1);
+    const len = Math.hypot(dx, dz);
+    if (len < 0.42) continue;
+    if (dz <= Math.max(0.03, len * 0.025)) {
+      horiz.push({ y: (z1 + z2) * 0.5, a: Math.min(x1, x2), b: Math.max(x1, x2), len });
+    } else if (dx <= Math.max(0.03, len * 0.025)) {
+      vert.push({ x: (x1 + x2) * 0.5, a: Math.min(z1, z2), b: Math.max(z1, z2), len });
+    } else if (len >= 1.4) {
+      angled.push({ x1, z1, x2, z2, len });
+    }
+  }
+
+  // Pair parallel double-line walls (8cm..36cm apart, >= 45cm longitudinal overlap)
+  const rawCenterlines: Array<{ x1: number; z1: number; x2: number; z2: number; thick: number }> = [];
+
+  horiz.sort((u, v) => v.len - u.len);
+  const usedH = new Set<number>();
+  for (let i = 0; i < horiz.length; i++) {
+    if (usedH.has(i)) continue;
+    for (let j = i + 1; j < horiz.length; j++) {
+      if (usedH.has(j)) continue;
+      const gap = Math.abs(horiz[i].y - horiz[j].y);
+      if (gap < 0.075 || gap > 0.38) continue;
+      const ovA = Math.max(horiz[i].a, horiz[j].a);
+      const ovB = Math.min(horiz[i].b, horiz[j].b);
+      if (ovB - ovA >= 0.42) {
+        const cy = (horiz[i].y + horiz[j].y) * 0.5;
+        rawCenterlines.push({ x1: ovA, z1: cy, x2: ovB, z2: cy, thick: Math.max(0.14, Math.min(0.32, gap)) });
+        // Mark shorter sibling used if almost fully consumed
+        if (ovB - ovA >= horiz[j].len * 0.75) usedH.add(j);
+        break;
+      }
+    }
+  }
+
+  vert.sort((u, v) => v.len - u.len);
+  const usedV = new Set<number>();
+  for (let i = 0; i < vert.length; i++) {
+    if (usedV.has(i)) continue;
+    for (let j = i + 1; j < vert.length; j++) {
+      if (usedV.has(j)) continue;
+      const gap = Math.abs(vert[i].x - vert[j].x);
+      if (gap < 0.075 || gap > 0.38) continue;
+      const ovA = Math.max(vert[i].a, vert[j].a);
+      const ovB = Math.min(vert[i].b, vert[j].b);
+      if (ovB - ovA >= 0.42) {
+        const cx = (vert[i].x + vert[j].x) * 0.5;
+        rawCenterlines.push({ x1: cx, z1: ovA, x2: cx, z2: ovB, thick: Math.max(0.14, Math.min(0.32, gap)) });
+        if (ovB - ovA >= vert[j].len * 0.75) usedV.add(j);
+        break;
+      }
+    }
+  }
+
+  // Fallback for simple single-line DXFs (like synthetic plans without double-line walls)
+  const usePaired = rawCenterlines.length >= 6;
+  const candidates = usePaired
+    ? rawCenterlines
+    : [
+        ...horiz.map((h) => ({ x1: h.a, z1: h.y, x2: h.b, z2: h.y, thick: 0.22 })),
+        ...vert.map((v) => ({ x1: v.x, z1: v.a, x2: v.x, z2: v.b, thick: 0.22 })),
+        ...angled.map((a) => ({ x1: a.x1, z1: a.z1, x2: a.x2, z2: a.z2, thick: 0.22 })),
+      ];
+
+  // Merge collinear / overlapping wall segments cleanly
+  candidates.sort((a, b) => Math.hypot(b.x2 - b.x1, b.z2 - b.z1) - Math.hypot(a.x2 - a.x1, a.z2 - a.z1));
+  const merged: ExtractedWall[] = [];
+
+  for (const c of candidates) {
+    const len = Math.hypot(c.x2 - c.x1, c.z2 - c.z1);
+    if (len < 0.42) continue;
+    const dx = (c.x2 - c.x1) / len;
+    const dz = (c.z2 - c.z1) / len;
+    const mx = (c.x1 + c.x2) * 0.5;
+    const mz = (c.z1 + c.z2) * 0.5;
+
+    let absorbed = false;
+    for (const e of merged) {
+      const edx = (e.x2 - e.x1) / e.len;
+      const edz = (e.z2 - e.z1) / e.len;
+      if (Math.abs(dx * edx + dz * edz) < 0.97) continue;
+      const perp = Math.abs((mx - e.x1) * -edz + (mz - e.z1) * edx);
+      if (perp > 0.28) continue;
+
+      const p1 = (c.x1 - e.x1) * edx + (c.z1 - e.z1) * edz;
+      const p2 = (c.x2 - e.x1) * edx + (c.z2 - e.z1) * edz;
+      const sMin = Math.min(p1, p2);
+      const sMax = Math.max(p1, p2);
+      if (sMax >= -0.22 && sMin <= e.len + 0.22) {
+        const nMin = Math.min(0, sMin);
+        const nMax = Math.max(e.len, sMax);
+        const ox = e.x1 + edx * nMin;
+        const oz = e.z1 + edz * nMin;
+        e.x1 = ox;
+        e.z1 = oz;
+        e.x2 = ox + edx * (nMax - nMin);
+        e.z2 = oz + edz * (nMax - nMin);
+        e.len = nMax - nMin;
+        e.thicknessM = Math.max(e.thicknessM, c.thick);
+        absorbed = true;
+        break;
+      }
+    }
+    if (!absorbed) {
+      merged.push({
+        x1: c.x1,
+        z1: c.z1,
+        x2: c.x2,
+        z2: c.z2,
+        len,
+        thicknessM: c.thick,
+        isExterior: false,
+      });
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Exact non-rectangular (L-shape / U-shape / stepped) interior footprint decomposition!
+ * Rasterizes the storey's walls onto a 0.5m grid, flood-fills exterior air from the outside border,
+ * classifies exterior vs interior walls, and greedily merges ONLY true enclosed interior cells into
+ * exact non-overlapping RoomSpec floor/roof rectangles (keeping open courtyards 100% open!).
+ */
+function decomposeFootprintAndClassifyWalls(
+  walls: ExtractedWall[],
+  storey: number,
+  floorTexts: Array<{ x: number; z: number; text: string }>,
+  floorMat: string
+): RoomSpec[] {
+  if (walls.length === 0) return [];
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const w of walls) {
+    minX = Math.min(minX, w.x1, w.x2); maxX = Math.max(maxX, w.x1, w.x2);
+    minZ = Math.min(minZ, w.z1, w.z2); maxZ = Math.max(maxZ, w.z1, w.z2);
+  }
+  const cellM = 0.5;
+  const padCells = 2;
+  const gxMin = Math.floor(minX / cellM) - padCells;
+  const gzMin = Math.floor(minZ / cellM) - padCells;
+  const cols = Math.min(180, Math.max(6, Math.ceil(maxX / cellM) - gxMin + padCells + 1));
+  const rows = Math.min(180, Math.max(6, Math.ceil(maxZ / cellM) - gzMin + padCells + 1));
+
+  // 0 = empty, 1 = wall barrier, 2 = exterior air
+  const grid = new Uint8Array(cols * rows);
+  const toGx = (x: number) => Math.min(cols - 1, Math.max(0, Math.floor(x / cellM) - gxMin));
+  const toGz = (z: number) => Math.min(rows - 1, Math.max(0, Math.floor(z / cellM) - gzMin));
+
+  // Rasterize walls (with 1-cell doorway closing tolerance via mild dilation on endpoints)
+  for (const w of walls) {
+    const steps = Math.max(2, Math.ceil(w.len / (cellM * 0.45)));
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const px = w.x1 + (w.x2 - w.x1) * t;
+      const pz = w.z1 + (w.z2 - w.z1) * t;
+      const gx = toGx(px);
+      const gz = toGz(pz);
+      grid[gz * cols + gx] = 1;
+    }
+  }
+
+  // Seal narrow 1-cell doorway gaps (up to 1.0m) between collinear wall endpoints so flood-fill stays outside!
+  for (let gz = 1; gz < rows - 1; gz++) {
+    for (let gx = 1; gx < cols - 1; gx++) {
+      const i = gz * cols + gx;
+      if (grid[i] !== 0) continue;
+      if (
+        (grid[i - 1] === 1 && grid[i + 1] === 1) ||
+        (grid[i - cols] === 1 && grid[i + cols] === 1)
+      ) {
+        grid[i] = 1;
+      }
+    }
+  }
+
+  // BFS exterior flood-fill from all 4 outer border edges
+  const queue: number[] = [];
+  for (let gx = 0; gx < cols; gx++) {
+    if (grid[gx] === 0) { grid[gx] = 2; queue.push(gx); }
+    const bot = (rows - 1) * cols + gx;
+    if (grid[bot] === 0) { grid[bot] = 2; queue.push(bot); }
+  }
+  for (let gz = 0; gz < rows; gz++) {
+    const l = gz * cols;
+    if (grid[l] === 0) { grid[l] = 2; queue.push(l); }
+    const r = gz * cols + (cols - 1);
+    if (grid[r] === 0) { grid[r] = 2; queue.push(r); }
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const cx = cur % cols;
+    const cz = Math.floor(cur / cols);
+    const nbrs = [
+      cx > 0 ? cur - 1 : -1,
+      cx < cols - 1 ? cur + 1 : -1,
+      cz > 0 ? cur - cols : -1,
+      cz < rows - 1 ? cur + cols : -1,
+    ];
+    for (const n of nbrs) {
+      if (n >= 0 && grid[n] === 0) {
+        grid[n] = 2;
+        queue.push(n);
+      }
+    }
+  }
+
+  // Classify each wall as EXTERIOR if one normal side touches exterior air (2) and the other touches interior/wall!
+  for (const w of walls) {
+    const mx = (w.x1 + w.x2) * 0.5;
+    const mz = (w.z1 + w.z2) * 0.5;
+    const nx = -(w.z2 - w.z1) / Math.max(0.01, w.len);
+    const nz = (w.x2 - w.x1) / Math.max(0.01, w.len);
+    const sideA = grid[toGz(mz + nz * 0.85) * cols + toGx(mx + nx * 0.85)];
+    const sideB = grid[toGz(mz - nz * 0.85) * cols + toGx(mx - nx * 0.85)];
+    w.isExterior = sideA === 2 || sideB === 2;
+  }
+
+  // Occupied interior mask = cells NOT exterior air (grid !== 2)
+  const occ = new Uint8Array(cols * rows);
+  let occCount = 0;
+  for (let i = 0; i < occ.length; i++) {
+    if (grid[i] !== 2) { occ[i] = 1; occCount++; }
+  }
+
+  // If walls weren't watertight enough to enclose interior, fall back to wall-bounding rectangle
+  if (occCount < 8) {
+    return [
+      {
+        id: `cad-l${storey}-plate-0`,
+        name: storey === 0 ? 'GROUND FLOOR PLATE' : 'UPPER FLOOR PLATE',
+        storey,
+        x: +((minX + maxX) * 0.5).toFixed(3),
+        z: +((minZ + maxZ) * 0.5).toFixed(3),
+        w: +Math.max(3, maxX - minX).toFixed(3),
+        d: +Math.max(3, maxZ - minZ).toFixed(3),
+        floorMaterial: floorMat,
+        ceilingHeightM: 3.1,
+      },
+    ];
+  }
+
+  // Greedy maximal-rectangle decomposition of the L-shaped / polygonal interior mask!
+  const used = new Uint8Array(cols * rows);
+  const rooms: RoomSpec[] = [];
+  let rIdx = 0;
+
+  for (let gz = 0; gz < rows; gz++) {
+    for (let gx = 0; gx < cols; gx++) {
+      if (occ[gz * cols + gx] !== 1 || used[gz * cols + gx] === 1) continue;
+      // Expand maximally along X
+      let xEnd = gx;
+      while (xEnd + 1 < cols && occ[gz * cols + xEnd + 1] === 1 && used[gz * cols + xEnd + 1] === 0) {
+        xEnd++;
+      }
+      // Expand maximally along Z while entire [gx..xEnd] row is occupied & unused
+      let zEnd = gz;
+      while (zEnd + 1 < rows) {
+        let rowOk = true;
+        for (let x = gx; x <= xEnd; x++) {
+          if (occ[(zEnd + 1) * cols + x] !== 1 || used[(zEnd + 1) * cols + x] === 1) {
+            rowOk = false;
+            break;
+          }
+        }
+        if (!rowOk) break;
+        zEnd++;
+      }
+      for (let z = gz; z <= zEnd; z++) {
+        for (let x = gx; x <= xEnd; x++) used[z * cols + x] = 1;
+      }
+      const rx1 = (gxMin + gx) * cellM;
+      const rx2 = (gxMin + xEnd + 1) * cellM;
+      const rz1 = (gzMin + gz) * cellM;
+      const rz2 = (gzMin + zEnd + 1) * cellM;
+      const rw = rx2 - rx1;
+      const rd = rz2 - rz1;
+      if (rw < 0.9 || rd < 0.9) continue;
+
+      // Pick any real CAD room label falling inside this rectangle!
+      const labelHit = floorTexts.find(
+        (t) =>
+          t.x >= rx1 - 0.5 &&
+          t.x <= rx2 + 0.5 &&
+          t.z >= rz1 - 0.5 &&
+          t.z <= rz2 + 0.5 &&
+          !/floor|plan|up|down|^[ab]$/i.test(t.text)
+      );
+      rooms.push({
+        id: `cad-l${storey}-plate-${rIdx++}`,
+        name: labelHit ? labelHit.text.toUpperCase() : storey === 0 ? `L0 WING ${rIdx}` : `L1 SUITE ${rIdx}`,
+        storey,
+        x: +((rx1 + rx2) * 0.5).toFixed(3),
+        z: +((rz1 + rz2) * 0.5).toFixed(3),
+        w: +rw.toFixed(3),
+        d: +rd.toFixed(3),
+        floorMaterial: floorMat,
+        ceilingHeightM: 3.1,
+      });
+    }
+  }
+
+  return rooms;
+}
+
+/**
+ * Converts extracted CAD segments, door-swing arcs & room/sheet text labels into an
+ * architecturally faithful 1:1 metric 3D Base Shell (supporting L-shaped & multi-storey plans!).
  */
 function buildArchitecturalShellFromCad(
   rawSegments: RawCadSegment[],
   rawArcs: RawCadArc[],
+  rawTexts: RawCadText[],
   fileName: string,
   formatLabel: 'DXF' | 'DWG',
   insunits?: number
@@ -226,7 +581,6 @@ function buildArchitecturalShellFromCad(
   let filtered = rawSegments.filter((s) => !isNonWallLayer(s.layer));
   if (filtered.length < 4) filtered = rawSegments;
 
-  // Separate explicit door/window hint segments from wall segments
   const doorHintPts: Array<{ x: number; y: number }> = [];
   const winHintPts: Array<{ x: number; y: number }> = [];
   const wallSegs: RawCadSegment[] = [];
@@ -248,350 +602,239 @@ function buildArchitecturalShellFromCad(
     throw new Error(`No 2D wall geometry (LINE / LWPOLYLINE) found in this ${formatLabel} file.`);
   }
 
-  // Isolate the primary floorplan cluster (ignoring distant Paper Space frames & separating multi-floor sheets)
-  const { primary: activeWalls, storeyCount } = extractPrimaryFloorplanCluster(activeWallsAll);
+  // 1. Cluster Model Space into distinct drawing sheets & reject Elevations / Sections / Titleblocks!
+  const sheets = clusterDrawingSheets(activeWallsAll, rawTexts);
+  const scoredSheets = sheets.map((sh) => {
+    const joined = sh.texts.map((t) => t.text.toUpperCase()).join(' | ');
+    const isElevation = /ELEVATION|ALZADO|FACHADA|SECTION|CORTE|COPYRIGHT|NOT TO SCALE|SHEET NUMBER/.test(joined);
+    const isSecondFloor = /SECOND FLOOR|UPPER FLOOR|LEVEL 1|PLANTA ALTA|2ND FLOOR/.test(joined);
+    const isFirstFloor = /FIRST FLOOR|GROUND FLOOR|LEVEL 0|PLANTA BAJA|1ST FLOOR/.test(joined);
+    const roomHits = (joined.match(/BEDROOM|KITCHEN|LIVING|DINING|BATHROOM|ACCESS|GARAGE|HALL|OFFICE/g) || []).length;
+    return { sh, isElevation, isSecondFloor, isFirstFloor, roomHits };
+  });
 
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const s of activeWalls) {
-    minX = Math.min(minX, s.x1, s.x2);
-    maxX = Math.max(maxX, s.x1, s.x2);
-    minY = Math.min(minY, s.y1, s.y2);
-    maxY = Math.max(maxY, s.y1, s.y2);
-  }
+  // Pick Ground Floor (Level 0) & optional Upper Floor (Level 1) sheets!
+  const validFloorSheets = scoredSheets.filter((s) => !s.isElevation);
+  const floor0Entry =
+    validFloorSheets.find((s) => s.isFirstFloor) ||
+    validFloorSheets.sort((a, b) => b.roomHits - a.roomHits || b.sh.segs.length - a.sh.segs.length)[0] ||
+    scoredSheets[0];
 
-  const rawSpan = Math.max(maxX - minX, maxY - minY);
-  const arcsInCluster = rawArcs.filter(
-    (a) => a.cx >= minX - rawSpan * 0.05 && a.cx <= maxX + rawSpan * 0.05 && a.cy >= minY - rawSpan * 0.05 && a.cy <= maxY + rawSpan * 0.05
+  const floor1Entry = validFloorSheets.find((s) => s !== floor0Entry && s.isSecondFloor) || null;
+
+  // 2. Infer accurate architectural metric scale using Level 0's span & door-swing arcs!
+  const f0 = floor0Entry.sh;
+  const f0Span = Math.max(f0.maxX - f0.minX, f0.maxY - f0.minY);
+  const f0Arcs = rawArcs.filter(
+    (a) => a.cx >= f0.minX - f0Span * 0.05 && a.cx <= f0.maxX + f0Span * 0.05 && a.cy >= f0.minY - f0Span * 0.05 && a.cy <= f0.maxY + f0Span * 0.05
   );
-  const scale = inferArchitecturalScale(rawSpan, arcsInCluster, insunits);
+  const scale = inferArchitecturalScale(f0Span, f0Arcs, insunits);
 
-  // Also check filename hint for multi-storey plans (e.g., "two-floors", "2-storey", "double-storey")
-  const lowerName = fileName.toLowerCase();
-  const detectedStoreys =
-    storeyCount >= 2 ||
-    lowerName.includes('two-floor') ||
-    lowerName.includes('two_floor') ||
-    lowerName.includes('2-floor') ||
-    lowerName.includes('2-storey') ||
-    lowerName.includes('double-storey')
-      ? 2
-      : 1;
+  // 3. Extract true structural walls for Level 0 centered on its wall bounding box
+  const rawCenterX = (f0.minX + f0.maxX) * 0.5;
+  const rawCenterY = (f0.minY + f0.maxY) * 0.5;
+  const l0WallsRaw = extractFloorWallsInMeters(f0.segs, scale, rawCenterX, rawCenterY);
 
-  // Convert raw cluster segments to meters & filter out tiny furniture/fixture/hatch lines (< 0.55m!)
-  const cx = (minX + maxX) * 0.5;
-  const cy = (minY + maxY) * 0.5;
-  const metricSegs: Array<{ x1: number; z1: number; x2: number; z2: number; len: number; horiz: boolean; vert: boolean }> = [];
-  for (const s of activeWalls) {
-    const x1 = (s.x1 - cx) * scale;
-    const z1 = (s.y1 - cy) * scale;
-    const x2 = (s.x2 - cx) * scale;
-    const z2 = (s.y2 - cy) * scale;
-    const dx = Math.abs(x2 - x1);
-    const dz = Math.abs(z2 - z1);
-    const len = Math.hypot(dx, dz);
-    if (len < 0.55) continue;
-    const horiz = dz < 0.08 * len;
-    const vert = dx < 0.08 * len;
-    // Prefer orthogonal architectural walls & substantial angled walls (> 1.4m)
-    if (!horiz && !vert && len < 1.4) continue;
-    metricSegs.push({ x1, z1, x2, z2, len, horiz, vert });
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const w of l0WallsRaw) {
+    minX = Math.min(minX, w.x1, w.x2); maxX = Math.max(maxX, w.x1, w.x2);
+    minZ = Math.min(minZ, w.z1, w.z2); maxZ = Math.max(maxZ, w.z1, w.z2);
+  }
+  const shiftX = Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0;
+  const shiftZ = Number.isFinite(minZ) ? (minZ + maxZ) * 0.5 : 0;
+  for (const w of l0WallsRaw) {
+    w.x1 -= shiftX; w.x2 -= shiftX;
+    w.z1 -= shiftZ; w.z2 -= shiftZ;
   }
 
-  // Recompute tight architectural wall bounding box from surviving structural walls
-  let wMinX = Infinity, wMaxX = -Infinity, wMinZ = Infinity, wMaxZ = -Infinity;
-  for (const s of metricSegs) {
-    wMinX = Math.min(wMinX, s.x1, s.x2);
-    wMaxX = Math.max(wMaxX, s.x1, s.x2);
-    wMinZ = Math.min(wMinZ, s.z1, s.z2);
-    wMaxZ = Math.max(wMaxZ, s.z1, s.z2);
-  }
-  const hasRealWalls = metricSegs.length >= 4 && Number.isFinite(wMinX);
-  const shiftX = hasRealWalls ? (wMinX + wMaxX) * 0.5 : 0;
-  const shiftZ = hasRealWalls ? (wMinZ + wMaxZ) * 0.5 : 0;
-  for (const s of metricSegs) {
-    s.x1 -= shiftX; s.x2 -= shiftX;
-    s.z1 -= shiftZ; s.z2 -= shiftZ;
-  }
+  const widthM = Math.max(6.0, Math.min(55.0, +(Number.isFinite(minX) ? Math.max(4, maxX - minX) : f0Span * scale).toFixed(2)));
+  const depthM = Math.max(6.0, Math.min(55.0, +(Number.isFinite(minZ) ? Math.max(4, maxZ - minZ) : f0Span * scale).toFixed(2)));
 
-  const widthM = Math.max(
-    6.0,
-    Math.min(68.0, +(hasRealWalls ? Math.max(4.0, wMaxX - wMinX) : Math.max(6.0, (maxX - minX) * scale)).toFixed(2))
-  );
-  const depthM = Math.max(
-    6.0,
-    Math.min(68.0, +(hasRealWalls ? Math.max(4.0, wMaxZ - wMinZ) : Math.max(6.0, (maxY - minY) * scale)).toFixed(2))
-  );
-  const hw = widthM * 0.5;
-  const hd = depthM * 0.5;
+  // Convert Level 0 text labels & door hints into exact Level 0 recentered meters
+  const toL0M = (x: number, y: number) => ({
+    x: (x - rawCenterX) * scale - shiftX,
+    z: (y - rawCenterY) * scale - shiftZ,
+  });
+  const l0TextsM = f0.texts.map((t) => ({ ...toL0M(t.x, t.y), text: t.text }));
+  const l0DoorHints = [
+    ...doorHintPts.map((p) => toL0M(p.x, p.y)),
+    ...f0Arcs.filter((a) => a.radius * scale >= 0.55 && a.radius * scale <= 1.35).map((a) => toL0M(a.cx, a.cy)),
+  ];
+  const l0WinHints = winHintPts.map((p) => toL0M(p.x, p.y));
 
-  // Convert door-swing arcs (radius 0.55m..1.35m) into doorway hint points (in recentered meters!)
-  const doorHintsM: Array<{ x: number; z: number }> = [];
-  for (const pt of doorHintPts) {
-    doorHintsM.push({ x: (pt.x - cx) * scale - shiftX, z: (pt.y - cy) * scale - shiftZ });
-  }
-  for (const arc of arcsInCluster) {
-    const rM = arc.radius * scale;
-    if (rM >= 0.55 && rM <= 1.35) {
-      doorHintsM.push({ x: (arc.cx - cx) * scale - shiftX, z: (arc.cy - cy) * scale - shiftZ });
-    }
-  }
-  const winHintsM = winHintPts.map((pt) => ({
-    x: (pt.x - cx) * scale - shiftX,
-    z: (pt.y - cy) * scale - shiftZ,
-  }));
+  // Decompose exact L-shape / polygonal interior rooms & classify Exterior vs Interior walls on Level 0!
+  const rooms: RoomSpec[] = decomposeFootprintAndClassifyWalls(l0WallsRaw, 0, l0TextsM, 'travertine_marble');
 
-  // Collapse parallel double-line walls (0.06m..0.38m apart) & collinear overlaps into crisp centerlines!
-  metricSegs.sort((a, b) => b.len - a.len);
-  const mergedWalls: Array<{ x1: number; z1: number; x2: number; z2: number; len: number; isExterior: boolean }> = [];
-
-  for (const s of metricSegs) {
-    const dirX = (s.x2 - s.x1) / s.len;
-    const dirZ = (s.z2 - s.z1) / s.len;
-    const mx = (s.x1 + s.x2) * 0.5;
-    const mz = (s.z1 + s.z2) * 0.5;
-
-    let merged = false;
-    for (const e of mergedWalls) {
-      const eDirX = (e.x2 - e.x1) / e.len;
-      const eDirZ = (e.z2 - e.z1) / e.len;
-      const parallel = Math.abs(dirX * eDirX + dirZ * eDirZ) > 0.96;
-      if (!parallel) continue;
-
-      // Perpendicular distance from s's midpoint to e's infinite line
-      const vx = mx - e.x1;
-      const vz = mz - e.z1;
-      const perp = Math.abs(vx * -eDirZ + vz * eDirX);
-      if (perp > 0.36) continue;
-
-      // Check longitudinal projection overlap along e
-      const p1 = (s.x1 - e.x1) * eDirX + (s.z1 - e.z1) * eDirZ;
-      const p2 = (s.x2 - e.x1) * eDirX + (s.z2 - e.z1) * eDirZ;
-      const sMin = Math.min(p1, p2);
-      const sMax = Math.max(p1, p2);
-      if (sMax >= -0.25 && sMin <= e.len + 0.25) {
-        // Extend existing wall if this segment lengthens it, otherwise treat as double-line sibling & skip!
-        const newMin = Math.min(0, sMin);
-        const newMax = Math.max(e.len, sMax);
-        if (newMax - newMin > e.len + 0.12 && perp < 0.14) {
-          e.x1 = e.x1 + eDirX * newMin;
-          e.z1 = e.z1 + eDirZ * newMin;
-          e.x2 = e.x1 + eDirX * (newMax - newMin);
-          e.z2 = e.z1 + eDirZ * (newMax - newMin);
-          e.len = newMax - newMin;
-        }
-        merged = true;
-        break;
-      }
-    }
-    if (merged) continue;
-
-    // Classify exterior vs interior using tight proximity to outer building perimeter
-    const onOuterX =
-      (Math.abs(Math.abs(s.x1) - hw) < 0.65 && Math.abs(Math.abs(s.x2) - hw) < 0.65);
-    const onOuterZ =
-      (Math.abs(Math.abs(s.z1) - hd) < 0.65 && Math.abs(Math.abs(s.z2) - hd) < 0.65);
-    const isExterior = onOuterX || onOuterZ;
-
-    // Snap nearly-axis-aligned walls cleanly so corners are razor sharp
-    let x1 = s.x1, z1 = s.z1, x2 = s.x2, z2 = s.z2;
-    if (s.horiz) {
-      const avgZ = (z1 + z2) * 0.5;
-      z1 = avgZ; z2 = avgZ;
-    } else if (s.vert) {
-      const avgX = (x1 + x2) * 0.5;
-      x1 = avgX; x2 = avgX;
-    }
-    mergedWalls.push({ x1, z1, x2, z2, len: Math.hypot(x2 - x1, z2 - z1), isExterior });
-    if (mergedWalls.length >= 68) break;
-  }
-
-  // Guarantee a watertight outer architectural shell if the CAD lacked outer perimeter lines
-  const extCount = mergedWalls.filter((w) => w.isExterior).length;
-  if (extCount < 4) {
-    mergedWalls.unshift(
-      { x1: -hw, z1: -hd, x2: hw, z2: -hd, len: widthM, isExterior: true },
-      { x1: hw, z1: -hd, x2: hw, z2: hd, len: depthM, isExterior: true },
-      { x1: hw, z1: hd, x2: -hw, z2: hd, len: widthM, isExterior: true },
-      { x1: -hw, z1: hd, x2: -hw, z2: -hd, len: depthM, isExterior: true }
+  // 4. If a Second Floor Plan sheet exists, extract its exact compact walls & register directly over Level 0!
+  let l1WallsRaw: ExtractedWall[] = [];
+  let l1DoorHints: Array<{ x: number; z: number }> = [];
+  if (floor1Entry) {
+    const f1 = floor1Entry.sh;
+    const f1Span = Math.max(f1.maxX - f1.minX, f1.maxY - f1.minY);
+    const f1Arcs = rawArcs.filter(
+      (a) => a.cx >= f1.minX - f1Span * 0.05 && a.cx <= f1.maxX + f1Span * 0.05 && a.cy >= f1.minY - f1Span * 0.05 && a.cy <= f1.maxY + f1Span * 0.05
     );
+
+    // Exact staircase registration: match DOWN on Floor 2 -> UP on Floor 1!
+    const upLabel = f0.texts.find((t) => /^UP$|^SUBE$|STAIR/i.test(t.text));
+    const downLabel = f1.texts.find((t) => /^DOWN$|^BAJA$|STAIR/i.test(t.text));
+    const f1OriginX = upLabel && downLabel ? rawCenterX + (downLabel.x - upLabel.x) : (f1.minX + f1.maxX) * 0.5;
+    const f1OriginY = upLabel && downLabel ? rawCenterY + (downLabel.y - upLabel.y) : (f1.minY + f1.maxY) * 0.5;
+
+    l1WallsRaw = extractFloorWallsInMeters(f1.segs, scale, f1OriginX, f1OriginY);
+    for (const w of l1WallsRaw) {
+      w.x1 -= shiftX; w.x2 -= shiftX;
+      w.z1 -= shiftZ; w.z2 -= shiftZ;
+    }
+    const toL1M = (x: number, y: number) => ({
+      x: (x - f1OriginX) * scale - shiftX,
+      z: (y - f1OriginY) * scale - shiftZ,
+    });
+    const l1TextsM = f1.texts.map((t) => ({ ...toL1M(t.x, t.y), text: t.text }));
+    l1DoorHints = f1Arcs
+      .filter((a) => a.radius * scale >= 0.55 && a.radius * scale <= 1.35)
+      .map((a) => toL1M(a.cx, a.cy));
+
+    const l1Rooms = decomposeFootprintAndClassifyWalls(l1WallsRaw, 1, l1TextsM, 'oak_floor');
+    rooms.push(...l1Rooms);
   }
 
-  // Helper: distance from 2D point to wall segment + normalized position t along wall
-  const projectPointToWall = (px: number, pz: number, w: { x1: number; z1: number; x2: number; z2: number; len: number }) => {
+  // 5. Convert walls on each storey to WallSegmentSpecs with working Interactive Doors & sized Windows!
+  const finalWalls: WallSegmentSpec[] = [];
+  const projectPointToWall = (px: number, pz: number, w: ExtractedWall) => {
     const dx = w.x2 - w.x1;
     const dz = w.z2 - w.z1;
     const t = Math.max(0, Math.min(1, ((px - w.x1) * dx + (pz - w.z1) * dz) / (w.len * w.len)));
-    const projX = w.x1 + dx * t;
-    const projZ = w.z1 + dz * t;
-    return { dist: Math.hypot(px - projX, pz - projZ), t };
+    return { dist: Math.hypot(px - (w.x1 + dx * t), pz - (w.z1 + dz * t)), t };
   };
 
-  // Convert merged walls into WallSegmentSpecs with interactive Doors & correctly sized Architectural Windows!
-  const finalWalls: WallSegmentSpec[] = [];
-  let hasMainDoor = false;
-  let hasPatioSlider = false;
-  let interiorDoorCount = 0;
+  const buildStoreyWalls = (
+    storeyWalls: ExtractedWall[],
+    storey: number,
+    doorHints: Array<{ x: number; z: number }>,
+    winHints: Array<{ x: number; z: number }>
+  ) => {
+    let hasMainDoor = storey > 0;
+    let interiorDoorCount = 0;
 
-  for (let i = 0; i < mergedWalls.length; i++) {
-    const w = mergedWalls[i];
-    const openings: WallOpening[] = [];
-    const marginT = Math.min(0.24, 0.72 / Math.max(1.5, w.len));
+    for (let i = 0; i < storeyWalls.length; i++) {
+      const w = storeyWalls[i];
+      const openings: WallOpening[] = [];
+      const marginT = Math.min(0.24, 0.65 / Math.max(1.4, w.len));
 
-    const tryAddOpening = (
-      tCenter: number,
-      widthMOp: number,
-      sillM: number,
-      topM: number,
-      kind: WallOpening['kind']
-    ): boolean => {
-      const halfT = (widthMOp * 0.5) / Math.max(1.0, w.len);
-      const tStart = +(tCenter - halfT).toFixed(3);
-      const tEnd = +(tCenter + halfT).toFixed(3);
-      if (tStart < 0.05 || tEnd > 0.95 || tEnd - tStart < 0.04) return false;
-      const padT = 0.25 / Math.max(1.0, w.len);
-      if (openings.some((op) => !(tEnd + padT < op.tStart || tStart - padT > op.tEnd))) return false;
-      openings.push({ tStart, tEnd, sillM, topM, kind });
-      return true;
-    };
+      const tryAddOpening = (
+        tCenter: number,
+        widthMOp: number,
+        sillM: number,
+        topM: number,
+        kind: WallOpening['kind']
+      ): boolean => {
+        const halfT = (widthMOp * 0.5) / Math.max(1.0, w.len);
+        const tStart = +(tCenter - halfT).toFixed(3);
+        const tEnd = +(tCenter + halfT).toFixed(3);
+        if (tStart < 0.06 || tEnd > 0.94 || tEnd - tStart < 0.04) return false;
+        const padT = 0.25 / Math.max(1.0, w.len);
+        if (openings.some((op) => !(tEnd + padT < op.tStart || tStart - padT > op.tEnd))) return false;
+        openings.push({ tStart, tEnd, sillM, topM, kind });
+        return true;
+      };
 
-    // 1. Place detected CAD doors along this wall (from DOOR layer or door-swing ARCs)
-    for (const pt of doorHintsM) {
-      if (w.len < 1.55) break;
-      const proj = projectPointToWall(pt.x, pt.z, w);
-      if (proj.dist < 1.05 && proj.t > marginT && proj.t < 1 - marginT) {
-        const doorW = w.isExterior ? 1.15 : 0.92;
-        if (tryAddOpening(proj.t, doorW, 0, 2.25, 'door')) {
-          if (w.isExterior) hasMainDoor = true;
-          else interiorDoorCount++;
-        }
-      }
-      if (openings.length >= 2) break;
-    }
-
-    // 2. Ensure main exterior entrance door & patio glass slider exist for immediate walkthrough
-    if (w.isExterior && w.len >= 3.2) {
-      const isSouthOrFront = Math.abs(w.z1 + hd) < 0.75 && Math.abs(w.z2 + hd) < 0.75;
-      const isNorthOrGarden = Math.abs(w.z1 - hd) < 0.75 && Math.abs(w.z2 - hd) < 0.75;
-      if (!hasMainDoor && isSouthOrFront && tryAddOpening(0.5, 1.25, 0, 2.35, 'door')) {
-        hasMainDoor = true;
-      } else if (!hasPatioSlider && isNorthOrGarden && w.len >= 4.2) {
-        const sliderW = +Math.min(3.4, Math.max(2.2, w.len * 0.3)).toFixed(2);
-        if (tryAddOpening(0.5, sliderW, 0, 2.55, 'glass_slider')) hasPatioSlider = true;
-      }
-    }
-
-    // 3. Ensure long interior partition walls have a working interactive doorway
-    if (!w.isExterior && w.len >= 3.0 && openings.length === 0 && interiorDoorCount < 10) {
-      if (tryAddOpening(0.5, 0.92, 0, 2.2, 'door')) interiorDoorCount++;
-    }
-
-    // 4. Correctly sized architectural window fittings along exterior walls
-    if (w.isExterior && w.len >= 2.6) {
-      for (const pt of winHintsM) {
+      // Detected CAD doors from DOOR layers & door-swing arcs
+      for (const pt of doorHints) {
+        if (w.len < 1.35) break;
         const proj = projectPointToWall(pt.x, pt.z, w);
-        if (proj.dist < 0.85 && proj.t > marginT && proj.t < 1 - marginT) {
-          const winW = +Math.min(2.4, Math.max(1.1, w.len * 0.22)).toFixed(2);
-          tryAddOpening(proj.t, winW, 0.85, 2.65, 'window');
+        if (proj.dist < 0.95 && proj.t > marginT && proj.t < 1 - marginT) {
+          const doorW = w.isExterior ? 1.1 : 0.88;
+          if (tryAddOpening(proj.t, doorW, 0, 2.2, 'door')) {
+            if (w.isExterior) hasMainDoor = true;
+            else interiorDoorCount++;
+          }
+        }
+        if (openings.length >= 2) break;
+      }
+
+      // Interior doorways on long partitions if none detected
+      if (!w.isExterior && w.len >= 3.4 && openings.length === 0 && interiorDoorCount < 10) {
+        if (tryAddOpening(0.5, 0.88, 0, 2.18, 'door')) interiorDoorCount++;
+      }
+
+      // Correctly sized architectural window fittings along exterior walls
+      if (w.isExterior && w.len >= 2.4) {
+        for (const pt of winHints) {
+          const proj = projectPointToWall(pt.x, pt.z, w);
+          if (proj.dist < 0.85 && proj.t > marginT && proj.t < 1 - marginT) {
+            tryAddOpening(proj.t, +Math.min(2.2, Math.max(1.1, w.len * 0.24)).toFixed(2), 0.85, 2.55, 'window');
+          }
+        }
+        const bayCount = Math.max(1, Math.min(3, Math.floor(w.len / 3.8)));
+        for (let b = 0; b < bayCount; b++) {
+          const tPos = +((b + 0.5) / bayCount).toFixed(3);
+          if (tPos <= marginT || tPos >= 1 - marginT) continue;
+          const idealW = +Math.min(2.0, Math.max(1.1, (w.len / bayCount) * 0.42)).toFixed(2);
+          tryAddOpening(tPos, idealW, 0.85, 2.55, 'window');
         }
       }
-      const bayCount = Math.max(1, Math.min(4, Math.floor(w.len / 3.8)));
-      for (let b = 0; b < bayCount; b++) {
-        const tPos = +((b + 0.5) / bayCount).toFixed(3);
-        if (tPos <= marginT || tPos >= 1 - marginT) continue;
-        const idealWinW = +Math.min(2.2, Math.max(1.15, (w.len / bayCount) * 0.44)).toFixed(2);
-        tryAddOpening(tPos, idealWinW, 0.85, 2.65, 'window');
-      }
-    }
 
-    openings.sort((a, b) => a.tStart - b.tStart);
-    finalWalls.push({
-      id: `cad-w-${i}`,
-      storey: 0,
-      x1: +w.x1.toFixed(3),
-      z1: +w.z1.toFixed(3),
-      x2: +w.x2.toFixed(3),
-      z2: +w.z2.toFixed(3),
-      thicknessM: w.isExterior ? 0.26 : 0.15,
-      heightM: 3.1,
-      isExterior: w.isExterior,
-      material: w.isExterior ? 'stucco_plaster' : 'interior_plaster',
-      openings: openings.length > 0 ? openings : undefined,
-    });
-  }
-
-  // Fallback main entry door if none placed yet
-  if (!hasMainDoor) {
-    const longestExt = finalWalls.filter((w) => w.isExterior).sort((a, b) =>
-      Math.hypot(b.x2 - b.x1, b.z2 - b.z1) - Math.hypot(a.x2 - a.x1, a.z2 - a.z1)
-    )[0];
-    if (longestExt) {
-      const len = Math.max(2, Math.hypot(longestExt.x2 - longestExt.x1, longestExt.z2 - longestExt.z1));
-      const halfT = Math.min(0.2, 0.62 / len);
-      longestExt.openings = [{ tStart: +(0.5 - halfT).toFixed(3), tEnd: +(0.5 + halfT).toFixed(3), sillM: 0, topM: 2.35, kind: 'door' }];
-    }
-  }
-
-  // Replicate clean exterior + partition shell onto Level 1 when a 2-storey plan is detected!
-  if (detectedStoreys >= 2) {
-    const l0Walls = finalWalls.slice();
-    for (let i = 0; i < l0Walls.length; i++) {
-      const w = l0Walls[i];
+      openings.sort((a, b) => a.tStart - b.tStart);
       finalWalls.push({
-        ...w,
-        id: `cad-l1-w-${i}`,
-        storey: 1,
-        openings: w.isExterior
-          ? w.openings?.filter((o) => o.kind === 'window')
-          : w.openings,
+        id: `cad-l${storey}-w-${i}`,
+        storey,
+        x1: +w.x1.toFixed(3),
+        z1: +w.z1.toFixed(3),
+        x2: +w.x2.toFixed(3),
+        z2: +w.z2.toFixed(3),
+        thicknessM: +Math.max(0.14, Math.min(0.28, w.thicknessM)).toFixed(3),
+        heightM: 3.1,
+        isExterior: w.isExterior,
+        material: w.isExterior ? 'stucco_plaster' : 'interior_plaster',
+        openings: openings.length > 0 ? openings : undefined,
       });
     }
+
+    if (!hasMainDoor) {
+      const longestExt = finalWalls
+        .filter((w) => w.storey === 0 && w.isExterior)
+        .sort((a, b) => Math.hypot(b.x2 - b.x1, b.z2 - b.z1) - Math.hypot(a.x2 - a.x1, a.z2 - a.z1))[0];
+      if (longestExt) {
+        const len = Math.max(2, Math.hypot(longestExt.x2 - longestExt.x1, longestExt.z2 - longestExt.z1));
+        const halfT = Math.min(0.2, 0.58 / len);
+        longestExt.openings = [
+          { tStart: +(0.5 - halfT).toFixed(3), tEnd: +(0.5 + halfT).toFixed(3), sillM: 0, topM: 2.3, kind: 'door' },
+        ];
+      }
+    }
+  };
+
+  buildStoreyWalls(l0WallsRaw, 0, l0DoorHints, l0WinHints);
+  if (l1WallsRaw.length >= 4) {
+    buildStoreyWalls(l1WallsRaw, 1, l1DoorHints, []);
   }
 
-  // Allocate designated land parcel size cleanly proportional to building footprint
-  const setbackM = Math.max(6.5, Math.min(18, Math.round(Math.max(widthM, depthM) * 0.45)));
+  const storeyCount = l1WallsRaw.length >= 4 ? 2 : 1;
+  const totalAreaSqm = Math.round(rooms.reduce((acc, r) => acc + r.w * r.d, 0));
+  const setbackM = Math.max(6.5, Math.min(16, Math.round(Math.max(widthM, depthM) * 0.42)));
   const plotWidthM = Math.max(24, Math.ceil((widthM + setbackM * 2) / 2) * 2);
   const plotDepthM = Math.max(24, Math.ceil((depthM + setbackM * 2) / 2) * 2);
 
   const cleanTitle = fileName.replace(/\.(dxf|dwg)$/i, '').replace(/[_-]+/g, ' ').trim() || 'CAD Import';
-  const totalDoors = finalWalls.reduce((acc, w) => acc + (w.openings?.filter((o) => o.kind === 'door' || o.kind === 'glass_slider').length || 0), 0);
-  const totalWindows = finalWalls.reduce((acc, w) => acc + (w.openings?.filter((o) => o.kind === 'window').length || 0), 0);
-
-  const rooms: BlueprintDesign['rooms'] = [
-    {
-      id: 'cad-l0-plate',
-      name: 'GROUND FLOOR ARCHITECTURAL PLATE',
-      storey: 0,
-      x: 0,
-      z: 0,
-      w: widthM,
-      d: depthM,
-      floorMaterial: 'travertine_marble',
-      ceilingHeightM: 3.1,
-    },
-  ];
-  if (detectedStoreys >= 2) {
-    rooms.push({
-      id: 'cad-l1-plate',
-      name: 'UPPER FLOOR ARCHITECTURAL PLATE',
-      storey: 1,
-      x: 0,
-      z: 0,
-      w: widthM,
-      d: depthM,
-      floorMaterial: 'oak_floor',
-      ceilingHeightM: 3.1,
-    });
-  }
+  const totalDoors = finalWalls.reduce(
+    (acc, w) => acc + (w.openings?.filter((o) => o.kind === 'door' || o.kind === 'glass_slider').length || 0),
+    0
+  );
+  const totalWindows = finalWalls.reduce(
+    (acc, w) => acc + (w.openings?.filter((o) => o.kind === 'window').length || 0),
+    0
+  );
 
   return {
     id: `cad-${formatLabel.toLowerCase()}-${Date.now()}`,
     name: `${cleanTitle} (${formatLabel})`,
-    subtitle: `${formatLabel} ${detectedStoreys}-Storey Base Shell • ${widthM.toFixed(1)}m × ${depthM.toFixed(1)}m (${Math.round(widthM * depthM * detectedStoreys)} m²) on ${plotWidthM}m × ${plotDepthM}m Plot • ${totalDoors} Doors • ${totalWindows} Windows`,
+    subtitle: `${formatLabel} ${storeyCount}-Storey Shell • ${widthM.toFixed(1)}m × ${depthM.toFixed(1)}m (${totalAreaSqm} m²) on ${plotWidthM}m × ${plotDepthM}m Plot • ${totalDoors} Doors • ${totalWindows} Windows`,
     category: 'residential',
-    totalAreaSqm: Math.round(widthM * depthM * detectedStoreys),
+    totalAreaSqm,
     widthM,
     depthM,
-    storeyCount: detectedStoreys,
+    storeyCount,
     storeyHeightM: 3.1,
     plotWidthM,
     plotDepthM,
@@ -604,26 +847,27 @@ function buildArchitecturalShellFromCad(
       {
         name: 'Exterior Arrival View',
         storey: 0,
-        pos: [0, 1.7, -hd - 7.5],
-        look: [0, detectedStoreys > 1 ? 3.0 : 1.7, 0],
+        pos: [0, 1.7, -(depthM * 0.5) - 7.5],
+        look: [0, storeyCount > 1 ? 3.2 : 1.7, 0],
       },
       {
         name: 'Interior Shell Center',
         storey: 0,
         pos: [0, 1.65, 0],
-        look: [hw * 0.5, 1.65, hd * 0.5],
+        look: [widthM * 0.25, 1.65, depthM * 0.25],
       },
     ],
   };
 }
 
 /**
- * Parses a standard ASCII AutoCAD .DXF file (LINE, LWPOLYLINE, ARC + $INSUNITS + layer names).
+ * Parses a standard ASCII AutoCAD .DXF file (LINE, LWPOLYLINE, ARC, TEXT, MTEXT + $INSUNITS + layers).
  */
 export function parseDxfFloorplan(dxfText: string, fileName: string): BlueprintDesign {
   const lines = dxfText.split(/\r?\n/);
   const rawSegments: RawCadSegment[] = [];
   const rawArcs: RawCadArc[] = [];
+  const rawTexts: RawCadText[] = [];
   let insunits: number | undefined;
 
   let i = 0;
@@ -718,15 +962,31 @@ export function parseDxfFloorplan(dxfText: string, fileName: string): BlueprintD
       continue;
     }
 
+    if (code === '0' && (val === 'TEXT' || val === 'MTEXT')) {
+      let x = 0, y = 0, txt = '';
+      i += 2;
+      while (i < lines.length - 1) {
+        const c = lines[i].trim();
+        const v = lines[i + 1].trim();
+        if (c === '0') break;
+        if (c === '10') x = parseFloat(v);
+        if (c === '20') y = parseFloat(v);
+        if (c === '1') txt += v;
+        i += 2;
+      }
+      const cleaned = cleanCadText(txt);
+      if (cleaned) rawTexts.push({ x, y, text: cleaned });
+      continue;
+    }
+
     i += 2;
   }
 
-  return buildArchitecturalShellFromCad(rawSegments, rawArcs, fileName, 'DXF', insunits);
+  return buildArchitecturalShellFromCad(rawSegments, rawArcs, rawTexts, fileName, 'DXF', insunits);
 }
 
 /**
- * Decodes native binary AutoCAD .DWG (R13–2024) 100% offline via bundled LibreDWG WebAssembly,
- * including recursive INSERT block expansion for non-furniture architectural blocks!
+ * Decodes native binary AutoCAD .DWG (R13–2024) 100% offline via bundled LibreDWG WebAssembly.
  */
 export async function parseDwgFloorplan(buffer: ArrayBuffer, fileName: string): Promise<BlueprintDesign> {
   const libredwg = await getLibreDwgInstance();
@@ -744,47 +1004,20 @@ export async function parseDwgFloorplan(buffer: ArrayBuffer, fileName: string): 
 
   const rawSegments: RawCadSegment[] = [];
   const rawArcs: RawCadArc[] = [];
+  const rawTexts: RawCadText[] = [];
   const insunits: number | undefined = typeof db?.header?.INSUNITS === 'number' ? db.header.INSUNITS : undefined;
 
-  // Index block definitions for safe architectural INSERT expansion (skipping titleblocks/furniture!)
   const blockMap = new Map<string, any[]>();
   const blockEntries: any[] = Array.isArray(db?.tables?.BLOCK_RECORD?.entries) ? db.tables.BLOCK_RECORD.entries : [];
   for (const b of blockEntries) {
-    if (b?.name && Array.isArray(b.entities)) {
-      blockMap.set(b.name, b.entities);
-    }
+    if (b?.name && Array.isArray(b.entities)) blockMap.set(b.name, b.entities);
   }
   const isIgnoredBlockName = (name: string) => {
     const n = name.toLowerCase();
-    return (
-      n.includes('marco') ||
-      n.includes('tarjeta') ||
-      n.includes('logo') ||
-      n.includes('title') ||
-      n.includes('cama') ||
-      n.includes('bed') ||
-      n.includes('sofa') ||
-      n.includes('chair') ||
-      n.includes('estufa') ||
-      n.includes('refr') ||
-      n.includes('freg') ||
-      n.includes('mob') ||
-      n.includes('lampara') ||
-      n.includes('tree') ||
-      n.includes('plant') ||
-      n.includes('car')
-    );
+    return /marco|tarjeta|logo|title|cama|bed|sofa|chair|estufa|refr|freg|mob|lampara|tree|plant|car/.test(n);
   };
 
-  const extractEntities = (
-    entities: any[],
-    tx = 0,
-    ty = 0,
-    sx = 1,
-    sy = 1,
-    rot = 0,
-    depth = 0
-  ) => {
+  const extractEntities = (entities: any[], tx = 0, ty = 0, sx = 1, sy = 1, rot = 0, depth = 0) => {
     const cos = Math.cos(rot);
     const sin = Math.sin(rot);
     const xform = (x: number, y: number) => ({
@@ -824,6 +1057,11 @@ export async function parseDwgFloorplan(buffer: ArrayBuffer, fileName: string): 
         const c = xform(Number(ent.center.x) || 0, Number(ent.center.y) || 0);
         const r = Number(ent.radius) * Math.max(Math.abs(sx), Math.abs(sy));
         if (r > 0) rawArcs.push({ cx: c.x, cy: c.y, radius: r, layer });
+      } else if ((t === 'TEXT' || t === 'MTEXT') && ent.text) {
+        const pRaw = ent.startPoint || ent.insertionPoint || { x: 0, y: 0 };
+        const p = xform(Number(pRaw.x) || 0, Number(pRaw.y) || 0);
+        const cleaned = cleanCadText(String(ent.text));
+        if (cleaned) rawTexts.push({ x: p.x, y: p.y, text: cleaned });
       } else if (t === 'INSERT' && depth < 2 && ent.name && !isIgnoredBlockName(String(ent.name))) {
         const sub = blockMap.get(String(ent.name));
         if (sub && sub.length > 0 && sub.length < 400) {
@@ -846,12 +1084,10 @@ export async function parseDwgFloorplan(buffer: ArrayBuffer, fileName: string): 
   const entities: any[] = Array.isArray(db?.entities) ? db.entities : [];
   extractEntities(entities);
 
-  return buildArchitecturalShellFromCad(rawSegments, rawArcs, fileName, 'DWG', insunits);
+  return buildArchitecturalShellFromCad(rawSegments, rawArcs, rawTexts, fileName, 'DWG', insunits);
 }
 
-/**
- * Unified CAD entry point for both .DXF and .DWG files.
- */
+/** Unified CAD entry point for both .DXF and .DWG files. */
 export async function parseCadFloorplanFile(file: File): Promise<BlueprintDesign> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.dwg')) {
@@ -862,9 +1098,7 @@ export async function parseCadFloorplanFile(file: File): Promise<BlueprintDesign
   return parseDxfFloorplan(text, file.name);
 }
 
-/**
- * Builds a clean metric Architectural BlueprintDesign wrapper around an imported SketchUp (.GLB/.OBJ) building shell.
- */
+/** Builds a clean metric Architectural BlueprintDesign wrapper around an imported SketchUp (.GLB/.OBJ) building shell. */
 export function buildExternalModelBlueprint(
   fileName: string,
   widthM: number,

@@ -922,7 +922,32 @@ export class BlueprintGenerator {
       }
 
       // Top Storey Watertight Full-Footprint Roof Slab + Modern Architectural Parapet Coping (strictly snapped, ZERO overlap!)
-      if (s === Math.max(1, design.storeyCount) - 1) {
+      const isCadMultiShape = design.id.startsWith('cad-');
+      if (isCadMultiShape) {
+        // For imported CAD floorplans (L-shape, U-shape, stepped multi-storey), cap EVERY room plate on this storey
+        // with its own exact architectural roof slab so open courtyards stay 100% open to the sky!
+        const storeyRooms = design.rooms.filter((r) => (r.storey ?? 0) === s);
+        const roofThick = 0.22;
+        const roofMat = this.matMgr.getMaterial('arch_concrete');
+        for (let ri = 0; ri < storeyRooms.length; ri++) {
+          const rm = storeyRooms[ri];
+          const roofSlab = MeshBuilder.CreateBox(
+            `Roof_Slab_L${s}_R${ri}`,
+            { width: rm.w + 0.32, height: roofThick, depth: rm.d + 0.32 },
+            this.scene
+          );
+          roofSlab.position.set(rm.x, sb.wallH + roofThick * 0.5 + 0.002, rm.z);
+          roofSlab.material = roofMat;
+          roofSlab.parent = parent;
+          roofSlab.receiveShadows = true;
+          roofSlab.metadata = { archType: 'ceiling', storey: s, label: `L${s} Roof Slab (${rm.name})`, bakeable: true };
+          BlueprintGenerator.prepareMeshForBaking(roofSlab, 1, 1, 2.8);
+          this.shadowGen.addShadowCaster(roofSlab, false);
+          this.bakeableMeshes.push(roofSlab);
+          this.roofMeshes.push(roofSlab);
+          this.storeyRoofMeshes.get(s)?.push(roofSlab);
+        }
+      } else if (s === Math.max(1, design.storeyCount) - 1) {
         const roofThick = 0.22;
         const roofSlab = MeshBuilder.CreateBox(
           `Roof_Slab_L${s}`,
