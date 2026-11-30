@@ -953,6 +953,20 @@ export class AssetMaterialManager {
     this.interactiveTvs = [];
   }
 
+  /**
+   * Toggles Parallax Occlusion Mapping (POM) micro-displacement across all bump-mapped architectural PBR materials
+   * (stone pavers, sandstone, concrete, decking, plaster, lawn) with zero extra geometry!
+   */
+  public setGlobalPomDisplacement(enabled: boolean, scaleBias = 0.045): void {
+    const safeBias = Math.max(0.005, Math.min(0.12, scaleBias));
+    for (const mat of this.matCache.values()) {
+      if (!mat || !mat.bumpTexture) continue;
+      mat.useParallax = enabled;
+      mat.useParallaxOcclusion = enabled;
+      mat.parallaxScaleBias = safeBias;
+    }
+  }
+
   public getNearestTv(worldPos: Vector3, maxDistM = 4.8): InteractiveTvHandle | null {
     let best: InteractiveTvHandle | null = null;
     let bestDist = maxDistM;

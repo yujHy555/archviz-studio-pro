@@ -5027,6 +5027,27 @@ class ArchvizStudioProApp {
       if (valUv) valUv.textContent = `${sc.toFixed(1)}×`;
     });
 
+    // Next-Gen POM (Parallax Occlusion Mapping) 3D Micro-Displacement on MapNG Terrain & Architectural PBR Surfaces
+    const chkPom = document.getElementById('chkPomDisplacement') as HTMLInputElement | null;
+    const slPom = document.getElementById('slPomDepth') as HTMLInputElement | null;
+    const valPom = document.getElementById('valPomDepth');
+    const syncPom = (notify = false) => {
+      const enabled = chkPom?.checked ?? false;
+      const depth = Number(slPom?.value ?? 0.045);
+      if (valPom) valPom.textContent = depth.toFixed(3);
+      this.terrainSystem.setPomEnabled(enabled, depth);
+      this.matMgr.setGlobalPomDisplacement(enabled, depth);
+      if (notify) {
+        this.toast(
+          enabled
+            ? `✨ POM 3D Micro-Displacement: ON (Depth ${depth.toFixed(3)})`
+            : '✨ POM 3D Micro-Displacement: OFF'
+        );
+      }
+    };
+    chkPom?.addEventListener('change', () => syncPom(true));
+    slPom?.addEventListener('input', () => syncPom(false));
+
     // White 1m × 1m Metric Grid Overlay Toggle (works in ALL 3D views + Sculpt & Paint!)
     const btn1mGrid = document.getElementById('btnToggle1mGrid');
     const rebuildWhite1mGrid = () => {

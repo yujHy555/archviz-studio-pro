@@ -65,6 +65,9 @@ export class MapNgTerrainSystem {
   public terrainMesh: Mesh | null = null;
   private terrainMat: PBRMaterial | null = null;
   private albedoTex: DynamicTexture | null = null;
+  private bumpTex: DynamicTexture | null = null;
+  public pomEnabled = false;
+  public pomScaleBias = 0.045;
   private brushRing: Mesh | null = null;
   private foundationGroup: TransformNode | null = null;
 
@@ -156,6 +159,10 @@ export class MapNgTerrainSystem {
     if (this.albedoTex) {
       this.albedoTex.dispose();
       this.albedoTex = null;
+    }
+    if (this.bumpTex) {
+      this.bumpTex.dispose();
+      this.bumpTex = null;
     }
     if (this.terrainMat) {
       this.terrainMat.dispose();
@@ -312,10 +319,20 @@ export class MapNgTerrainSystem {
     this.albedoTex.wrapU = Texture.CLAMP_ADDRESSMODE;
     this.albedoTex.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.albedoTex.anisotropicFilteringLevel = 8;
+
+    this.bumpTex = new DynamicTexture('MapNG_Splat_BumpHeight', { width: this.texSize, height: this.texSize }, this.scene, true);
+    this.bumpTex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    this.bumpTex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    this.bumpTex.anisotropicFilteringLevel = 8;
     this.redrawSplatRect(0, 0, this.texSize - 1, this.texSize - 1);
 
     const mat = new PBRMaterial('MapNG_Terrain_PBR', this.scene);
     mat.albedoTexture = this.albedoTex;
+    mat.bumpTexture = this.bumpTex;
+    mat.bumpTexture.level = 0.85;
+    mat.useParallax = this.pomEnabled;
+    mat.useParallaxOcclusion = this.pomEnabled;
+    mat.parallaxScaleBias = this.pomScaleBias;
     mat.metallic = 0.0;
     mat.roughness = 0.91;
     mat.environmentIntensity = 0.85;
@@ -501,6 +518,21 @@ export class MapNgTerrainSystem {
     return { layerA: this.layerA, layerB: this.layerB };
   }
 
+  public setPomEnabled(enabled: boolean, scaleBias?: number): void {
+    this.pomEnabled = enabled;
+    if (typeof scaleBias === 'number') {
+      this.pomScaleBias = Math.max(0.005, Math.min(0.12, scaleBias));
+    }
+    if (this.terrainMat) {
+      this.terrainMat.useParallax = this.pomEnabled;
+      this.terrainMat.useParallaxOcclusion = this.pomEnabled;
+      this.terrainMat.parallaxScaleBias = this.pomScaleBias;
+      if (this.terrainMat.bumpTexture) {
+        this.terrainMat.bumpTexture.level = this.pomEnabled ? 1.15 : 0.85;
+      }
+    }
+  }
+
   public setPaintUvScale(scale: number): void {
     this.paintUvScale = Math.max(0.5, Math.min(12.0, scale || 1.0));
     if (this.isActive && this.albedoTex) {
@@ -555,15 +587,20 @@ export class MapNgTerrainSystem {
 
     const imgData = ctx.createImageData(w, h);
     const data = imgData.data;
+    const bCtx = this.bumpTex ? (this.bumpTex.getContext() as unknown as CanvasRenderingContext2D) : null;
+    const bumpImg = bCtx ? bCtx.createImageData(w, h) : null;
+    const bData = bumpImg ? bumpImg.data : null;
     const palA = PAINT_PALETTES[this.layerA];
     const palB = PAINT_PALETTES[this.layerB];
 
     for (let row = 0; row < h; row++) {
       const py = minY + row;
       const sy = Math.floor(py * this.paintUvScale) % this.texSize;
+      const syU = (sy + 1) % this.texSize;
       for (let col = 0; col < w; col++) {
         const px = minX + col;
         const sx = Math.floor(px * this.paintUvScale) % this.texSize;
+        const sxR = (sx + 1) % this.texSize;
         const idx = py * this.texSize + px;
         const n = this.noiseField[sy * this.texSize + sx];
 
@@ -595,11 +632,29 @@ export class MapNgTerrainSystem {
         data[out + 1] = Math.round(gA + (gB - gA) * blend);
         data[out + 2] = Math.round(bA + (bB - bA) * blend);
         data[out + 3] = 255;
+
+        // Tangent-space Normal (RGB) + Micro-Height (Alpha) for real-time Parallax Occlusion Mapping (POM)!
+        if (bData) {
+          const hC = n * (1 - blend) + nB * blend;
+          const hR = this.noiseField[sy * this.texSize + sxR];
+          const hU = this.noiseField[syU * this.texSize + sx];
+          const dX = (hC - hR) * 2.8;
+          const dY = (hC - hU) * 2.8;
+          const invL = 1 / Math.hypot(dX, dY, 1.0);
+          bData[out] = Math.max(0, Math.min(255, Math.round((dX * invL * 0.5 + 0.5) * 255)));
+          bData[out + 1] = Math.max(0, Math.min(255, Math.round((dY * invL * 0.5 + 0.5) * 255)));
+          bData[out + 2] = Math.max(128, Math.min(255, Math.round((invL * 0.5 + 0.5) * 255)));
+          bData[out + 3] = Math.max(0, Math.min(255, Math.round(hC * 255)));
+        }
       }
     }
 
     ctx.putImageData(imgData, minX, minY);
     this.albedoTex.update(false);
+    if (bCtx && bumpImg && this.bumpTex) {
+      bCtx.putImageData(bumpImg, minX, minY);
+      this.bumpTex.update(false);
+    }
   }
 
   private recomputeNormalsRegion(minX: number, maxX: number, minZ: number, maxZ: number): void {
