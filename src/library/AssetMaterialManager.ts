@@ -361,10 +361,10 @@ export class AssetMaterialManager {
     const bump = new DynamicTexture('whitePorcelainTileBump', { width: size, height: size }, this.scene, true);
     const bctx = bump.getContext() as unknown as CanvasRenderingContext2D;
 
-    // Bright crisp warm-white porcelain base (NOT brown!)
+    // Bright crisp warm-white porcelain base (NOT brown!) + true tangent-space flat normal #8080ff!
     dctx.fillStyle = '#f2f1ee';
     dctx.fillRect(0, 0, size, size);
-    bctx.fillStyle = '#dcdcdc';
+    bctx.fillStyle = 'rgb(128, 128, 255)';
     bctx.fillRect(0, 0, size, size);
 
     // 2x2 large-format luxury architectural porcelain tiles per UV repeat
@@ -407,11 +407,9 @@ export class AssetMaterialManager {
       }
     }
 
-    // Crisp recessed light-grey architectural 3px porcelain grout seams
+    // Crisp recessed light-grey architectural porcelain grout seams + true beveled RGB tangent-space normal slopes!
     dctx.strokeStyle = '#c8c9cc';
     dctx.lineWidth = 5;
-    bctx.strokeStyle = '#585858';
-    bctx.lineWidth = 6;
     for (let i = 0; i <= tiles; i++) {
       const p = i * step;
       dctx.beginPath();
@@ -421,12 +419,16 @@ export class AssetMaterialManager {
       dctx.lineTo(size, p);
       dctx.stroke();
 
-      bctx.beginPath();
-      bctx.moveTo(p, 0);
-      bctx.lineTo(p, size);
-      bctx.moveTo(0, p);
-      bctx.lineTo(size, p);
-      bctx.stroke();
+      // True tangent-space normal bevel left/right of vertical grout & top/bottom of horizontal grout
+      bctx.fillStyle = 'rgb(168, 128, 250)';
+      bctx.fillRect(p - 4, 0, 3, size);
+      bctx.fillStyle = 'rgb(88, 128, 250)';
+      bctx.fillRect(p + 1, 0, 3, size);
+
+      bctx.fillStyle = 'rgb(128, 168, 250)';
+      bctx.fillRect(0, p - 4, size, 3);
+      bctx.fillStyle = 'rgb(128, 88, 250)';
+      bctx.fillRect(0, p + 1, size, 3);
     }
 
     diff.anisotropicFilteringLevel = 16;
@@ -463,7 +465,7 @@ export class AssetMaterialManager {
     return tex;
   }
 
-  /** Shared procedural White Woven Cloth / Linen Curtain PBR textures (fine warp & weft threads!). */
+  /** Shared procedural White Woven Cloth / Linen Curtain & Umbrella PBR textures (true RGB tangent-space normal map!). */
   private getWhiteLinenClothTextures(): { diffuse: DynamicTexture; bump: DynamicTexture } {
     if (this.whiteLinenDiffuseTex && this.whiteLinenBumpTex) {
       return { diffuse: this.whiteLinenDiffuseTex, bump: this.whiteLinenBumpTex };
@@ -474,10 +476,10 @@ export class AssetMaterialManager {
     const bump = new DynamicTexture('whiteLinenCurtainBump', { width: size, height: size }, this.scene, true);
     const bctx = bump.getContext() as unknown as CanvasRenderingContext2D;
 
-    // Clean warm-white woven Belgian linen base
-    dctx.fillStyle = '#f3f2ee';
+    // Clean warm-white woven Belgian linen base + true flat tangent-space normal rgb(128,128,255)!
+    dctx.fillStyle = '#f5f4f0';
     dctx.fillRect(0, 0, size, size);
-    bctx.fillStyle = '#808080';
+    bctx.fillStyle = 'rgb(128, 128, 255)';
     bctx.fillRect(0, 0, size, size);
 
     let seed = 6101;
@@ -485,22 +487,22 @@ export class AssetMaterialManager {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    // Fine horizontal weft & vertical warp linen slub threads
-    for (let y = 0; y < size; y += 3) {
-      const shade = Math.round(234 + (rand() - 0.5) * 14);
-      dctx.fillStyle = `rgba(${shade},${shade},${shade - 2},0.55)`;
-      dctx.fillRect(0, y, size, 1.5);
-      const bv = Math.round(135 + (rand() - 0.5) * 45);
-      bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
-      bctx.fillRect(0, y, size, 1.5);
-    }
-    for (let x = 0; x < size; x += 3) {
-      const shade = Math.round(236 + (rand() - 0.5) * 16);
+    // Subtle woven weft & warp threads with gentle tangent-space RGB micro-normals (ZERO dark hatching!)
+    for (let y = 0; y < size; y += 4) {
+      const shade = Math.round(238 + (rand() - 0.5) * 10);
       dctx.fillStyle = `rgba(${shade},${shade},${shade - 2},0.48)`;
-      dctx.fillRect(x, 0, 1.5, size);
-      const bv = Math.round(125 + (rand() - 0.5) * 40);
-      bctx.fillStyle = `rgba(${bv},${bv},${bv},0.65)`;
-      bctx.fillRect(x, 0, 1.5, size);
+      dctx.fillRect(0, y, size, 2);
+      const ny = Math.round(128 + (rand() - 0.5) * 26);
+      bctx.fillStyle = `rgb(128, ${ny}, 254)`;
+      bctx.fillRect(0, y, size, 2);
+    }
+    for (let x = 0; x < size; x += 4) {
+      const shade = Math.round(240 + (rand() - 0.5) * 10);
+      dctx.fillStyle = `rgba(${shade},${shade},${shade - 2},0.42)`;
+      dctx.fillRect(x, 0, 2, size);
+      const nx = Math.round(128 + (rand() - 0.5) * 26);
+      bctx.fillStyle = `rgba(${nx}, 128, 254, 0.5)`;
+      bctx.fillRect(x, 0, 2, size);
     }
     diff.wrapU = Texture.WRAP_ADDRESSMODE;
     diff.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -1404,10 +1406,11 @@ export class AssetMaterialManager {
       canvasMat.albedoTexture = linenTex.diffuse;
       canvasMat.albedoColor = Color3.FromHexString('#f5f3ed');
       canvasMat.bumpTexture = linenTex.bump;
-      canvasMat.bumpTexture.level = 0.35;
-      canvasMat.roughness = 0.90;
+      canvasMat.bumpTexture.level = 0.20;
+      canvasMat.roughness = 0.92;
       canvasMat.metallic = 0.0;
       canvasMat.metallicF0Factor = 0.04;
+      canvasMat.environmentIntensity = 0.52;
       canvasMat.backFaceCulling = false;
       canvasMat.twoSidedLighting = true;
 
