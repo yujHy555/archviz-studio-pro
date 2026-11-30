@@ -7,6 +7,7 @@ import {
   PickingInfo,
   MeshBuilder,
   LinesMesh,
+  Mesh,
 } from '@babylonjs/core';
 import { AssetMaterialManager, PlacedFurnitureItem } from '../library/AssetMaterialManager';
 
@@ -28,12 +29,14 @@ interface CachedGhostMetrics {
 }
 
 /**
- * Ultra-Lightweight Interactive 3D Surface Placement System (Zero-Allocation Per-Frame Tracking):
- * - Works seamlessly for BOTH Click-to-Place AND Drag-and-Drop from the App Model Library!
- * - Reuses ONE persistent GPU footprint box + cached local ghost bounds (ZERO mesh rebuilds or recursive
- *   bounding-box loops during mouse movement!)
- * - Skips ultra-high-poly decorative sub-meshes during hover raycasts so cursor tracking stays 60-120 FPS
- * - [R] or Right-Click rotates preview 45°, Left-Click places flush, Shift+Click multi-stamps, [Esc] cancels!
+ * Instant (< 1ms) Zero-Lag Interactive 3D Surface Placement System:
+ * - Shows a glowing translucent cyan 3D hologram box + floor footprint IMMEDIATELY on the very first frame
+ *   when clicking or dragging ANY model card — ZERO wait for GLB download or mesh cloning!
+ * - Loads the full detailed 3D cyan model hologram asynchronously in the background and seamlessly swaps it in
+ *   right at the cursor position once ready
+ * - Reuses ONE persistent GPU footprint box + ONE persistent proxy hologram + cached local ghost bounds
+ *   (ZERO mesh rebuilds or recursive bounding-box loops during mouse movement!)
+ * - Passes straight through glass windows/doors and skips heavy decorative furniture during hover raycasts
  */
 export class InteractiveSurfacePlacer {
   private scene: Scene;
@@ -42,6 +45,8 @@ export class InteractiveSurfacePlacer {
   private ghostItem: PlacedFurnitureItem | null = null;
   private ghostMetrics: CachedGhostMetrics | null = null;
   private ghostMat: StandardMaterial;
+  private instantProxyBox: Mesh;
+  private proxySize = { w: 1.0, h: 1.0, d: 1.0 };
   private footprintLines: LinesMesh;
   private previewToken = 0;
   private lastDragHitPoint: Vector3 | null = null;
@@ -53,14 +58,23 @@ export class InteractiveSurfacePlacer {
     this.scene = scene;
     this.matMgr = matMgr;
 
-    // Unlit luminous holographic cyan preview material (single-pass, zero depth pre-pass overhead!)
+    // Unlit luminous holographic cyan preview material (single-pass, frozen = near-zero GPU cost!)
     this.ghostMat = new StandardMaterial('archvizGhostPreviewMat', scene);
     this.ghostMat.diffuseColor = Color3.FromHexString('#7dd3fc');
     this.ghostMat.emissiveColor = Color3.FromHexString('#38bdf8');
     this.ghostMat.disableLighting = true;
-    this.ghostMat.alpha = 0.56;
+    this.ghostMat.alpha = 0.54;
     this.ghostMat.backFaceCulling = true;
     this.ghostMat.freeze();
+
+    // Persistent 1m x 1m x 1m instant holographic proxy box — appears on frame 0 (< 1ms!) while GLB loads!
+    this.instantProxyBox = MeshBuilder.CreateBox('placementInstantHologramProxy', { size: 1 }, this.scene);
+    this.instantProxyBox.material = this.ghostMat;
+    this.instantProxyBox.isPickable = false;
+    this.instantProxyBox.receiveShadows = false;
+    this.instantProxyBox.alwaysSelectAsActiveMesh = true;
+    this.instantProxyBox.isVisible = false;
+    this.instantProxyBox.metadata = { isPreview: true };
 
     // Persistent 1m x 1m unit footprint outline — scaled & moved in-place (ZERO GPU buffer churn!)
     this.footprintLines = MeshBuilder.CreateLines(
@@ -86,8 +100,25 @@ export class InteractiveSurfacePlacer {
     return this.active !== null;
   }
 
+  private inferInstantProxySize(kind: 'model' | 'ies', id: string, name: string): { w: number; h: number; d: number } {
+    if (kind === 'ies') return { w: 0.42, h: 0.42, d: 0.42 };
+    const s = `${id} ${name}`.toLowerCase();
+    if (s.includes('bed')) return { w: 2.1, h: 0.95, d: 2.2 };
+    if (s.includes('sofa') || s.includes('couch')) return { w: 2.2, h: 0.85, d: 0.95 };
+    if (s.includes('door')) return { w: 1.0, h: 2.2, d: 0.18 };
+    if (s.includes('win')) return { w: 1.6, h: 1.4, d: 0.16 };
+    if (s.includes('tree') || s.includes('palm')) return { w: 1.8, h: 3.4, d: 1.8 };
+    if (s.includes('fridge') || s.includes('tower') || s.includes('wall')) return { w: 0.9, h: 2.0, d: 0.65 };
+    if (s.includes('oven') || s.includes('washer') || s.includes('stove')) return { w: 0.65, h: 0.88, d: 0.62 };
+    if (s.includes('table') || s.includes('desk')) return { w: 1.5, h: 0.76, d: 0.85 };
+    if (s.includes('tv') || s.includes('screen')) return { w: 1.6, h: 0.95, d: 0.14 };
+    if (s.includes('chair')) return { w: 0.68, h: 0.86, d: 0.68 };
+    return { w: 0.95, h: 0.95, d: 0.95 };
+  }
+
   private disposeGhost(): void {
     this.footprintLines.isVisible = false;
+    this.instantProxyBox.isVisible = false;
     this.ghostMetrics = null;
     this.lastDragHitPoint = null;
     if (this.ghostItem) {
@@ -164,9 +195,10 @@ export class InteractiveSurfacePlacer {
     const rotY = this.active?.rotationY ?? 0;
     this.computeGhostMetrics(rotY);
 
-    // If pointer was already hovering a valid surface while the model loaded, snap ghost into view immediately!
+    // Seamlessly swap instant cyan proxy box -> detailed 3D cyan model hologram at the exact cursor hit!
     const existingHit = this.active?.lastHitPoint || this.lastDragHitPoint;
     if (existingHit) {
+      this.instantProxyBox.isVisible = false;
       this.positionGhostAt(existingHit, rotY);
     } else {
       preview.root.setEnabled(false);
@@ -181,16 +213,31 @@ export class InteractiveSurfacePlacer {
     this.footprintLines.isVisible = true;
   }
 
-  /** Starts interactive click-to-place 3D ghost mode where the model follows the cursor across every 3D surface. */
-  public async startPlacement(
+  private positionInstantProxyAt(pt: Vector3, rotationY: number): void {
+    const { w, h, d } = this.proxySize;
+    this.instantProxyBox.scaling.set(w, h, d);
+    this.instantProxyBox.rotation.y = rotationY;
+    this.instantProxyBox.position.set(pt.x, pt.y + h * 0.5 + 0.004, pt.z);
+    this.instantProxyBox.isVisible = true;
+    const cos = Math.abs(Math.cos(rotationY));
+    const sin = Math.abs(Math.sin(rotationY));
+    this.updateFootprintBox(pt.x, pt.z, w * cos + d * sin, w * sin + d * cos, pt.y);
+  }
+
+  /**
+   * Starts interactive click-to-place mode INSTANTLY (< 1ms!):
+   * The blue 3D hologram & footprint activate on frame 0 while the full GLB ghost streams in asynchronously.
+   */
+  public startPlacement(
     kind: 'model' | 'ies',
     id: string,
     name: string,
     storeyHeightM: number,
     onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
-  ): Promise<void> {
+  ): void {
     this.cancel();
     const token = ++this.previewToken;
+    this.proxySize = this.inferInstantProxySize(kind, id, name);
     this.active = {
       kind,
       id,
@@ -201,18 +248,19 @@ export class InteractiveSurfacePlacer {
     };
 
     if (kind === 'model') {
-      await this.buildGhostMesh(id, storeyHeightM, token, onProgress);
+      // Non-blocking background ghost build — instant cyan hologram box tracks cursor IMMEDIATELY!
+      void this.buildGhostMesh(id, storeyHeightM, token, onProgress);
     }
   }
 
-  /** Starts a live 3D ghost preview while the user drags a model card from the Library into the 3D Viewport! */
-  public async startDragPreview(id: string, name: string, storeyHeightM: number): Promise<void> {
+  /** Starts an INSTANT live 3D ghost preview while dragging a model card from the Library into the 3D Viewport! */
+  public startDragPreview(id: string, name: string, storeyHeightM: number): void {
     this.disposeGhost();
     this.active = null;
     this.dragPreviewActive = true;
+    this.proxySize = this.inferInstantProxySize('model', id, name);
     const token = ++this.previewToken;
-    void name;
-    await this.buildGhostMesh(id, storeyHeightM, token);
+    void this.buildGhostMesh(id, storeyHeightM, token);
   }
 
   public rotateStep(rad = Math.PI * 0.25): void {
@@ -225,12 +273,15 @@ export class InteractiveSurfacePlacer {
       } else {
         this.ghostItem.root.setEnabled(false);
       }
+    } else if (this.active.lastHitPoint) {
+      this.positionInstantProxyAt(this.active.lastHitPoint, this.active.rotationY);
     }
   }
 
   /** O(1) zero-allocation ghost transform update using cached local bounds! */
   private positionGhostAt(pt: Vector3, rotationY: number): void {
     if (!this.ghostItem || !this.ghostMetrics) return;
+    this.instantProxyBox.isVisible = false;
     if (!this.ghostItem.root.isEnabled()) {
       this.ghostItem.root.setEnabled(true);
     }
@@ -270,6 +321,7 @@ export class InteractiveSurfacePlacer {
         lname.includes('gizmo') ||
         lname.includes('measureline') ||
         lname.includes('placementfootprint') ||
+        lname.includes('placementinstanthologram') ||
         lname.includes('glass') ||
         lname.includes('glazing') ||
         lname.includes('foliage') ||
@@ -285,7 +337,6 @@ export class InteractiveSurfacePlacer {
       }
 
       // For placed 3D models, ONLY allow lightweight flat tabletop/desk/counter surfaces (< 600 verts)
-      // so we NEVER CPU-raycast 400k+ triangles of beds, sofas, pillows & decor on mousemove!
       if (meta?.furnitureUid) {
         if (mesh.getTotalVertices() > 600) return false;
         const lbl = ((meta.label || '') + ' ' + lname).toLowerCase();
@@ -306,7 +357,7 @@ export class InteractiveSurfacePlacer {
     });
   }
 
-  /** Updates ghost preview position cleanly on any picked 3D surface (floors, desks, tables, patio, lawn). */
+  /** Updates hologram preview position cleanly on any picked 3D surface (floors, desks, tables, patio, lawn). */
   public updateAtPointer(
     canvasX: number,
     canvasY: number,
@@ -319,6 +370,7 @@ export class InteractiveSurfacePlacer {
       if (this.ghostItem && this.ghostItem.root.isEnabled()) {
         this.ghostItem.root.setEnabled(false);
       }
+      this.instantProxyBox.isVisible = false;
       this.footprintLines.isVisible = false;
       return null;
     }
@@ -340,9 +392,9 @@ export class InteractiveSurfacePlacer {
 
     if (this.ghostItem && this.ghostMetrics) {
       this.positionGhostAt(pt, this.active?.rotationY ?? 0);
-    } else if (this.active?.kind === 'ies' || this.active?.kind === 'model' || this.dragPreviewActive) {
-      // Lightweight footprint preview immediately tracks cursor even while heavy GLB is still downloading/parsing!
-      this.updateFootprintBox(pt.x, pt.z, 0.72, 0.72, pt.y);
+    } else if (this.active || this.dragPreviewActive) {
+      // Instant glowing blue 3D hologram box tracks the cursor immediately on frame 0!
+      this.positionInstantProxyAt(pt, this.active?.rotationY ?? 0);
     }
 
     return { point: pt, surfaceLabel };
@@ -367,6 +419,7 @@ export class InteractiveSurfacePlacer {
         this.disposeGhost();
       } else {
         if (this.ghostItem) this.ghostItem.root.setEnabled(false);
+        this.instantProxyBox.isVisible = false;
         this.footprintLines.isVisible = false;
       }
     }

@@ -740,6 +740,56 @@ ipcMain.handle('archviz:import-skp', async (_ev, opts = {}) => {
   }
 });
 
+// Convert an exported .GLB directly into a native Blender (.blend) file with packed PBR textures!
+ipcMain.handle('archviz:convert-glb-to-blend', async (_ev, opts = {}) => {
+  try {
+    const { glbBase64, name = 'Archviz_Model' } = opts || {};
+    if (!glbBase64) return { ok: false, error: 'Missing GLB payload' };
+    const safeName = String(name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'Model';
+    const tmpDir = path.join(os.tmpdir(), `archviz_blend_exp_${Date.now()}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const glbPath = path.join(tmpDir, `${safeName}.glb`);
+    const blendPath = path.join(tmpDir, `${safeName}.blend`);
+    const pyPath = path.join(tmpDir, 'make_blend.py');
+
+    const cleanB64 = glbBase64.includes(',') ? glbBase64.split(',')[1] : glbBase64;
+    fs.writeFileSync(glbPath, Buffer.from(cleanB64, 'base64'));
+    fs.writeFileSync(
+      pyPath,
+      [
+        'import bpy, sys',
+        'bpy.ops.wm.read_factory_settings(use_empty=True)',
+        `bpy.ops.import_scene.gltf(filepath=r"""${glbPath}""")`,
+        'try:',
+        '    bpy.ops.file.pack_all()',
+        'except Exception:',
+        '    pass',
+        `bpy.ops.wm.save_as_mainfile(filepath=r"""${blendPath}""")`,
+      ].join('\n'),
+      'utf-8'
+    );
+
+    const blenderExe = findBlenderExecutable();
+    await new Promise((resolve, reject) => {
+      const child = spawn(blenderExe, ['--background', '--python', pyPath], { windowsHide: true });
+      let stderr = '';
+      child.stderr.on('data', (d) => { stderr += d.toString(); });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code === 0 && fs.existsSync(blendPath)) resolve();
+        else reject(new Error(stderr.slice(-400) || `Blender exited with code ${code}`));
+      });
+    });
+
+    const blendB64 = fs.readFileSync(blendPath).toString('base64');
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    return { ok: true, blendBase64: blendB64 };
+  } catch (err) {
+    console.warn('[Archviz Desktop] .blend conversion failed:', err?.message || err);
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
 // Single-instance lock so double-clicking the desktop icon focuses the running studio
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

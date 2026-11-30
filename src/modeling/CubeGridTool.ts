@@ -33,6 +33,7 @@ export interface CubeGridSelection {
 export interface CubeGridHudState {
   active: boolean;
   gridSizeM: number;
+  pushPullDepthM: number;
   materialId: string;
   totalBlocks: number;
   meshCount: number;
@@ -43,6 +44,7 @@ export interface CubeGridHudState {
 
 const QUANTUM_M = 0.25; // 25 cm base metric quantum -> supports 0.25m, 0.50m, 1.00m, 2.00m seamlessly!
 const GRID_STEPS_M = [0.25, 0.5, 1.0, 2.0] as const;
+const PUSH_DEPTH_STEPS_M = [0.25, 0.5, 1.0, 2.0, 3.0] as const;
 
 /** Tangent axis pairs (uAxis, vAxis) for each face normal axis. */
 function getTangentAxes(axis: CubeGridFaceAxis): [CubeGridFaceAxis, CubeGridFaceAxis] {
@@ -83,6 +85,7 @@ export class CubeGridTool {
 
   public active = false;
   public gridSizeM: number = 0.5;
+  public pushPullDepthM: number = 0.5;
   public activeMaterialId: string = 'arch_concrete';
 
   private selection: CubeGridSelection | null = null;
@@ -121,6 +124,27 @@ export class CubeGridTool {
     return Math.max(1, Math.round(this.gridSizeM / QUANTUM_M));
   }
 
+  private get pushStepQ(): number {
+    return Math.max(1, Math.round(this.pushPullDepthM / QUANTUM_M));
+  }
+
+  public setPushPullDepth(depthM: number): void {
+    const clamped = Math.max(QUANTUM_M, Math.min(12, Math.round(depthM / QUANTUM_M) * QUANTUM_M));
+    this.pushPullDepthM = clamped;
+    this.refreshOverlayVisuals();
+    this.emitState();
+  }
+
+  public stepPushPullDepth(dir: 1 | -1): void {
+    const idx = PUSH_DEPTH_STEPS_M.findIndex((v) => Math.abs(v - this.pushPullDepthM) < 0.01);
+    if (idx >= 0) {
+      const next = Math.max(0, Math.min(PUSH_DEPTH_STEPS_M.length - 1, idx + dir));
+      this.setPushPullDepth(PUSH_DEPTH_STEPS_M[next]);
+    } else {
+      this.setPushPullDepth(this.pushPullDepthM + dir * QUANTUM_M);
+    }
+  }
+
   public setActive(enabled: boolean): void {
     this.active = enabled;
     this.isDraggingSelection = false;
@@ -138,6 +162,7 @@ export class CubeGridTool {
       Math.abs(cur - sizeM) < Math.abs(best - sizeM) ? cur : best
     );
     this.gridSizeM = snapped;
+    this.pushPullDepthM = snapped;
     if (this.selection) {
       // Snap existing selection cleanly to the new grid step so cursor stays responsive
       const sq = this.stepQ;
@@ -163,6 +188,60 @@ export class CubeGridTool {
 
   public getSelection(): CubeGridSelection | null {
     return this.selection;
+  }
+
+  /** Returns the exact 3D world bounds of the active selection marquee (for [F] Frame & live measurement projection!). */
+  public getSelectionWorldBounds(): { min: Vector3; max: Vector3; center: Vector3 } | null {
+    if (!this.selection) return null;
+    const sel = this.selection;
+    const [uAxis, vAxis] = getTangentAxes(sel.axis);
+    const min = [0, 0, 0];
+    const max = [0, 0, 0];
+    const aVal = sel.planeQ * QUANTUM_M;
+    min[sel.axis] = aVal - 0.15;
+    max[sel.axis] = aVal + 0.15;
+    min[uAxis] = sel.uMinQ * QUANTUM_M;
+    max[uAxis] = sel.uMaxQ * QUANTUM_M;
+    min[vAxis] = sel.vMinQ * QUANTUM_M;
+    max[vAxis] = sel.vMaxQ * QUANTUM_M;
+    const minV = new Vector3(min[0], min[1], min[2]);
+    const maxV = new Vector3(max[0], max[1], max[2]);
+    return { min: minV, max: maxV, center: Vector3.Center(minV, maxV) };
+  }
+
+  /** Returns the 3D world bounding box of all built CubeGrid cells (for [F] Frame fallback!). */
+  public getStructureWorldBounds(): { min: Vector3; max: Vector3; center: Vector3 } | null {
+    if (this.cells.size === 0) return null;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const k of this.cells.keys()) {
+      const [ix, iy, iz] = parseCellKey(k);
+      if (ix < minX) minX = ix;
+      if (iy < minY) minY = iy;
+      if (iz < minZ) minZ = iz;
+      if (ix + 1 > maxX) maxX = ix + 1;
+      if (iy + 1 > maxY) maxY = iy + 1;
+      if (iz + 1 > maxZ) maxZ = iz + 1;
+    }
+    const minV = new Vector3(minX * QUANTUM_M, minY * QUANTUM_M, minZ * QUANTUM_M);
+    const maxV = new Vector3(maxX * QUANTUM_M, maxY * QUANTUM_M, maxZ * QUANTUM_M);
+    return { min: minV, max: maxV, center: Vector3.Center(minV, maxV) };
+  }
+
+  /** Returns the live on-surface measurement tag anchor & text while dragging or selecting cells. */
+  public getSelectionMeasureAnchor(): { worldPos: Vector3; label: string; isDragging: boolean } | null {
+    if (!this.active || !this.selection) return null;
+    const sel = this.selection;
+    const wb = this.getSelectionWorldBounds();
+    if (!wb) return null;
+    const wM = (sel.uMaxQ - sel.uMinQ) * QUANTUM_M;
+    const dM = (sel.vMaxQ - sel.vMinQ) * QUANTUM_M;
+    const area = wM * dM;
+    const label =
+      sel.axis === 1
+        ? `${wM.toFixed(2)}m × ${dM.toFixed(2)}m (${area.toFixed(1)} m²)`
+        : `${wM.toFixed(2)}m W × ${dM.toFixed(2)}m H`;
+    return { worldPos: wb.center, label, isDragging: this.isDraggingSelection };
   }
 
   // ==================== POINTER INTERACTION (CLICK & DRAG-SELECT ON ANY FACE!) ====================
@@ -391,7 +470,7 @@ export class CubeGridTool {
     if (!this.selection) return 0;
     this.pushUndoSnapshot();
     const sel = this.selection;
-    const sq = this.stepQ * Math.max(1, steps);
+    const sq = this.pushStepQ * Math.max(1, steps);
     const [uAxis, vAxis] = getTangentAxes(sel.axis);
 
     const aStart = sel.sign > 0 ? sel.planeQ : sel.planeQ - sq;
@@ -426,7 +505,7 @@ export class CubeGridTool {
     if (!this.selection) return 0;
     this.pushUndoSnapshot();
     const sel = this.selection;
-    const sq = this.stepQ * Math.max(1, steps);
+    const sq = this.pushStepQ * Math.max(1, steps);
     const [uAxis, vAxis] = getTangentAxes(sel.axis);
 
     const aStart = sel.sign > 0 ? sel.planeQ - sq : sel.planeQ;
@@ -575,10 +654,10 @@ export class CubeGridTool {
   }
 
   /**
-   * Carves a clean through-wall opening at the current vertical wall selection and returns
-   * exact metric bounds + orientation so a 3D Window or Interactive Smart-Lock Door snaps right inside!
+   * Carves a clean, floor-safe, full-depth through-wall opening at the current vertical wall selection and returns
+   * exact metric bounds + orientation so a 3D Window or Interactive Smart-Lock Door snaps 100% flush inside!
    */
-  public carveWallOpening(maxDepthQ = 4): {
+  public carveWallOpening(maxDepthQ = 8, isDoor = false): {
     center: Vector3;
     bottomY: number;
     widthM: number;
@@ -595,32 +674,80 @@ export class CubeGridTool {
 
     this.pushUndoSnapshot();
 
-    // Probe inward along -sign to detect actual wall thickness (1..maxDepthQ cells) and carve straight through!
-    let carvedLayers = 0;
-    const coord = [0, 0, 0];
+    // 1. Detect if bottom row sits on a horizontal room floor slab (so doors NEVER carve a grass pit in the floor!)
+    let actualBottomQ = sel.vMinQ;
+    let floorThresholdMat: string | null = null;
+    if (isDoor && sel.vMaxQ - sel.vMinQ >= 3) {
+      const midU = Math.floor((sel.uMinQ + sel.uMaxQ) * 0.5);
+      // Check immediately in front (+sign) or behind (-sign) the wall for a thin floor slab at vMinQ with air at vMinQ + 1
+      const probeOffsets = [sel.planeQ, sel.planeQ - 1, sel.planeQ + 1, sel.planeQ - 2, sel.planeQ + 2, sel.planeQ - 3, sel.planeQ + 3];
+      for (const aProbe of probeOffsets) {
+        const cLow = [0, 0, 0];
+        cLow[axis] = aProbe; cLow[uAxis] = midU; cLow[vAxis] = sel.vMinQ;
+        const cAbove = [0, 0, 0];
+        cAbove[axis] = aProbe; cAbove[uAxis] = midU; cAbove[vAxis] = sel.vMinQ + 1;
+        const matLow = this.cells.get(cellKey(cLow[0], cLow[1], cLow[2]));
+        const matAbove = this.cells.get(cellKey(cAbove[0], cAbove[1], cAbove[2]));
+        if (matLow && !matAbove) {
+          // Found an exposed floor surface at y = sel.vMinQ -> top of floor is at (sel.vMinQ + 1) * QUANTUM_M!
+          actualBottomQ = sel.vMinQ + 1;
+          floorThresholdMat = matLow;
+          break;
+        }
+      }
+    }
+
+    // 2. Probe TRUE wall thickness strictly using above-floor wall rows [probeVMin..probeVMax)
+    //    so horizontal floor slabs at y = 0 NEVER trick the wall-depth probe into marching into the room!
+    const probeVMin = Math.min(sel.vMaxQ - 1, Math.max(actualBottomQ, sel.vMinQ + 1));
+    const probeVMax = Math.max(probeVMin + 1, sel.vMaxQ);
     let firstSolidLayer = -1;
     let lastSolidLayer = -1;
+    const coord = [0, 0, 0];
 
     for (let layer = 0; layer < maxDepthQ; layer++) {
       const a = sel.sign > 0 ? sel.planeQ - 1 - layer : sel.planeQ + layer;
       coord[axis] = a;
-      let hitThisLayer = false;
-      for (let u = sel.uMinQ; u < sel.uMaxQ; u++) {
+      let hasWallCell = false;
+      for (let u = sel.uMinQ; u < sel.uMaxQ && !hasWallCell; u++) {
         coord[uAxis] = u;
-        for (let v = sel.vMinQ; v < sel.vMaxQ; v++) {
+        for (let v = probeVMin; v < probeVMax; v++) {
           coord[vAxis] = v;
-          if (this.cells.delete(cellKey(coord[0], coord[1], coord[2]))) {
-            hitThisLayer = true;
+          if (this.cells.has(cellKey(coord[0], coord[1], coord[2]))) {
+            hasWallCell = true;
+            break;
           }
         }
       }
-      if (hitThisLayer) {
+      if (hasWallCell) {
         if (firstSolidLayer < 0) firstSolidLayer = layer;
         lastSolidLayer = layer;
-        carvedLayers++;
       } else if (firstSolidLayer >= 0) {
-        // Exited the far side of the wall — stop carving so we don't punch into an opposite wall!
+        // Exited the far side of the wall — stop cleanly!
         break;
+      }
+    }
+
+    // 3. Carve ONLY the detected solid wall layers [firstSolidLayer..lastSolidLayer] across [actualBottomQ..vMaxQ)
+    let carvedCells = 0;
+    if (firstSolidLayer >= 0 && lastSolidLayer >= firstSolidLayer) {
+      for (let layer = firstSolidLayer; layer <= lastSolidLayer; layer++) {
+        const a = sel.sign > 0 ? sel.planeQ - 1 - layer : sel.planeQ + layer;
+        coord[axis] = a;
+        for (let u = sel.uMinQ; u < sel.uMaxQ; u++) {
+          coord[uAxis] = u;
+          for (let v = actualBottomQ; v < sel.vMaxQ; v++) {
+            coord[vAxis] = v;
+            if (this.cells.delete(cellKey(coord[0], coord[1], coord[2]))) {
+              carvedCells++;
+            }
+          }
+          // Paint doorway threshold strip cleanly with the room's floor material so there's ZERO ugly concrete seam!
+          if (floorThresholdMat && actualBottomQ > sel.vMinQ) {
+            coord[vAxis] = sel.vMinQ;
+            this.cells.set(cellKey(coord[0], coord[1], coord[2]), floorThresholdMat);
+          }
+        }
       }
     }
 
@@ -628,9 +755,9 @@ export class CubeGridTool {
     const centerLayer = firstSolidLayer >= 0 ? (firstSolidLayer + lastSolidLayer) * 0.5 + 0.5 : 1.0;
     const aCenter = (sel.planeQ - sel.sign * centerLayer) * QUANTUM_M;
     const uCenter = ((sel.uMinQ + sel.uMaxQ) * 0.5) * QUANTUM_M;
-    const bottomY = sel.vMinQ * QUANTUM_M;
+    const bottomY = actualBottomQ * QUANTUM_M;
     const widthM = Math.max(0.4, (sel.uMaxQ - sel.uMinQ) * QUANTUM_M);
-    const heightM = Math.max(0.4, (sel.vMaxQ - sel.vMinQ) * QUANTUM_M);
+    const heightM = Math.max(0.4, (sel.vMaxQ - actualBottomQ) * QUANTUM_M);
     const wallDepthM = depthLayers * QUANTUM_M;
 
     const cPos = [0, 0, 0];
@@ -638,7 +765,7 @@ export class CubeGridTool {
     cPos[uAxis] = uCenter;
     cPos[vAxis] = bottomY + heightM * 0.5;
 
-    // Orient asset (+Z forward, width along X) cleanly flush with wall plane!
+    // Orient asset (local width along X, thickness along Z) strictly flush inside the carved wall plane!
     let rotationY = 0;
     if (axis === 2) {
       rotationY = sel.sign > 0 ? 0 : Math.PI;
@@ -646,7 +773,7 @@ export class CubeGridTool {
       rotationY = sel.sign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     }
 
-    if (carvedLayers > 0) {
+    if (carvedCells > 0) {
       this.rebuildMeshes();
       this.emitState();
     }
@@ -1016,6 +1143,7 @@ export class CubeGridTool {
     return {
       active: this.active,
       gridSizeM: this.gridSizeM,
+      pushPullDepthM: this.pushPullDepthM,
       materialId: this.activeMaterialId,
       totalBlocks: this.cells.size,
       meshCount: this.meshes.length,

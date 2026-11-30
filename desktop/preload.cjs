@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('archvizDesktop', {
   listCustomModels: () => ipcRenderer.invoke('archviz:list-custom-models'),
   getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : file?.path || ''),
   importSketchupFile: (skpPath, mode = 'building') => ipcRenderer.invoke('archviz:import-skp', { skpPath, mode }),
+  convertGlbToBlend: (glbBase64, name) => ipcRenderer.invoke('archviz:convert-glb-to-blend', { glbBase64, name }),
   saveProjectFile: (opts) => ipcRenderer.invoke('archviz:save-project', opts),
   openProjectFile: () => ipcRenderer.invoke('archviz:open-project'),
   saveBinaryFile: (opts) => ipcRenderer.invoke('archviz:save-binary-file', opts),

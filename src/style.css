@@ -2981,7 +2981,8 @@ body.game-view-mode #renderCanvas {
   border-color: #f87171;
   background: rgba(239, 68, 68, 0.32);
 }
-.cg-grid-chip {
+.cg-grid-chip,
+.cg-depth-chip {
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.26);
   color: #94a3b8;
@@ -2992,10 +2993,30 @@ body.game-view-mode #renderCanvas {
   cursor: pointer;
 }
 .cg-grid-chip.active,
-.cg-grid-chip:hover {
+.cg-grid-chip:hover,
+.cg-depth-chip.active,
+.cg-depth-chip:hover {
   border-color: #38bdf8;
   background: rgba(14, 165, 233, 0.24);
   color: #fff;
+}
+.cg-drag-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -140%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(8, 15, 28, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.78);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 42;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
 }
 .cg-sep {
   width: 1px;
@@ -3024,4 +3045,198 @@ body.game-view-mode #cubeGridHud {
   border-color: #38bdf8;
   color: #fff;
   font-weight: 700;
+}
+
+/* ==================== THE BAKING ROOM: ALPHA SPLASH + SPLIT-VIEW UV EDITOR ==================== */
+.bake-quality-box {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 9px;
+  padding: 8px 9px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.baking-splash-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 68;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(8, 13, 24, 0.52) 0%, rgba(4, 7, 14, 0.76) 100%);
+  backdrop-filter: blur(4px);
+  animation: bakeSplashFadeIn 0.28s ease-out;
+  cursor: pointer;
+}
+
+@keyframes bakeSplashFadeIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.baking-splash-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  pointer-events: auto;
+}
+
+.baking-splash-logo {
+  width: min(390px, 52vh);
+  height: auto;
+  background: transparent;
+  filter: drop-shadow(0 18px 42px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 28px rgba(245, 190, 108, 0.32));
+  user-select: none;
+  pointer-events: none;
+}
+
+.baking-splash-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.baking-enter-btn {
+  padding: 10px 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.75);
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.92), rgba(245, 158, 11, 0.92));
+  color: #0b1120;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(245, 158, 11, 0.35);
+  transition: 0.16s ease;
+}
+
+.baking-enter-btn:hover {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 14px 34px rgba(251, 191, 36, 0.5);
+}
+
+.baking-splash-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.uv-editor-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 68px 10px 10px 10px;
+  gap: 7px;
+  height: 100%;
+}
+
+.uv-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.uv-tb-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.uv-canvas-wrap {
+  flex: 1;
+  min-height: 220px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  overflow: hidden;
+  background: #08101c;
+  position: relative;
+}
+
+.uv-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.uv-canvas:active {
+  cursor: grabbing;
+}
+
+.uv-diag-bar {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+
+/* ==================== RIGHT-CLICK RADIAL 3D EXPORT PIE MENU ==================== */
+.export-pie-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 72;
+  background: rgba(6, 10, 18, 0.38);
+  backdrop-filter: blur(2px);
+}
+
+.export-pie-anchor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.export-pie-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(11, 18, 32, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 700;
+  max-width: 300px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+}
+
+.export-pie-host {
+  width: 300px;
+  height: 300px;
+  filter: drop-shadow(0 16px 32px rgba(0, 0, 0, 0.68));
+}
+
+.export-pie-wedge {
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+  transform-origin: 150px 150px;
+}
+
+.export-pie-wedge:hover {
+  transform: scale(1.045);
+  filter: brightness(1.18);
+}
+
+.export-pie-hint {
+  font-size: 10px;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: rgba(11, 18, 32, 0.88);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
 }

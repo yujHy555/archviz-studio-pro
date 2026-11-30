@@ -83,7 +83,7 @@
       <nav class="workflow-tabs">
         <button class="wf-tab" data-mode="blueprint">Technical CAD</button>
         <button class="wf-tab" data-mode="materials">Materials</button>
-        <button class="wf-tab" data-mode="baking">IES &amp; Bake</button>
+        <button class="wf-tab" data-mode="baking">🍞 Baking Room</button>
         <button class="wf-tab" data-mode="walkthrough">3D View</button>
         <button class="wf-tab active" data-mode="split">[Split View]</button>
         <button class="wf-tab wf-tab-game" data-mode="game">🎮 Game View</button>
@@ -260,15 +260,61 @@
           <div id="iesLibraryGrid" class="ies-list"></div>
         </div>
 
-        <!-- TAB 5: GUIDED BAKING PIPELINE -->
+        <!-- TAB 5: THE BAKING ROOM GUIDED PIPELINE -->
         <div id="ltab-baking" class="dock-pane hidden">
           <div class="pane-hint">
-            Automated UV2 lightmap baking + Steyn City Estates `.GLB` export.
+            <strong>🍞 The Baking Room:</strong> Interactive step-by-step Triple-AAA UV2 unwrap, probe calibration &amp; artifact-free GI lightmap baking.
+          </div>
+          <div class="bake-quality-box">
+            <div class="slider-row">
+              <span>Lightmap Resolution</span>
+              <select id="selBakeRes" class="mini-select" style="width: 112px">
+                <option value="512">512px (Fast)</option>
+                <option value="1024" selected>1024px (AAA)</option>
+                <option value="2048">2048px (Ultra 2K)</option>
+              </select>
+            </div>
+            <div class="slider-row">
+              <span>Crease AO Strength</span>
+              <span id="valBakeAo" class="slider-val">24%</span>
+            </div>
+            <input id="slBakeAo" type="range" min="0" max="1" step="0.02" value="0.24" class="studio-range" />
+
+            <div class="slider-row">
+              <span>Indirect Bounce Warmth</span>
+              <span id="valBakeWarmth" class="slider-val">1.06×</span>
+            </div>
+            <input id="slBakeWarmth" type="range" min="0.6" max="1.5" step="0.02" value="1.06" class="studio-range" />
+
+            <div class="slider-row">
+              <span>Sky Fill Softness</span>
+              <span id="valBakeSkyFill" class="slider-val">72%</span>
+            </div>
+            <input id="slBakeSkyFill" type="range" min="0" max="1" step="0.02" value="0.72" class="studio-range" />
+
+            <div class="slider-row">
+              <span>UV2 Island Padding</span>
+              <select id="selBakeMargin" class="mini-select" style="width: 92px">
+                <option value="4">4 px</option>
+                <option value="8" selected>8 px</option>
+                <option value="12">12 px</option>
+                <option value="16">16 px</option>
+              </select>
+            </div>
+
+            <label class="toggle-item" style="margin-top: 4px">
+              <span>Protect Sunlit Exterior Decks</span>
+              <input id="togBakeSkipExt" type="checkbox" checked />
+            </label>
           </div>
           <div id="bakeStepsList" class="bake-steps-list"></div>
           <button id="btnAutoBakeAll" class="btn-primary-blue full-w" style="margin-top: 8px">
-            ⚡ Run Automated Steps 1–4
+            🍞 Bake Triple-AAA Lightmaps (Steps 1–4)
           </button>
+          <div style="display: flex; gap: 6px; margin-top: 6px">
+            <button id="btnDownloadBakedLm" type="button" class="chip-btn" style="flex: 1">💾 Save Lightmap PNG</button>
+            <button id="btnReplayBakingSplash" type="button" class="chip-btn" title="Show The Baking Room Splash">🍞 Splash</button>
+          </div>
         </div>
       </aside>
 
@@ -283,6 +329,7 @@
             <button class="cad-pane-tab" data-cadtab="models">📦 Model Library</button>
             <button class="cad-pane-tab" data-cadtab="characters">🧑 Character Selector</button>
             <button class="cad-pane-tab" data-cadtab="camera">🎬 Camera Director</button>
+            <button class="cad-pane-tab" data-cadtab="uv">🍞 UV &amp; Baking Room</button>
           </div>
 
           <canvas id="blueprintCanvas"></canvas>
@@ -468,6 +515,38 @@
               </div>
             </div>
           </div>
+
+          <!-- 5TH TAB: THE BAKING ROOM — INTERACTIVE UV TEXTURE VIEWER & AUTOMATED UV EDITOR! -->
+          <div id="cadUvEditorPane" class="warehouse-pane uv-editor-pane hidden">
+            <div class="uv-toolbar">
+              <div class="uv-tb-group">
+                <button id="btnUvChan1" type="button" class="chip-btn">UV1 Diffuse</button>
+                <button id="btnUvChan2" type="button" class="chip-btn active">UV2 Lightmap</button>
+                <select id="selUvBackdrop" class="mini-select" title="UV Editor Backdrop">
+                  <option value="checker" selected>UV Checker Grid</option>
+                  <option value="lightmap">Baked Lightmap</option>
+                  <option value="diffuse">Active Texture</option>
+                  <option value="dark">Blueprint Dark</option>
+                </select>
+                <button id="btnUvResetView" type="button" class="chip-btn" title="Reset UV Zoom &amp; Pan">⌖ Reset</button>
+              </div>
+              <div class="uv-tb-group">
+                <button id="btnUvAutoBox" type="button" class="chip-btn accent-cyan" title="Automated 1:1 Metric Tri-Planar Smart Box-UV Unwrap">✨ Smart Box-UV</button>
+                <button id="btnUvAutoPack" type="button" class="chip-btn accent-cyan" title="Automated Non-Overlapping UV2 Lightmap Atlas Pack with Margin Padding">📦 Auto-Pack UV2</button>
+                <button id="btnUvFit" type="button" class="chip-btn" title="Fit UV Islands Cleanly Inside [0..1]">↔ Fit 0..1</button>
+                <button id="btnUvRot90" type="button" class="chip-btn" title="Rotate Selected Mesh UVs 90°">🔄 90°</button>
+                <button id="btnUvScaleDown" type="button" class="chip-btn" title="Scale UVs ×0.5">×0.5</button>
+                <button id="btnUvScaleUp" type="button" class="chip-btn" title="Scale UVs ×2.0">×2</button>
+                <button id="btnUv3dChecker" type="button" class="chip-btn" title="Toggle Live 3D UV Checker Material on Selected Mesh">🏁 3D Checker</button>
+              </div>
+            </div>
+            <div class="uv-canvas-wrap">
+              <canvas id="bakingUvCanvas" class="uv-canvas"></canvas>
+            </div>
+            <div id="uvDiagBar" class="uv-diag-bar">
+              Click any wall, floor, or 3D model in the 3D Viewport on the right to inspect &amp; edit its UVs live • Wheel: Zoom • Drag: Pan
+            </div>
+          </div>
         </div>
 
         <!-- DEDICATED GAME VIEW TOP-RIGHT EXIT & STATUS BAR -->
@@ -587,8 +666,16 @@
             <button id="btnCgModeGrid" type="button" class="cg-btn cg-btn-mode active" title="CubeGrid Drag-Select Mode (LMB drags grid cells)">🔲 Grid Drag</button>
             <button id="btnCgModeSelect" type="button" class="cg-btn cg-btn-mode" title="Standard Select / Orbit Mode (LMB selects objects &amp; orbits while keeping CubeGrid open)">🖱 Select Mode</button>
             <span class="cg-sep"></span>
-            <button id="btnCgPull" type="button" class="cg-btn cg-btn-pull" title="Pull / Extrude Selected Cells Outward [E]">⬆ Pull [E]</button>
-            <button id="btnCgPush" type="button" class="cg-btn cg-btn-push" title="Push / Carve Selected Cells Inward [Q]">⬇ Push / Carve [Q]</button>
+            <button id="btnCgPull" type="button" class="cg-btn cg-btn-pull" title="Pull / Extrude Selected Cells Outward by Push/Pull Depth [E]">⬆ Pull +0.5m [E]</button>
+            <button id="btnCgPush" type="button" class="cg-btn cg-btn-push" title="Push / Carve Selected Cells Inward by Push/Pull Depth [Q]">⬇ Push -0.5m [Q]</button>
+            <span class="cg-mini-lbl">Depth:</span>
+            <button id="btnCgDepthMinus" type="button" class="cg-btn" title="Decrease Push/Pull Amount (-)">−</button>
+            <button class="cg-depth-chip" data-cgdepth="0.25" type="button">0.25m</button>
+            <button class="cg-depth-chip active" data-cgdepth="0.5" type="button">0.5m</button>
+            <button class="cg-depth-chip" data-cgdepth="1" type="button">1m</button>
+            <button class="cg-depth-chip" data-cgdepth="2" type="button">2m</button>
+            <button class="cg-depth-chip" data-cgdepth="3" type="button">3m</button>
+            <button id="btnCgDepthPlus" type="button" class="cg-btn" title="Increase Push/Pull Amount (+)">+</button>
             <span class="cg-sep"></span>
             <button id="btnCgHollowRoom" type="button" class="cg-btn" title="Extrude Selection Perimeter into a 3m Hollow Room">🏠 Hollow Room</button>
             <button id="btnCgStairs" type="button" class="cg-btn" title="Stamp Walkable Stepped Staircase Across Selection">🪜 Stairs</button>
@@ -634,9 +721,12 @@
             <button id="btnCgCarveDoor" type="button" class="cg-btn cg-btn-pull" title="Push-Carve Selected Wall Cells &amp; Insert Fully Interactive Hinged Door ([Z] to Open/Close!)">🚪 Carve Interactive Door</button>
           </div>
           <div class="cg-hint">
-            <strong>LMB Drag:</strong> Select Cells • <strong>Shift+Click:</strong> Expand • <strong>RMB Drag:</strong> Orbit • <strong>[E]</strong> Pull • <strong>[Q]</strong> Carve • <strong>[ / ]</strong> Grid Size
+            <strong>LMB Drag:</strong> Select Cells • <strong>[E]</strong> Pull • <strong>[Q]</strong> Push/Carve • <strong>[-/+]</strong> Push Depth • <strong>[F]</strong> Frame • <strong>Ctrl+Z/Y</strong> Undo/Redo • <strong>RMB Drag:</strong> Orbit
           </div>
         </div>
+
+        <!-- LIVE ON-SURFACE CUBEGRID METRIC MEASUREMENT TAG -->
+        <div id="cgDragMeasureTag" class="cg-drag-measure hidden">0.00m × 0.00m</div>
 
         <!-- LIVE 3D SURFACE PLACEMENT HUD -->
         <div id="placementHudPill" class="placement-hud-pill hidden">
@@ -679,10 +769,30 @@
         <div id="floorPieOverlay" class="floor-pie-overlay hidden" role="dialog" aria-label="Interior Floor Material Wheel">
           <div class="floor-pie-card">
             <div class="floor-pie-title">INTERIOR FLOOR MATERIAL WHEEL</div>
-            <div class="floor-pie-sub">Hover or click any slice to live-swap all interior room floors • Press <strong>[G]</strong> or click outside to close</div>
+            <div class="floor-pie-sub">Hover or click any slice to live-swap all interior room floors • Keyboard <strong>[G]</strong> or Gamepad <strong>[D-Pad ↑]</strong> (<strong>D-Pad ←/→</strong> Select • <strong>A</strong> Apply • <strong>B</strong> Close)</div>
             <div id="floorPieWheelHost" class="floor-pie-host"></div>
             <div id="floorPieActiveName" class="floor-pie-active">Calacatta White Porcelain Tile</div>
             <button id="btnCloseFloorPie" type="button" class="chip-btn" style="margin-top: 8px">✕ Close [G]</button>
+          </div>
+        </div>
+
+        <!-- THE BAKING ROOM — TRANSPARENT ALPHA CUTOUT SPLASH OVERLAY -->
+        <div id="bakingRoomSplash" class="baking-splash-overlay hidden" role="dialog" aria-label="The Baking Room">
+          <div class="baking-splash-stage">
+            <img src="/assets/logos/baking_room_alpha_01.png" alt="The Baking Room — 3D App Render Studio" class="baking-splash-logo" />
+            <div class="baking-splash-cta">
+              <button id="btnEnterBakingRoom" type="button" class="baking-enter-btn">🍞 Enter The Baking Room →</button>
+              <div class="baking-splash-sub">Split-View UV Texture Editor • Artifact-Free Multi-Bounce GI • 1:1 Texel Calibration</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT-CLICK SELECTED MODEL RADIAL 3D EXPORT PIE MENU (.BLEND / .GLB / .GLTF / .OBJ / .STL + TEXTURES ZIP) -->
+        <div id="exportPieOverlay" class="export-pie-overlay hidden" role="dialog" aria-label="3D Model Export Pie Menu">
+          <div id="exportPieAnchor" class="export-pie-anchor">
+            <div id="exportPieModelName" class="export-pie-badge">Export Selected Model</div>
+            <div id="exportPieWheelHost" class="export-pie-host"></div>
+            <div id="exportPieHint" class="export-pie-hint">Click any slice to export model + full PBR textures in 1 .ZIP • Esc or click outside to close</div>
           </div>
         </div>
 
@@ -1307,6 +1417,8 @@
 
               <line x1="382" y1="138" x2="482" y2="174" stroke="#38bdf8" stroke-width="1.2"/>
               <text x="488" y="178" fill="#bae6fd" font-size="10.5" font-weight="700">Right Stick — Camera Orbit</text>
+
+              <text x="20" y="178" fill="#fbbf24" font-size="10" font-weight="700">D-Pad ↑ / View — Floor Wheel (←/→ Select • A Apply • B Close)</text>
             </svg>
           </div>
         </div>

@@ -2513,11 +2513,15 @@ export class BlueprintGenerator {
   public toggleDoor(door: InteractiveDoorHandle): boolean {
     door.isOpen = !door.isOpen;
     door.targetValue = door.isOpen ? door.openValue : door.closedValue;
-    // Allow 3rd-person player to walk cleanly through opened hinged doors!
-    if (door.kind === 'hinged') {
-      for (const m of door.pivot.getChildMeshes()) {
-        m.checkCollisions = !door.isOpen;
-      }
+    // Allow 3rd-person player to walk cleanly through opened hinged/sliding doors!
+    const leafMeshes = door.pivot.getChildMeshes();
+    for (const m of leafMeshes) {
+      m.checkCollisions = !door.isOpen;
+      m.metadata = { ...(m.metadata || {}), doorOpenClear: door.isOpen };
+    }
+    if ('checkCollisions' in door.pivot) {
+      (door.pivot as unknown as { checkCollisions: boolean }).checkCollisions = !door.isOpen;
+      door.pivot.metadata = { ...(door.pivot.metadata || {}), doorOpenClear: door.isOpen };
     }
     this.onDoorToggled?.(door, door.isOpen);
     return door.isOpen;

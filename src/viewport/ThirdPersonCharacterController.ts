@@ -43,6 +43,10 @@ export interface CharacterControllerCallbacks {
   onViewPerspectiveChanged?: (isFirstPerson: boolean) => void;
   shouldIgnoreKeyboard?: () => boolean;
   getSolidObstacles?: () => SolidObstacleBox[];
+  isFloorWheelOpen?: () => boolean;
+  onToggleFloorWheel?: () => void;
+  onFloorWheelStep?: (dir: -1 | 1) => void;
+  onFloorWheelConfirm?: () => void;
 }
 
 /**
@@ -239,8 +243,9 @@ export class ThirdPersonCharacterController {
         continue;
       }
 
-      // Ground / walkable floor / stair / pool coping meshes (poolRim is cleanly walkable — NEVER wall-blocked!)
+      // Ground / walkable floor / stair / pool coping / CubeGrid top surfaces (so player walks solidly on CubeGrid floors & stairs!)
       if (
+        m.metadata?.isCubeGrid ||
         archType === 'floor' ||
         archType === 'exterior' ||
         archType === 'poolRim' ||
@@ -254,16 +259,23 @@ export class ThirdPersonCharacterController {
         lname.includes('driveway') ||
         lname.includes('balcony')
       ) {
-        this.cachedGroundSet.add(m);
+        if (m.getTotalVertices() > 0) this.cachedGroundSet.add(m);
       }
 
-      // Ceiling / roof meshes
-      if (archType === 'ceiling' || lname.includes('ceiling_') || lname.includes('roof_slab') || lname.includes('structural_slab')) {
-        this.cachedCeilingSet.add(m);
-      }
-
-      // Solid architectural walls, doors, elevator doors, sealed windows, balcony rails & joinery!
+      // Ceiling / roof meshes (including CubeGrid overhangs & ceilings)
       if (
+        m.metadata?.isCubeGrid ||
+        archType === 'ceiling' ||
+        lname.includes('ceiling_') ||
+        lname.includes('roof_slab') ||
+        lname.includes('structural_slab')
+      ) {
+        if (m.getTotalVertices() > 0) this.cachedCeilingSet.add(m);
+      }
+
+      // Solid architectural walls, CubeGrid blocks, doors, elevator doors, sealed windows, balcony rails & joinery!
+      if (
+        m.metadata?.isCubeGrid ||
         archType === 'wall' ||
         archType === 'door' ||
         archType === 'elevatorDoor' ||
@@ -1101,6 +1113,24 @@ export class ThirdPersonCharacterController {
       this.prevGamepadButtons[idx] = cur;
       return cur && !prev;
     };
+
+    // D-Pad Up (12) or Back/View (8) toggles the circular Floor Material Wheel ([G])!
+    const wheelTogglePressed = pressedNow(12) || pressedNow(8);
+    if (wheelTogglePressed) {
+      this.callbacks.onToggleFloorWheel?.();
+    }
+
+    const wheelOpen = Boolean(this.callbacks.isFloorWheelOpen?.());
+    if (wheelOpen) {
+      // While Floor Wheel is open: D-Pad Left (14) / Right (15) cycles floor finishes, A (0) applies, B (1) closes!
+      if (pressedNow(14)) this.callbacks.onFloorWheelStep?.(-1);
+      if (pressedNow(15)) this.callbacks.onFloorWheelStep?.(1);
+      if (pressedNow(0)) this.callbacks.onFloorWheelConfirm?.();
+      if (pressedNow(1)) this.callbacks.onToggleFloorWheel?.();
+      // Keep prev states synced for unused buttons while wheel is open
+      pressedNow(2); pressedNow(3); pressedNow(4); pressedNow(5); pressedNow(9);
+      return { moveX: 0, moveZ: 0, sprint: false };
+    }
 
     if (pressedNow(0)) this.callbacks.onInteractDoor?.(this.position.clone());
     if (pressedNow(2)) this.callbacks.onInteractTv?.(this.position.clone());

@@ -6,6 +6,7 @@ import {
   ArcRotateCameraPointersInput,
   FreeCamera,
   Vector3,
+  Matrix,
   PointerEventTypes,
   MeshBuilder,
   LinesMesh,
@@ -38,6 +39,8 @@ import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/Ie
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { DynamicSkyCloudsSystem, CloudPresetId } from './environment/DynamicSkyCloudsSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
+import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
+import { exportSelectedModelAsZip, ModelExportFormatId } from './export/ModelExportPieZip';
 import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
 import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
@@ -101,6 +104,10 @@ class ArchvizStudioProApp {
   private matMgr: AssetMaterialManager;
   private bpGen: BlueprintGenerator;
   private bakingEngine: GuidedBakingEngine;
+  private uvEditor!: BakingRoomUvEditor;
+  private bakingSplashShown = false;
+  private exportPieOpen = false;
+  private rmbDownPos: { x: number; y: number } | null = null;
   private bpOverlay: BlueprintOverlayRenderer;
   private navGizmo: BlenderNavGizmo;
   private surfacePlacer: InteractiveSurfacePlacer;
@@ -243,11 +250,26 @@ class ArchvizStudioProApp {
       selApi.value = this.graphicsBackend;
       selApi.addEventListener('change', () => {
         const next = selApi.value === 'webgl2' ? 'webgl2' : 'webgpu';
+        if (next === this.graphicsBackend) return;
         setPreferredGraphicsBackend(next);
         this.toast(
           `Switching Render Engine to ${next === 'webgpu' ? '⚡ WebGPU (DirectX 12 / Vulkan)' : 'WebGL2 (Compatibility)'}...`
         );
-        setTimeout(() => window.location.reload(), 260);
+        // Cleanly shut down active WebGPU/WebGL2 swapchain & GPU resources BEFORE reloading
+        // so Dawn/DX12 never submits to a destroyed swapchain or leaves stale black PBR textures!
+        setTimeout(() => {
+          try {
+            this.engine.stopRenderLoop();
+            this.scene.dispose();
+            this.engine.dispose();
+          } catch {
+            // ignore disposal errors during teardown
+          }
+          const url = new URL(window.location.href);
+          url.searchParams.set('api', next);
+          url.searchParams.set('t', String(Date.now()));
+          window.location.replace(url.toString());
+        }, 120);
       });
     }
 
@@ -361,6 +383,10 @@ class ArchvizStudioProApp {
       },
       shouldIgnoreKeyboard: () => this.charSelector?.hasKeyboardFocus() ?? false,
       getSolidObstacles: () => this.getSolidFurnitureObstacles(),
+      isFloorWheelOpen: () => this.floorPieOpen,
+      onToggleFloorWheel: () => this.setFloorPieOpen(!this.floorPieOpen),
+      onFloorWheelStep: (dir) => this.stepFloorPieSlice(dir),
+      onFloorWheelConfirm: () => this.confirmActiveFloorPieSlice(),
     });
 
     this.canvas.addEventListener('pointerdown', () => {
@@ -388,6 +414,20 @@ class ArchvizStudioProApp {
       this.skyClouds.setEnabled(cloudsChecked && (mode === 'rendered' || mode === 'material'));
     };
     this.bakingEngine = new GuidedBakingEngine(this.scene);
+    this.uvEditor = new BakingRoomUvEditor(
+      document.getElementById('bakingUvCanvas') as HTMLCanvasElement,
+      this.scene
+    );
+    this.uvEditor.onDiagnosticsChanged = (diag) => {
+      const bar = document.getElementById('uvDiagBar');
+      if (!bar) return;
+      if (!diag) {
+        bar.textContent = 'Select any 3D wall, floor, or model in the 3D Viewport to inspect & edit its UVs live • Wheel: Zoom • Drag: Pan';
+      } else {
+        const oobWarn = diag.outOfBoundsPct > 0 ? ` • ⚠ ${diag.outOfBoundsPct}% outside [0..1]` : ' • ✓ Clean [0..1]';
+        bar.textContent = `📐 ${diag.meshName} • ${diag.tris.toLocaleString()} tris • Texel: ~${diag.texelDensityPxPerM} px/m • Coverage: ${diag.coveragePct}%${oobWarn}`;
+      }
+    };
     this.historyMgr = new ProjectHistoryManager();
 
     this.bpOverlay = new BlueprintOverlayRenderer(
@@ -402,6 +442,7 @@ class ArchvizStudioProApp {
     this.cubeGrid.onStateChanged = (st) => this.syncCubeGridHud(st);
     this.cubeGrid.onGeometryRebuilt = (meshes) => {
       this.sunRig.applyActiveShadingToMeshes(meshes, true);
+      this.charController?.refreshArchitectureCache();
       this.renderOutlinerTree();
     };
     this.cubeGrid.onCleared = () => {
@@ -409,6 +450,7 @@ class ArchvizStudioProApp {
         this.bpGen.unregisterExternalInteractiveDoor(id);
       }
       this.cubeGridDoorIds = [];
+      this.charController?.refreshArchitectureCache();
     };
     this.tourMinimap = new TourMinimap(document.getElementById('tourMinimapCanvas') as HTMLCanvasElement);
     this.tourMinimap.onNavigate = (hit) => {
@@ -1608,8 +1650,8 @@ class ArchvizStudioProApp {
     }
     if (this.splitPct > 65) this.setSplitView(false);
     this.lastHoverPickPos = { x: -999, y: -999 };
-    this.updatePlacementHud(`Loading <strong>${name}</strong> preview...`);
-    await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
+    // Instant (< 1ms!) non-blocking hologram activation — blue 3D hologram box tracks cursor IMMEDIATELY!
+    this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
     this.updatePlacementHud(`Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
     if (this.scene.pointerX > 0 && this.scene.pointerY > 0) {
       this.surfacePlacer.updateAtPointer(this.scene.pointerX, this.scene.pointerY, this.snapEnabled, this.snapGridM, false);
@@ -2023,6 +2065,8 @@ class ArchvizStudioProApp {
 
     if (item) {
       this.applyLightBlueOutline(item.meshes);
+      const firstMesh = item.meshes.find((m) => m instanceof Mesh && m.getTotalVertices() > 0) as Mesh | undefined;
+      if (firstMesh) this.uvEditor?.setTargetMesh(firstMesh);
       if (!item.locked && this.gizmoMode !== 'select') {
         this.gizmoMgr.attachToNode(item.root);
       } else {
@@ -2069,6 +2113,7 @@ class ArchvizStudioProApp {
 
     if (mesh) {
       this.applyLightBlueOutline([mesh]);
+      if (mesh instanceof Mesh) this.uvEditor?.setTargetMesh(mesh);
       if (!this.lockedMeshIds.has(mesh.uniqueId) && this.gizmoMode !== 'select') {
         this.gizmoMgr.attachToNode(mesh);
       } else {
@@ -2281,6 +2326,13 @@ class ArchvizStudioProApp {
       center = bi.centerWorld.clone();
       radius = Math.max(1.8, bi.extendSizeWorld.length() * 2.3);
       hasObject = true;
+    } else if (this.cubeGrid.active) {
+      const selBounds = this.cubeGrid.getSelectionWorldBounds() || this.cubeGrid.getStructureWorldBounds();
+      if (selBounds) {
+        center = selBounds.center.clone();
+        radius = Math.max(2.6, Vector3.Distance(selBounds.min, selBounds.max) * 1.35);
+        hasObject = true;
+      }
     }
 
     // Always switch cleanly to Orbit camera so dragging LMB immediately rotates around the framed object's Point of Interest!
@@ -2397,6 +2449,11 @@ class ArchvizStudioProApp {
     const lbl = document.getElementById('cgSelectionLabel');
     if (lbl) lbl.textContent = st.selectionLabel;
 
+    const pullBtn = document.getElementById('btnCgPull');
+    if (pullBtn) pullBtn.textContent = `⬆ Pull +${st.pushPullDepthM.toFixed(2).replace(/\.00$/, '')}m [E]`;
+    const pushBtn = document.getElementById('btnCgPush');
+    if (pushBtn) pushBtn.textContent = `⬇ Push -${st.pushPullDepthM.toFixed(2).replace(/\.00$/, '')}m [Q]`;
+
     const undoBtn = document.getElementById('btnCgUndo') as HTMLButtonElement | null;
     if (undoBtn) undoBtn.disabled = !st.canUndo;
     const redoBtn = document.getElementById('btnCgRedo') as HTMLButtonElement | null;
@@ -2406,6 +2463,10 @@ class ArchvizStudioProApp {
       const v = parseFloat(btn.dataset.cgstep || '0.5');
       btn.classList.toggle('active', Math.abs(v - st.gridSizeM) < 0.01);
     });
+    document.querySelectorAll<HTMLButtonElement>('.cg-depth-chip').forEach((btn) => {
+      const v = parseFloat(btn.dataset.cgdepth || '0.5');
+      btn.classList.toggle('active', Math.abs(v - st.pushPullDepthM) < 0.01);
+    });
     const selMat = document.getElementById('selCgMaterial') as HTMLSelectElement | null;
     if (selMat && selMat.value !== st.materialId) {
       selMat.value = st.materialId;
@@ -2413,8 +2474,8 @@ class ArchvizStudioProApp {
   }
 
   /**
-   * Push-carves the selected CubeGrid wall region and cleanly fits a real 3D SketchUp Window
-   * (with UE5 Thin-Walled Glass!) OR a fully functional Interactive Hinged Smart-Lock Door ([Z] to Open/Close!).
+   * Push-carves the selected CubeGrid wall region (floor-safe, full wall thickness!) and cleanly fits
+   * a real 3D SketchUp Window (with UE5 Thin-Walled Glass!) OR a fully functional Interactive Hinged Smart-Lock Door!
    */
   private async carveAndInsertCubeGridOpening(kind: 'window' | 'door', assetId: string): Promise<void> {
     const sel = this.cubeGrid.getSelection();
@@ -2427,7 +2488,7 @@ class ArchvizStudioProApp {
       return;
     }
 
-    const opening = this.cubeGrid.carveWallOpening(4);
+    const opening = this.cubeGrid.carveWallOpening(8, kind === 'door');
     if (!opening) return;
 
     const rootUrl = kind === 'window' ? '/assets/models/windows/' : '/assets/models/doors/';
@@ -2448,16 +2509,25 @@ class ArchvizStudioProApp {
       for (const m of rootNodes) m.parent = inner;
       for (const t of rootTns) t.parent = inner;
 
-      // Measure native local size & fit cleanly into the exact carved opening!
-      inner.computeWorldMatrix(true);
-      const bb = inner.getHierarchyBoundingVectors(true);
-      const nativeW = Math.max(0.15, bb.max.x - bb.min.x);
-      const nativeH = Math.max(0.25, bb.max.y - bb.min.y);
-      const nativeD = Math.max(0.05, bb.max.z - bb.min.z);
+      // Measure TRUE recursive world bounds (including glTF __root__ & DoorLeaf_Hinge offsets!)
+      let bb = AssetMaterialManager.computeAccurateBounds(inner);
+      let nativeW = Math.max(0.15, bb.max.x - bb.min.x);
+      let nativeH = Math.max(0.25, bb.max.y - bb.min.y);
+      let nativeD = Math.max(0.05, bb.max.z - bb.min.z);
+
+      // Auto-normalize width axis: ensure every window/door has its width along X and thickness along Z!
+      if (nativeD > nativeW * 1.15) {
+        inner.rotation.y = Math.PI * 0.5;
+        bb = AssetMaterialManager.computeAccurateBounds(inner);
+        nativeW = Math.max(0.15, bb.max.x - bb.min.x);
+        nativeH = Math.max(0.25, bb.max.y - bb.min.y);
+        nativeD = Math.max(0.05, bb.max.z - bb.min.z);
+      }
 
       const scaleX = opening.widthM / nativeW;
       const scaleY = opening.heightM / nativeH;
-      const scaleZ = Math.min(2.2, Math.max(0.85, (opening.wallDepthM * 0.92) / nativeD));
+      // Fit cleanly inside the wall thickness (never stretch into a chunky protruding block!)
+      const scaleZ = Math.min(1.45, Math.max(0.92, (opening.wallDepthM + 0.04) / nativeD));
 
       inner.scaling.set(scaleX, scaleY, scaleZ);
       inner.position.set(
@@ -2468,6 +2538,15 @@ class ArchvizStudioProApp {
 
       holder.position.set(opening.center.x, opening.bottomY, opening.center.z);
       holder.rotation.y = opening.rotationY;
+
+      // Locate door hinge node first so we distinguish static frame jambs from the swinging door leaf
+      const hingeNode =
+        kind === 'door'
+          ? imported.transformNodes.find((t) => t.name.includes('DoorLeaf_Hinge')) ||
+            imported.meshes.find((m) => m.name.includes('DoorLeaf_Hinge')) ||
+            null
+          : null;
+      const leafMeshSet = new Set<AbstractMesh>(hingeNode ? hingeNode.getChildMeshes() : []);
 
       // Upgrade glass materials to UE5 Thin-Walled Architectural Glass + enable shadows & collisions!
       const ue5Glass = this.matMgr.getMaterial('ue5_arch_glass');
@@ -2481,48 +2560,53 @@ class ArchvizStudioProApp {
           m.checkCollisions = true;
           m.metadata = { archType: 'windowGlass', storey: 0, label: 'CubeGrid UE5 Window Glass' };
         } else {
+          // Ensure dark grey architectural doors never crush to pitch black under ACES
+          if (kind === 'door' && assetId.includes('grey') && m.material instanceof PBRMaterial) {
+            const c = m.material.albedoColor;
+            if (c && c.r < 0.22 && c.g < 0.22 && c.b < 0.22) {
+              m.material.albedoColor = new Color3(0.28, 0.30, 0.34);
+              m.material.roughness = Math.min(0.68, m.material.roughness ?? 0.58);
+              m.material.environmentIntensity = 1.05;
+            }
+          }
+          const isStaticDoorFrame = kind === 'door' && hingeNode !== null && !leafMeshSet.has(m);
           m.receiveShadows = true;
-          m.checkCollisions = true;
+          m.checkCollisions = !isStaticDoorFrame;
           this.sunRig.shadowGen.addShadowCaster(m, false);
           m.metadata = {
             archType: kind === 'window' ? 'windowFrame' : 'door',
             storey: 0,
+            doorOpenClear: isStaticDoorFrame, // Frame trim never snags player capsule when door is open!
             label: kind === 'window' ? 'CubeGrid Architectural Window' : 'CubeGrid Interactive Smart-Lock Door',
           };
         }
       }
 
-      // If this is a Door, locate `DoorLeaf_Hinge` and register it as a fully functional Interactive Door ([Z] / Gamepad [A])!
-      if (kind === 'door') {
-        const hingeNode =
-          imported.transformNodes.find((t) => t.name.includes('DoorLeaf_Hinge')) ||
-          imported.meshes.find((m) => m.name.includes('DoorLeaf_Hinge')) ||
-          null;
-        if (hingeNode) {
-          // Babylon glTF nodes use rotationQuaternion by default — convert cleanly to Euler so updateInteractiveDoors animates rotation.y!
-          if (hingeNode.rotationQuaternion) {
-            hingeNode.rotation = hingeNode.rotationQuaternion.toEulerAngles();
-            hingeNode.rotationQuaternion = null;
-          }
-          const doorId = `cg_door_${Date.now()}`;
-          const closedY = hingeNode.rotation.y;
-          this.bpGen.registerExternalInteractiveDoor({
-            id: doorId,
-            label: assetId.includes('grey') ? 'Modern Grey Smart-Lock Door' : 'Modern Wooden Smart-Lock Door',
-            kind: 'hinged',
-            pivot: hingeNode as TransformNode,
-            closedValue: closedY,
-            openValue: closedY + 1.58, // Swings smoothly ~90° open!
-            currentValue: closedY,
-            targetValue: closedY,
-            isOpen: false,
-          });
-          this.cubeGridDoorIds.push(doorId);
+      // If this is a Door, register `DoorLeaf_Hinge` as a fully functional Interactive Door ([Z] / Gamepad [A])!
+      if (kind === 'door' && hingeNode) {
+        if (hingeNode.rotationQuaternion) {
+          hingeNode.rotation = hingeNode.rotationQuaternion.toEulerAngles();
+          hingeNode.rotationQuaternion = null;
         }
+        const doorId = `cg_door_${Date.now()}`;
+        const closedY = hingeNode.rotation.y;
+        this.bpGen.registerExternalInteractiveDoor({
+          id: doorId,
+          label: assetId.includes('grey') ? 'Modern Grey Smart-Lock Door' : 'Modern Wooden Smart-Lock Door',
+          kind: 'hinged',
+          pivot: hingeNode as TransformNode,
+          closedValue: closedY,
+          openValue: closedY + 1.58, // Swings smoothly ~90° open!
+          currentValue: closedY,
+          targetValue: closedY,
+          isOpen: false,
+        });
+        this.cubeGridDoorIds.push(doorId);
       }
 
       this.cubeGrid.insertedNodes.push(holder);
       this.sunRig.applyActiveShadingToMeshes(imported.meshes, true);
+      this.charController?.refreshArchitectureCache();
       this.renderOutlinerTree();
       this.toast(
         kind === 'window'
@@ -3341,6 +3425,7 @@ class ArchvizStudioProApp {
       this.toast(this.bakingEngine.step1VerifyGeometry(meshes, this.activeDesign));
     } else if (stepNum === 2) {
       this.toast(this.bakingEngine.step2PackUv2(meshes));
+      this.uvEditor?.render(this.bakingEngine.settings.resolution);
     } else if (stepNum === 3) {
       this.toast(this.bakingEngine.step3CalibrateProbes(meshes));
     } else if (stepNum === 4) {
@@ -3350,6 +3435,10 @@ class ArchvizStudioProApp {
         if (progFill) progFill.style.width = `${pct}%`;
       });
       setTimeout(() => progWrap?.classList.add('hidden'), 1200);
+      const lmUrl = this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
+      if (lmUrl) {
+        this.uvEditor?.setLightmapPreviewUrl(lmUrl);
+      }
       this.toast(msg);
     } else if (stepNum === 5) {
       this.toast('Exporting 1:1 metric .GLB + Steyn City manifest...');
@@ -3687,6 +3776,24 @@ class ArchvizStudioProApp {
         return;
       }
 
+      // Track clean Right-Click (RMB click without orbit/pan drag) on a selected 3D model -> Radial Export Pie Menu!
+      if (info.type === PointerEventTypes.POINTERDOWN && info.event.button === 2 && !this.surfacePlacer.isPlacing()) {
+        this.rmbDownPos = { x: info.event.clientX, y: info.event.clientY };
+        return;
+      }
+      if (info.type === PointerEventTypes.POINTERUP && info.event.button === 2 && this.rmbDownPos) {
+        const rdx = info.event.clientX - this.rmbDownPos.x;
+        const rdy = info.event.clientY - this.rmbDownPos.y;
+        this.rmbDownPos = null;
+        if (Math.hypot(rdx, rdy) <= 6 && !this.surfacePlacer.isPlacing() && !(this.cubeGrid.active && !this.cubeGridSelectMode)) {
+          const hasSelection = Boolean(this.selectedFurniture || this.selectedNode instanceof AbstractMesh);
+          if (hasSelection) {
+            this.openExportPieAt(info.event.clientX, info.event.clientY);
+          }
+        }
+        return;
+      }
+
       if (info.type !== PointerEventTypes.POINTERUP || info.event.button !== 0) return;
       if (!this.pointerDownPos) return;
 
@@ -3823,12 +3930,24 @@ class ArchvizStudioProApp {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
+        if (this.cubeGrid.active) {
+          if (e.shiftKey) {
+            if (this.cubeGrid.redo()) this.toast('CubeGrid Redo (Ctrl+Shift+Z)');
+          } else {
+            if (this.cubeGrid.undo()) this.toast('CubeGrid Undo (Ctrl+Z)');
+          }
+          return;
+        }
         if (e.shiftKey) void this.performRedo();
         else void this.performUndo();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
+        if (this.cubeGrid.active) {
+          if (this.cubeGrid.redo()) this.toast('CubeGrid Redo (Ctrl+Y)');
+          return;
+        }
         void this.performRedo();
         return;
       }
@@ -3861,6 +3980,15 @@ class ArchvizStudioProApp {
         if (this.cubeGrid.active) {
           this.setCubeGridMode(false);
           this.toast('Exited UE5 CubeGrid Mode — all blocks kept in scene!');
+          return;
+        }
+        if (this.exportPieOpen) {
+          this.setExportPieOpen(false);
+          return;
+        }
+        const bakeSplash = document.getElementById('bakingRoomSplash');
+        if (bakeSplash && !bakeSplash.classList.contains('hidden')) {
+          bakeSplash.classList.add('hidden');
           return;
         }
         if (this.floorPieOpen) {
@@ -3985,6 +4113,16 @@ class ArchvizStudioProApp {
           this.cubeGrid.stepGridSize(1);
           return;
         }
+        if ((key === '-' || key === '_') && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          this.cubeGrid.stepPushPullDepth(-1);
+          return;
+        }
+        if ((key === '=' || key === '+') && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          this.cubeGrid.stepPushPullDepth(1);
+          return;
+        }
       }
       if (key === 'f' && !this.charController.active) {
         e.preventDefault();
@@ -4004,6 +4142,10 @@ class ArchvizStudioProApp {
   }
 
   private async performUndo(): Promise<void> {
+    if (this.cubeGrid.active && this.cubeGrid.undo()) {
+      this.toast('CubeGrid Undo (Ctrl+Z)');
+      return;
+    }
     const snap = this.historyMgr.undo();
     if (!snap) return;
     await this.restoreSnapshot(snap);
@@ -4011,6 +4153,10 @@ class ArchvizStudioProApp {
   }
 
   private async performRedo(): Promise<void> {
+    if (this.cubeGrid.active && this.cubeGrid.redo()) {
+      this.toast('CubeGrid Redo (Ctrl+Y)');
+      return;
+    }
     const snap = this.historyMgr.redo();
     if (!snap) return;
     await this.restoreSnapshot(snap);
@@ -4085,6 +4231,33 @@ class ArchvizStudioProApp {
       this.orbitCam.radius =
         this.orbitGlide.startRadius + (this.orbitGlide.endRadius - this.orbitGlide.startRadius) * ease;
       if (u >= 1) this.orbitGlide = null;
+    }
+
+    // Live on-surface CubeGrid drag/selection metric dimension tag projected right over the active 3D surface!
+    const cgTag = document.getElementById('cgDragMeasureTag');
+    if (cgTag) {
+      const anchor = this.cubeGrid.active && !this.cubeGridSelectMode ? this.cubeGrid.getSelectionMeasureAnchor() : null;
+      const cam = this.scene.activeCamera;
+      if (anchor && cam) {
+        const w = this.canvas.clientWidth || this.engine.getRenderWidth();
+        const h = this.canvas.clientHeight || this.engine.getRenderHeight();
+        const proj = Vector3.Project(
+          anchor.worldPos,
+          Matrix.Identity(),
+          this.scene.getTransformMatrix(),
+          cam.viewport.toGlobal(w, h)
+        );
+        if (proj.z >= 0 && proj.z <= 1 && proj.x > 20 && proj.x < w - 20 && proj.y > 20 && proj.y < h - 20) {
+          cgTag.textContent = anchor.label;
+          cgTag.style.left = `${proj.x.toFixed(0)}px`;
+          cgTag.style.top = `${proj.y.toFixed(0)}px`;
+          cgTag.classList.remove('hidden');
+        } else {
+          cgTag.classList.add('hidden');
+        }
+      } else if (!cgTag.classList.contains('hidden')) {
+        cgTag.classList.add('hidden');
+      }
     }
 
     // Smoothly animate interactive doors + next-gen GLSL pool water + volumetric clouds + luxury elevator + 3rd-person player!
@@ -4344,15 +4517,24 @@ class ArchvizStudioProApp {
           document.getElementById('cadModelLibraryPane')?.classList.add('hidden');
           document.getElementById('cadCharacterPane')?.classList.add('hidden');
           document.getElementById('cadCameraDirectorPane')?.classList.add('hidden');
+          document.getElementById('cadUvEditorPane')?.classList.add('hidden');
           this.setSplitView(true, 100);
           this.activateLeftTab('outliner');
+        } else if (mode === 'baking') {
+          // 🍞 THE BAKING ROOM: Split-View with UV Texture Editor on Left + Live 3D Viewport on Right!
+          this.activateLeftTab('baking');
+          this.setSplitView(true, 44);
+          this.selectCadPaneTab('uv');
+          if (!this.bakingSplashShown) {
+            this.bakingSplashShown = true;
+            this.showBakingRoomSplash(true);
+          }
         } else if (mode === 'split') {
           this.setSplitView(true, 42);
         } else {
           this.setSplitView(false);
         }
-        if (mode === 'baking') this.activateLeftTab('ies');
-        else if (mode === 'materials') this.activateLeftTab('materials');
+        if (mode === 'materials') this.activateLeftTab('materials');
         else if (mode === 'walkthrough') this.jumpToRoomStop(0);
       });
     });
@@ -4559,6 +4741,14 @@ class ArchvizStudioProApp {
         this.cubeGrid.setGridSize(val);
       });
     });
+    document.querySelectorAll<HTMLButtonElement>('.cg-depth-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = parseFloat(btn.dataset.cgdepth || '0.5');
+        this.cubeGrid.setPushPullDepth(val);
+      });
+    });
+    document.getElementById('btnCgDepthMinus')?.addEventListener('click', () => this.cubeGrid.stepPushPullDepth(-1));
+    document.getElementById('btnCgDepthPlus')?.addEventListener('click', () => this.cubeGrid.stepPushPullDepth(1));
     (document.getElementById('selCgMaterial') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
       this.cubeGrid.setMaterialId((e.target as HTMLSelectElement).value);
     });
@@ -4934,38 +5124,144 @@ class ArchvizStudioProApp {
       }
     });
 
-    // CAD Pane Tabs: Switch between Technical CAD, Model Library, Character Selector, and Camera Director!
+    // CAD Pane Tabs: Switch between Technical CAD, Model Library, Character Selector, Camera Director & UV Baking Room!
     document.querySelectorAll<HTMLButtonElement>('.cad-pane-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.cad-pane-tab').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        const tab = btn.dataset.cadtab;
-        const modelPane = document.getElementById('cadModelLibraryPane');
-        const charPane = document.getElementById('cadCharacterPane');
-        const camPane = document.getElementById('cadCameraDirectorPane');
-        modelPane?.classList.toggle('hidden', tab !== 'models');
-        charPane?.classList.toggle('hidden', tab !== 'characters');
-        camPane?.classList.toggle('hidden', tab !== 'camera');
-
-        if (tab === 'models') {
-          this.charSelector.setVisible(false);
-          if (this.splitPct >= 95 || this.splitPct < 20) this.setSplitView(true, 45);
-          else this.applyAdaptiveSplitLayout(this.splitPct);
-          this.renderCadModelLibraryUI();
-        } else if (tab === 'characters') {
-          if (this.splitPct < 30 || this.splitPct >= 95) this.setSplitView(true, 45);
-          else this.applyAdaptiveSplitLayout(this.splitPct);
-          this.charSelector.setVisible(true);
-        } else if (tab === 'camera') {
-          this.charSelector.setVisible(false);
-          if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 42);
-          else this.applyAdaptiveSplitLayout(this.splitPct);
-          this.renderCameraDirectorUI();
-        } else {
-          this.charSelector.setVisible(false);
-          this.applyAdaptiveSplitLayout(this.splitPct);
-        }
+        this.selectCadPaneTab(btn.dataset.cadtab || 'cad');
       });
+    });
+
+    // ==================== THE BAKING ROOM CONTROLS & AUTOMATED UV EDITOR ====================
+    const bindBakeSplashDismiss = () => this.showBakingRoomSplash(false);
+    document.getElementById('btnEnterBakingRoom')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      bindBakeSplashDismiss();
+    });
+    document.getElementById('bakingRoomSplash')?.addEventListener('click', bindBakeSplashDismiss);
+    document.getElementById('btnReplayBakingSplash')?.addEventListener('click', () => this.showBakingRoomSplash(true));
+
+    (document.getElementById('selBakeRes') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      const res = parseInt((e.target as HTMLSelectElement).value, 10);
+      this.bakingEngine.settings.resolution = res === 2048 ? 2048 : res === 512 ? 512 : 1024;
+      this.uvEditor.render(this.bakingEngine.settings.resolution);
+    });
+    (document.getElementById('selBakeMargin') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      this.bakingEngine.settings.uv2MarginPx = parseInt((e.target as HTMLSelectElement).value, 10) || 8;
+    });
+    (document.getElementById('togBakeSkipExt') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.bakingEngine.settings.skipExteriorSurfaces = (e.target as HTMLInputElement).checked;
+    });
+    bindRange('slBakeAo', 'valBakeAo', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.bakingEngine.settings.creaseAoStrength = v;
+    });
+    bindRange('slBakeWarmth', 'valBakeWarmth', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.bakingEngine.settings.bounceWarmth = v;
+    });
+    bindRange('slBakeSkyFill', 'valBakeSkyFill', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.bakingEngine.settings.skyFill = v;
+    });
+    document.getElementById('btnDownloadBakedLm')?.addEventListener('click', () => {
+      const dataUrl =
+        this.bakingEngine.getBakedPreviewDataUrl('wall') ||
+        this.bakingEngine.getBakedPreviewDataUrl('floor');
+      if (!dataUrl) {
+        this.toast('Run a lightmap bake first (Steps 1–4) to export the baked lightmap PNG!');
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `${this.activeDesign.id}_BakedLightmap_${this.bakingEngine.settings.resolution}px.png`;
+      a.click();
+      this.toast(`💾 Downloaded ${this.bakingEngine.settings.resolution}px Baked Lightmap PNG!`);
+    });
+
+    // UV Editor Interactive Toolbar
+    const syncUvChanBtns = () => {
+      document.getElementById('btnUvChan1')?.classList.toggle('active', this.uvEditor.uvChannel === 1);
+      document.getElementById('btnUvChan2')?.classList.toggle('active', this.uvEditor.uvChannel === 2);
+      this.uvEditor.render(this.bakingEngine.settings.resolution);
+    };
+    document.getElementById('btnUvChan1')?.addEventListener('click', () => {
+      this.uvEditor.uvChannel = 1;
+      syncUvChanBtns();
+    });
+    document.getElementById('btnUvChan2')?.addEventListener('click', () => {
+      this.uvEditor.uvChannel = 2;
+      syncUvChanBtns();
+    });
+    (document.getElementById('selUvBackdrop') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      this.uvEditor.backdropMode = ((e.target as HTMLSelectElement).value || 'checker') as UvBackdropMode;
+      if (this.uvEditor.backdropMode === 'lightmap') {
+        const url = this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
+        this.uvEditor.setLightmapPreviewUrl(url);
+      } else {
+        this.uvEditor.render(this.bakingEngine.settings.resolution);
+      }
+    });
+    document.getElementById('btnUvResetView')?.addEventListener('click', () => this.uvEditor.resetView());
+    document.getElementById('btnUvAutoBox')?.addEventListener('click', () => {
+      if (this.uvEditor.autoSmartBoxUv(2.2)) {
+        this.toast('✨ Applied Automated 1:1 Metric Smart Box-UV Unwrap!');
+      } else {
+        this.toast('Select a 3D wall, floor, or model in the 3D Viewport first.');
+      }
+    });
+    document.getElementById('btnUvAutoPack')?.addEventListener('click', () => {
+      const m = this.bakingEngine.settings.uv2MarginPx;
+      const r = this.bakingEngine.settings.resolution;
+      if (this.uvEditor.autoPackUv2Atlas(m, r)) {
+        syncUvChanBtns();
+        this.toast(`📦 Auto-Packed non-overlapping UV2 Lightmap Atlas (${m}px margin @ ${r}px)!`);
+      } else {
+        this.toast('Select a 3D mesh first to Auto-Pack its UV2 Lightmap Atlas.');
+      }
+    });
+    document.getElementById('btnUvFit')?.addEventListener('click', () => {
+      if (this.uvEditor.fitUvsToUnit(0.02)) this.toast('↔ Fitted UV islands cleanly inside [0..1]!');
+    });
+    document.getElementById('btnUvRot90')?.addEventListener('click', () => {
+      if (this.uvEditor.rotateUvs90()) this.toast('🔄 Rotated UVs 90°!');
+    });
+    document.getElementById('btnUvScaleDown')?.addEventListener('click', () => {
+      if (this.uvEditor.scaleUvs(0.5)) this.toast('Scaled UVs ×0.5');
+    });
+    document.getElementById('btnUvScaleUp')?.addEventListener('click', () => {
+      if (this.uvEditor.scaleUvs(2.0)) this.toast('Scaled UVs ×2.0');
+    });
+    document.getElementById('btnUv3dChecker')?.addEventListener('click', () => {
+      const next = !this.uvEditor.is3dCheckerActive();
+      const active = this.uvEditor.set3dCheckerPreview(next);
+      document.getElementById('btnUv3dChecker')?.classList.toggle('active', active);
+      this.toast(active ? '🏁 Live 3D UV Checker Preview ON' : 'Restored original PBR material');
+    });
+
+    // Right-Click Radial 3D Export Pie Menu (clean RMB click < 6px drag on any selected 3D model/mesh!)
+    this.buildExportPieMenu();
+    document.getElementById('exportPieOverlay')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.setExportPieOpen(false);
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button === 2 && !this.gameViewActive && !this.surfacePlacer.isPlacing()) {
+        this.rmbDownPos = { x: e.clientX, y: e.clientY };
+      }
+    });
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (e.button !== 2 || !this.rmbDownPos) return;
+      const dx = e.clientX - this.rmbDownPos.x;
+      const dy = e.clientY - this.rmbDownPos.y;
+      this.rmbDownPos = null;
+      if (
+        Math.hypot(dx, dy) <= 6 &&
+        !this.gameViewActive &&
+        !this.surfacePlacer.isPlacing() &&
+        !(this.cubeGrid.active && !this.cubeGridSelectMode)
+      ) {
+        const hasSelection = Boolean(this.selectedFurniture || this.selectedNode instanceof AbstractMesh);
+        if (hasSelection) {
+          this.openExportPieAt(e.clientX, e.clientY);
+        }
+      }
     });
 
     // Camera Director Settings, Spline Path Plotter & Camera Zones Controls!
@@ -5192,18 +5488,36 @@ class ArchvizStudioProApp {
     });
   }
 
+  private readonly floorPieSlices: Array<{ id: string; label: string; short: string; color: string; textDark?: boolean }> = [
+    { id: 'travertine_marble', label: 'Calacatta White Porcelain Tile', short: 'White Tile', color: '#f1f0ec', textDark: true },
+    { id: 'oak_floor', label: 'Natural Oak Parquet', short: 'Oak Wood', color: '#b48a62' },
+    { id: 'arch_concrete', label: 'Fair-Faced Architectural Concrete', short: 'Concrete', color: '#8f9398' },
+    { id: 'charcoal_slate', label: 'Monolith Charcoal Slate', short: 'Dark Slate', color: '#333942' },
+    { id: 'sandstone_cladding', label: 'Honed Highveld Sandstone', short: 'Sandstone', color: '#c8b28e', textDark: true },
+    { id: 'exterior_deck_wood', label: 'Warm Teak Timber Flooring', short: 'Teak Wood', color: '#7d5b3b' },
+  ];
+
+  private stepFloorPieSlice(dir: -1 | 1): void {
+    const curIdx = Math.max(0, this.floorPieSlices.findIndex((s) => s.id === this.activeFloorPieMatId));
+    const nextIdx = (curIdx + dir + this.floorPieSlices.length) % this.floorPieSlices.length;
+    const sl = this.floorPieSlices[nextIdx];
+    this.activeFloorPieMatId = sl.id;
+    const lbl = document.getElementById('floorPieActiveName');
+    if (lbl) lbl.textContent = sl.label;
+    this.highlightActiveFloorPieSlice();
+  }
+
+  private confirmActiveFloorPieSlice(): void {
+    const sl = this.floorPieSlices.find((s) => s.id === this.activeFloorPieMatId) || this.floorPieSlices[0];
+    this.applyInteriorFloorMaterial(sl.id, sl.label);
+    this.setFloorPieOpen(false);
+  }
+
   /** Builds a sleek 6-slice interactive SVG Circular Pie-Chart Interior Floor Material Selector! */
   private buildFloorPieWheel(): void {
     const host = document.getElementById('floorPieWheelHost');
     if (!host) return;
-    const slices: Array<{ id: string; label: string; short: string; color: string; textDark?: boolean }> = [
-      { id: 'travertine_marble', label: 'Calacatta White Porcelain Tile', short: 'White Tile', color: '#f1f0ec', textDark: true },
-      { id: 'oak_floor', label: 'Natural Oak Parquet', short: 'Oak Wood', color: '#b48a62' },
-      { id: 'arch_concrete', label: 'Fair-Faced Architectural Concrete', short: 'Concrete', color: '#8f9398' },
-      { id: 'charcoal_slate', label: 'Monolith Charcoal Slate', short: 'Dark Slate', color: '#333942' },
-      { id: 'sandstone_cladding', label: 'Honed Highveld Sandstone', short: 'Sandstone', color: '#c8b28e', textDark: true },
-      { id: 'exterior_deck_wood', label: 'Warm Teak Timber Flooring', short: 'Teak Wood', color: '#7d5b3b' },
-    ];
+    const slices = this.floorPieSlices;
 
     const cx = 166;
     const cy = 166;
@@ -5318,6 +5632,208 @@ class ArchvizStudioProApp {
     this.highlightActiveFloorPieSlice();
     this.recordUndoState();
     this.toast(`🎨 Applied ${label} to ${swapped} interior floor surfaces!`);
+  }
+
+  private showBakingRoomSplash(visible: boolean): void {
+    const el = document.getElementById('bakingRoomSplash');
+    if (el) el.classList.toggle('hidden', !visible);
+  }
+
+  private selectCadPaneTab(tab: string): void {
+    document.querySelectorAll('.cad-pane-tab').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLElement).dataset.cadtab === tab);
+    });
+    document.getElementById('cadModelLibraryPane')?.classList.toggle('hidden', tab !== 'models');
+    document.getElementById('cadCharacterPane')?.classList.toggle('hidden', tab !== 'characters');
+    document.getElementById('cadCameraDirectorPane')?.classList.toggle('hidden', tab !== 'camera');
+    document.getElementById('cadUvEditorPane')?.classList.toggle('hidden', tab !== 'uv');
+
+    if (tab === 'models') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct >= 95 || this.splitPct < 20) this.setSplitView(true, 45);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      this.renderCadModelLibraryUI();
+    } else if (tab === 'characters') {
+      if (this.splitPct < 30 || this.splitPct >= 95) this.setSplitView(true, 45);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      this.charSelector.setVisible(true);
+    } else if (tab === 'camera') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 42);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      this.renderCameraDirectorUI();
+    } else if (tab === 'uv') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 44);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      // Auto-pick currently selected mesh or first interior bakeable mesh so UV Editor is immediately populated!
+      if (!this.uvEditor.targetMesh || this.uvEditor.targetMesh.isDisposed()) {
+        const bakeList = this.activeResult?.bakeableMeshes || [];
+        const fallbackMesh =
+          (this.selectedNode instanceof Mesh ? this.selectedNode : null) ||
+          bakeList.find((m) => !m.isDisposed() && !this.bakingEngine.isOpenExteriorSurface(m)) ||
+          this.cubeGrid.meshes[0] ||
+          bakeList[0] ||
+          null;
+        this.uvEditor.setTargetMesh(fallbackMesh);
+      }
+      const lmUrl = this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
+      if (lmUrl) this.uvEditor.setLightmapPreviewUrl(lmUrl);
+      requestAnimationFrame(() => this.uvEditor.render(this.bakingEngine.settings.resolution));
+    } else {
+      this.charSelector.setVisible(false);
+      this.applyAdaptiveSplitLayout(this.splitPct);
+    }
+  }
+
+  // ==================== RIGHT-CLICK SELECTED MODEL RADIAL EXPORT PIE MENU ====================
+  private setExportPieOpen(open: boolean): void {
+    this.exportPieOpen = open;
+    document.getElementById('exportPieOverlay')?.classList.toggle('hidden', !open);
+  }
+
+  private openExportPieAt(clientX: number, clientY: number): void {
+    const stage = document.getElementById('viewportStage');
+    const anchor = document.getElementById('exportPieAnchor');
+    const badge = document.getElementById('exportPieModelName');
+    if (!stage || !anchor) return;
+    const rect = stage.getBoundingClientRect();
+    const relX = Math.max(175, Math.min(rect.width - 175, clientX - rect.left));
+    const relY = Math.max(185, Math.min(rect.height - 185, clientY - rect.top));
+    anchor.style.left = `${relX}px`;
+    anchor.style.top = `${relY}px`;
+    if (badge) badge.textContent = `📦 Export: ${this.getSelectedLabel()}`;
+    this.setExportPieOpen(true);
+  }
+
+  private buildExportPieMenu(): void {
+    const host = document.getElementById('exportPieWheelHost');
+    if (!host) return;
+    const slices: Array<{ id: ModelExportFormatId; short: string; sub: string; color: string }> = [
+      { id: 'blend', short: '.BLEND', sub: 'Blender + Maps', color: '#ea7600' },
+      { id: 'glb', short: '.GLB', sub: 'Binary + ZIP', color: '#0284c7' },
+      { id: 'gltf', short: '.GLTF', sub: 'JSON + Textures', color: '#0d9488' },
+      { id: 'obj', short: '.OBJ', sub: '+ .MTL + Maps', color: '#7c3aed' },
+      { id: 'stl', short: '.STL', sub: 'CAD / 3D Print', color: '#475569' },
+      { id: 'bundle', short: 'ALL ZIP', sub: 'Every Format', color: '#059669' },
+    ];
+
+    const cx = 150, cy = 150, rOuter = 138, rInner = 46;
+    const step = (Math.PI * 2) / slices.length;
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 300 300');
+
+    slices.forEach((sl, idx) => {
+      const a0 = -Math.PI * 0.5 + idx * step + 0.032;
+      const a1 = -Math.PI * 0.5 + (idx + 1) * step - 0.032;
+      const aMid = (a0 + a1) * 0.5;
+      const x0o = cx + Math.cos(a0) * rOuter, y0o = cy + Math.sin(a0) * rOuter;
+      const x1o = cx + Math.cos(a1) * rOuter, y1o = cy + Math.sin(a1) * rOuter;
+      const x1i = cx + Math.cos(a1) * rInner, y1i = cy + Math.sin(a1) * rInner;
+      const x0i = cx + Math.cos(a0) * rInner, y0i = cy + Math.sin(a0) * rInner;
+
+      const d = `M ${x0o.toFixed(1)} ${y0o.toFixed(1)} A ${rOuter} ${rOuter} 0 0 1 ${x1o.toFixed(1)} ${y1o.toFixed(1)} L ${x1i.toFixed(1)} ${y1i.toFixed(1)} A ${rInner} ${rInner} 0 0 0 ${x0i.toFixed(1)} ${y0i.toFixed(1)} Z`;
+
+      const g = document.createElementNS(svgNS, 'g');
+      g.setAttribute('class', 'export-pie-wedge');
+
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', sl.color);
+      path.setAttribute('stroke', 'rgba(11, 18, 32, 0.92)');
+      path.setAttribute('stroke-width', '2.2');
+      g.appendChild(path);
+
+      const lx = cx + Math.cos(aMid) * ((rOuter + rInner) * 0.53);
+      const ly = cy + Math.sin(aMid) * ((rOuter + rInner) * 0.53);
+      const t1 = document.createElementNS(svgNS, 'text');
+      t1.setAttribute('x', lx.toFixed(1));
+      t1.setAttribute('y', (ly - 6).toFixed(1));
+      t1.setAttribute('text-anchor', 'middle');
+      t1.setAttribute('dominant-baseline', 'middle');
+      t1.setAttribute('fill', '#ffffff');
+      t1.setAttribute('font-size', '12.5');
+      t1.setAttribute('font-weight', '800');
+      t1.setAttribute('pointer-events', 'none');
+      t1.textContent = sl.short;
+      g.appendChild(t1);
+
+      const t2 = document.createElementNS(svgNS, 'text');
+      t2.setAttribute('x', lx.toFixed(1));
+      t2.setAttribute('y', (ly + 9).toFixed(1));
+      t2.setAttribute('text-anchor', 'middle');
+      t2.setAttribute('dominant-baseline', 'middle');
+      t2.setAttribute('fill', 'rgba(255,255,255,0.84)');
+      t2.setAttribute('font-size', '8.8');
+      t2.setAttribute('font-weight', '600');
+      t2.setAttribute('pointer-events', 'none');
+      t2.textContent = sl.sub;
+      g.appendChild(t2);
+
+      g.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setExportPieOpen(false);
+        void this.triggerSelectedModelExport(sl.id);
+      });
+      svg.appendChild(g);
+    });
+
+    const hub = document.createElementNS(svgNS, 'circle');
+    hub.setAttribute('cx', String(cx));
+    hub.setAttribute('cy', String(cy));
+    hub.setAttribute('r', String(rInner - 4));
+    hub.setAttribute('fill', '#0b1220');
+    hub.setAttribute('stroke', 'rgba(56, 189, 248, 0.72)');
+    hub.setAttribute('stroke-width', '2');
+    hub.style.cursor = 'pointer';
+    hub.addEventListener('click', () => this.setExportPieOpen(false));
+    svg.appendChild(hub);
+
+    const hubTxt = document.createElementNS(svgNS, 'text');
+    hubTxt.setAttribute('x', String(cx));
+    hubTxt.setAttribute('y', String(cy));
+    hubTxt.setAttribute('text-anchor', 'middle');
+    hubTxt.setAttribute('dominant-baseline', 'middle');
+    hubTxt.setAttribute('fill', '#7dd3fc');
+    hubTxt.setAttribute('font-size', '10.5');
+    hubTxt.setAttribute('font-weight', '800');
+    hubTxt.setAttribute('pointer-events', 'none');
+    hubTxt.textContent = 'EXPORT';
+    svg.appendChild(hubTxt);
+
+    host.innerHTML = '';
+    host.appendChild(svg);
+  }
+
+  private async triggerSelectedModelExport(format: ModelExportFormatId): Promise<void> {
+    let meshes: AbstractMesh[] = [];
+    let label = this.getSelectedLabel();
+    if (this.selectedFurniture) {
+      meshes = this.selectedFurniture.meshes.filter((m) => !m.isDisposed() && m.getTotalVertices() > 0);
+      label = this.selectedFurniture.name;
+    } else if (this.selectedNode instanceof AbstractMesh && !this.selectedNode.isDisposed()) {
+      meshes = [this.selectedNode];
+    }
+    if (meshes.length === 0) {
+      this.toast('Select any 3D model or architectural mesh first, then Right-Click to export!');
+      return;
+    }
+
+    this.showModelDownloadProgress(`Exporting "${label}" (${format.toUpperCase()})`, 25, 'Collecting geometry & PBR textures...');
+    try {
+      const res = await exportSelectedModelAsZip(this.scene, meshes, label, format, (msg) => {
+        this.showModelDownloadProgress(`Exporting "${label}"`, 65, msg);
+      });
+      this.showModelDownloadProgress(`Exported ${res.fileName}`, 100, `${res.fileCount} files packaged in 1 .ZIP!`);
+      this.hideModelDownloadProgress(1200);
+      this.toast(
+        `📦 Downloaded ${res.fileName} (${res.fileCount} files${res.hasNativeBlend ? ' incl. native .blend' : ''})!`
+      );
+    } catch (err: any) {
+      this.hideModelDownloadProgress(0);
+      this.toast(`Export error: ${err?.message || 'Failed'}`);
+    }
   }
 
   private activateLeftTab(tabName: string): void {

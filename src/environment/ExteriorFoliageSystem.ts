@@ -239,10 +239,35 @@ export class ExteriorFoliageSystem {
         if (castShadow && m.getTotalVertices() > 0) {
           this.shadowGen.addShadowCaster(m, false);
         }
-      }
-
-      if (swayAmp > 0) {
-        this.swayNodes.push({ node: holder, phase, amplitude: swayAmp });
+        // Main tree TRUNKS & BARK must NEVER sway in wind! Only independent leaf/canopy/frond sub-meshes sway gently.
+        if (swayAmp > 0 && m.getTotalVertices() > 0) {
+          const combinedName = `${m.name} ${m.material?.name || ''}`.toLowerCase();
+          const isTrunk =
+            combinedName.includes('trunk') ||
+            combinedName.includes('bark') ||
+            combinedName.includes('wood') ||
+            combinedName.includes('stem') ||
+            combinedName.includes('log') ||
+            combinedName.includes('branch');
+          const isLeafCanopy =
+            !isTrunk &&
+            (combinedName.includes('leaf') ||
+              combinedName.includes('leaves') ||
+              combinedName.includes('foliage') ||
+              combinedName.includes('canopy') ||
+              combinedName.includes('frond') ||
+              combinedName.includes('blossom') ||
+              combinedName.includes('flower') ||
+              combinedName.includes('crown') ||
+              combinedName.includes('needle'));
+          if (isLeafCanopy) {
+            if (m.rotationQuaternion) {
+              m.rotation = m.rotationQuaternion.toEulerAngles();
+              m.rotationQuaternion = null;
+            }
+            this.swayNodes.push({ node: m, phase: phase + m.uniqueId * 0.13, amplitude: swayAmp * 0.7 });
+          }
+        }
       }
     };
 
