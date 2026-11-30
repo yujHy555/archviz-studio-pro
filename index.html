@@ -92,6 +92,8 @@
       <div class="header-right">
         <div class="engine-pill">
           <span class="dot-live"></span>
+          <span id="engineBackendBadge" style="color: #6ee7b7; font-weight: 700">⚡ WEBGPU</span>
+          <span class="sep">•</span>
           <span id="fpsReadout">60 FPS</span>
           <span class="sep">•</span>
           <span id="giStatusLabel">UE5 PBR + 2K HDRI</span>
@@ -232,6 +234,8 @@
             <button class="filter-pill" data-cat="Tech">Screens</button>
             <button class="filter-pill" data-cat="Office">Office</button>
             <button class="filter-pill" data-cat="Corporate">Corporate</button>
+            <button class="filter-pill" data-cat="Windows">Windows</button>
+            <button class="filter-pill" data-cat="Doors">Doors</button>
             <button class="filter-pill" data-cat="Imported">Imported</button>
           </div>
           <div style="display: flex; gap: 6px; margin-bottom: 8px">
@@ -322,6 +326,8 @@
               <button class="wh-cat-btn" data-cadcat="Tech">Screens</button>
               <button class="wh-cat-btn" data-cadcat="Office">Office</button>
               <button class="wh-cat-btn" data-cadcat="Corporate">Corporate</button>
+              <button class="wh-cat-btn" data-cadcat="Windows">Windows</button>
+              <button class="wh-cat-btn" data-cadcat="Doors">Doors</button>
               <button class="wh-cat-btn" data-cadcat="Imported">Imported</button>
             </div>
             <div id="cadModelStatus" class="wh-status">Drag any model into the 3D Viewport or Click to Place!</div>
@@ -578,6 +584,9 @@
             <button id="btnCgDone" type="button" class="cg-btn cg-btn-done" title="Exit CubeGrid Mode (Esc)">✓ Done [Esc]</button>
           </div>
           <div class="cg-row cg-controls">
+            <button id="btnCgModeGrid" type="button" class="cg-btn cg-btn-mode active" title="CubeGrid Drag-Select Mode (LMB drags grid cells)">🔲 Grid Drag</button>
+            <button id="btnCgModeSelect" type="button" class="cg-btn cg-btn-mode" title="Standard Select / Orbit Mode (LMB selects objects &amp; orbits while keeping CubeGrid open)">🖱 Select Mode</button>
+            <span class="cg-sep"></span>
             <button id="btnCgPull" type="button" class="cg-btn cg-btn-pull" title="Pull / Extrude Selected Cells Outward [E]">⬆ Pull [E]</button>
             <button id="btnCgPush" type="button" class="cg-btn cg-btn-push" title="Push / Carve Selected Cells Inward [Q]">⬇ Push / Carve [Q]</button>
             <span class="cg-sep"></span>
@@ -605,6 +614,24 @@
             <button id="btnCgUndo" type="button" class="cg-btn" title="Undo CubeGrid Step (Ctrl+Z)" disabled>↶</button>
             <button id="btnCgRedo" type="button" class="cg-btn" title="Redo CubeGrid Step (Ctrl+Y)" disabled>↷</button>
             <button id="btnCgClear" type="button" class="cg-btn cg-btn-danger" title="Clear All CubeGrid Blocks">🗑</button>
+          </div>
+          <div class="cg-row cg-openings">
+            <span class="cg-mini-lbl">Carve Opening:</span>
+            <select id="selCgWindow" class="mini-select" title="Select Architectural Window to Carve &amp; Insert">
+              <option value="skp_win_panoramic_3panel" selected>Panoramic 3-Panel Window</option>
+              <option value="skp_win_double_mullion">Double Mullion Casement</option>
+              <option value="skp_win_double_wide">Double Wide Casement</option>
+              <option value="skp_win_slider_double">Double Sliding Window</option>
+              <option value="skp_win_narrow_casement">Narrow Casement Window</option>
+              <option value="skp_win_picture_slim">Slim Picture Window</option>
+            </select>
+            <button id="btnCgCarveWindow" type="button" class="cg-btn cg-btn-pull" title="Push-Carve Selected Wall Cells &amp; Insert Chosen 3D Window with UE5 Glass">🪟 Carve &amp; Insert Window</button>
+            <span class="cg-sep"></span>
+            <select id="selCgDoor" class="mini-select" title="Select Interactive Smart-Lock Door to Carve &amp; Insert">
+              <option value="skp_door_modern_wood" selected>Modern Wooden Smart-Lock Door</option>
+              <option value="skp_door_modern_grey">Modern Grey Smart-Lock Door</option>
+            </select>
+            <button id="btnCgCarveDoor" type="button" class="cg-btn cg-btn-pull" title="Push-Carve Selected Wall Cells &amp; Insert Fully Interactive Hinged Door ([Z] to Open/Close!)">🚪 Carve Interactive Door</button>
           </div>
           <div class="cg-hint">
             <strong>LMB Drag:</strong> Select Cells • <strong>Shift+Click:</strong> Expand • <strong>RMB Drag:</strong> Orbit • <strong>[E]</strong> Pull • <strong>[Q]</strong> Carve • <strong>[ / ]</strong> Grid Size
@@ -769,6 +796,20 @@
             <input id="slIesAngle" type="range" min="15" max="115" step="2" value="45" class="studio-range" />
           </div>
         </div>
+
+        <!-- NEXT-GEN GRAPHICS API (WEBGPU DX12/VULKAN + WEBGL2 FALLBACK) -->
+        <div class="section-heading">GRAPHICS ENGINE (GPU API)</div>
+        <div class="slider-group" style="margin-bottom: 8px">
+          <div class="slider-row">
+            <span>Render Backend</span>
+            <select id="selGraphicsApi" class="mini-select" style="width: 152px" title="Switch between WebGPU (DirectX 12 / Vulkan) and WebGL2">
+              <option value="webgpu">⚡ WebGPU (DX12/Vulkan)</option>
+              <option value="webgl2">WebGL2 (Compatibility)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="divider"></div>
 
         <!-- UE5 CINEMA LOOK & ARCHITECTURAL LENS -->
         <div class="section-heading">UE5 CINEMA LOOK &amp; LENS</div>

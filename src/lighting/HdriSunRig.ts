@@ -80,7 +80,7 @@ export class HdriSunRig {
   public shadowResolution = 2048;
   public shadowPcssEnabled = false; // PCF + transparencyShadow gives guaranteed crisp alpha-leaf tree shadows on all GPUs!
   public shadowDarkness = 0.22; // Lower = darker crisp architectural shadows (0.0..0.8)
-  public shadowBias = 0.00045;
+  public shadowBias = 0.0014; // Prevents 45° diagonal shadow-map acne on large concrete walls & CubeGrid floors!
   public ssaoEnabled = false;
   public ssaoStrength = 1.15;
   public ssaoRadius = 1.6;

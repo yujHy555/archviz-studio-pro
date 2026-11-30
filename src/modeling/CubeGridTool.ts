@@ -75,6 +75,7 @@ export class CubeGridTool {
 
   public root: TransformNode;
   public meshes: Mesh[] = [];
+  public insertedNodes: TransformNode[] = [];
   private cells = new Map<string, string>(); // "ix,iy,iz" -> materialId
 
   private undoStack: Array<Map<string, string>> = [];
@@ -573,8 +574,106 @@ export class CubeGridTool {
     return painted;
   }
 
+  /**
+   * Carves a clean through-wall opening at the current vertical wall selection and returns
+   * exact metric bounds + orientation so a 3D Window or Interactive Smart-Lock Door snaps right inside!
+   */
+  public carveWallOpening(maxDepthQ = 4): {
+    center: Vector3;
+    bottomY: number;
+    widthM: number;
+    heightM: number;
+    wallDepthM: number;
+    rotationY: number;
+    axis: 0 | 2;
+    sign: 1 | -1;
+  } | null {
+    if (!this.selection || this.selection.axis === 1) return null;
+    const sel = this.selection;
+    const axis = sel.axis as 0 | 2;
+    const [uAxis, vAxis] = getTangentAxes(axis);
+
+    this.pushUndoSnapshot();
+
+    // Probe inward along -sign to detect actual wall thickness (1..maxDepthQ cells) and carve straight through!
+    let carvedLayers = 0;
+    const coord = [0, 0, 0];
+    let firstSolidLayer = -1;
+    let lastSolidLayer = -1;
+
+    for (let layer = 0; layer < maxDepthQ; layer++) {
+      const a = sel.sign > 0 ? sel.planeQ - 1 - layer : sel.planeQ + layer;
+      coord[axis] = a;
+      let hitThisLayer = false;
+      for (let u = sel.uMinQ; u < sel.uMaxQ; u++) {
+        coord[uAxis] = u;
+        for (let v = sel.vMinQ; v < sel.vMaxQ; v++) {
+          coord[vAxis] = v;
+          if (this.cells.delete(cellKey(coord[0], coord[1], coord[2]))) {
+            hitThisLayer = true;
+          }
+        }
+      }
+      if (hitThisLayer) {
+        if (firstSolidLayer < 0) firstSolidLayer = layer;
+        lastSolidLayer = layer;
+        carvedLayers++;
+      } else if (firstSolidLayer >= 0) {
+        // Exited the far side of the wall — stop carving so we don't punch into an opposite wall!
+        break;
+      }
+    }
+
+    const depthLayers = Math.max(1, lastSolidLayer >= 0 ? lastSolidLayer - firstSolidLayer + 1 : 2);
+    const centerLayer = firstSolidLayer >= 0 ? (firstSolidLayer + lastSolidLayer) * 0.5 + 0.5 : 1.0;
+    const aCenter = (sel.planeQ - sel.sign * centerLayer) * QUANTUM_M;
+    const uCenter = ((sel.uMinQ + sel.uMaxQ) * 0.5) * QUANTUM_M;
+    const bottomY = sel.vMinQ * QUANTUM_M;
+    const widthM = Math.max(0.4, (sel.uMaxQ - sel.uMinQ) * QUANTUM_M);
+    const heightM = Math.max(0.4, (sel.vMaxQ - sel.vMinQ) * QUANTUM_M);
+    const wallDepthM = depthLayers * QUANTUM_M;
+
+    const cPos = [0, 0, 0];
+    cPos[axis] = aCenter;
+    cPos[uAxis] = uCenter;
+    cPos[vAxis] = bottomY + heightM * 0.5;
+
+    // Orient asset (+Z forward, width along X) cleanly flush with wall plane!
+    let rotationY = 0;
+    if (axis === 2) {
+      rotationY = sel.sign > 0 ? 0 : Math.PI;
+    } else {
+      rotationY = sel.sign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    }
+
+    if (carvedLayers > 0) {
+      this.rebuildMeshes();
+      this.emitState();
+    }
+
+    return {
+      center: new Vector3(cPos[0], cPos[1], cPos[2]),
+      bottomY,
+      widthM,
+      heightM,
+      wallDepthM,
+      rotationY,
+      axis,
+      sign: sel.sign,
+    };
+  }
+
+  public onCleared?: () => void;
+
   public clearAll(): void {
-    if (this.cells.size === 0) return;
+    const hadAny = this.cells.size > 0 || this.insertedNodes.length > 0;
+    for (const node of this.insertedNodes) {
+      for (const m of node.getChildMeshes()) m.dispose();
+      node.dispose();
+    }
+    this.insertedNodes = [];
+    this.onCleared?.();
+    if (!hadAny) return;
     this.pushUndoSnapshot();
     this.cells.clear();
     this.rebuildMeshes();
@@ -709,11 +808,9 @@ export class CubeGridTool {
           const n = [0, 0, 0];
           n[axis] = sign;
 
-          // Verify right-handed/left-handed Babylon winding matches outward normal `n`
+          // Verify Babylon.js left-handed front-face winding (clockwise viewed from outside => cross(e2, e1) aligns with +n!)
           const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
           const e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
-          // Babylon front face is clockwise when viewed from outside -> cross(e1, e2) aligns with -normal in LH, or +normal?
-          // In Babylon.js left-handed coordinates, (p0, p1, p2) has geometric normal = cross(e2, e1)!
           const cx = e2y * e1z - e2z * e1y;
           const cy = e2z * e1x - e2x * e1z;
           const cz = e2x * e1y - e2y * e1x;

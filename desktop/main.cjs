@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-// ==================== HIGH-FIDELITY DEDICATED GPU FLAGS ====================
-// Force discrete NVIDIA/AMD GPU, native Direct3D11 hardware ANGLE, WebGL2 & 4GB V8 heap
+// ==================== HIGH-FIDELITY DEDICATED GPU FLAGS (NATIVE WEBGPU DX12 + WEBGL2 FALLBACK) ====================
+// Force discrete NVIDIA/AMD GPU, native DirectX 12 WebGPU (Dawn) + Direct3D11 WebGL2 fallback & 4GB V8 heap
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-unsafe-webgpu');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('force_high_performance_gpu');

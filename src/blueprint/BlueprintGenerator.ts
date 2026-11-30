@@ -2501,9 +2501,24 @@ export class BlueprintGenerator {
     return best;
   }
 
+  public registerExternalInteractiveDoor(door: InteractiveDoorHandle): void {
+    this.interactiveDoors.push(door);
+  }
+
+  public unregisterExternalInteractiveDoor(id: string): void {
+    const idx = this.interactiveDoors.findIndex((d) => d.id === id);
+    if (idx >= 0) this.interactiveDoors.splice(idx, 1);
+  }
+
   public toggleDoor(door: InteractiveDoorHandle): boolean {
     door.isOpen = !door.isOpen;
     door.targetValue = door.isOpen ? door.openValue : door.closedValue;
+    // Allow 3rd-person player to walk cleanly through opened hinged doors!
+    if (door.kind === 'hinged') {
+      for (const m of door.pivot.getChildMeshes()) {
+        m.checkCollisions = !door.isOpen;
+      }
+    }
     this.onDoorToggled?.(door, door.isOpen);
     return door.isOpen;
   }

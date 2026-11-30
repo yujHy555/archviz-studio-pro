@@ -5,6 +5,7 @@ import {
   MaterialDefines,
   Color3,
   UniformBuffer,
+  ShaderLanguage,
 } from '@babylonjs/core';
 
 /**
@@ -31,6 +32,10 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
     this._enable(true);
   }
 
+  public override isCompatible(shaderLanguage: ShaderLanguage): boolean {
+    return shaderLanguage === ShaderLanguage.GLSL || shaderLanguage === ShaderLanguage.WGSL;
+  }
+
   public override prepareDefines(defines: MaterialDefines): void {
     defines['UE5_THIN_GLASS'] = this.isEnabled;
   }
@@ -39,10 +44,18 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
     return 'UE5ThinGlassPlugin';
   }
 
-  public override getUniforms(): {
+  public override getUniforms(shaderLanguage: ShaderLanguage = ShaderLanguage.GLSL): {
     ubo: Array<{ name: string; size: number; type: string }>;
-    fragment: string;
+    fragment?: string;
   } {
+    if (shaderLanguage === ShaderLanguage.WGSL) {
+      return {
+        ubo: [
+          { name: 'uUe5GlassParams', size: 4, type: 'vec4' },
+          { name: 'uUe5GlassEdgeTint', size: 4, type: 'vec4' },
+        ],
+      };
+    }
     return {
       ubo: [
         { name: 'uUe5GlassParams', size: 4, type: 'vec4' },
@@ -75,8 +88,39 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
     );
   }
 
-  public override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
+  public override getCustomCode(
+    shaderType: string,
+    shaderLanguage: ShaderLanguage = ShaderLanguage.GLSL
+  ): { [pointName: string]: string } | null {
     if (shaderType !== 'fragment') return null;
+
+    if (shaderLanguage === ShaderLanguage.WGSL) {
+      return {
+        CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
+          #ifdef UE5_THIN_GLASS
+            {
+              let glassN: vec3f = normalize(normalW);
+              let glassV: vec3f = normalize(viewDirectionW);
+              let glassNdotV: f32 = abs(dot(glassN, glassV));
+              let glassFresnel: f32 = pow(clamp(1.0 - glassNdotV, 0.0, 1.0), max(1.2, uniforms.uUe5GlassParams.z));
+
+              let targetAlpha: f32 = mix(uniforms.uUe5GlassParams.x, uniforms.uUe5GlassParams.y, glassFresnel);
+
+              let knee: f32 = max(0.05, uniforms.uUe5GlassParams.w);
+              let reflColor: vec3f = finalColor.rgb;
+              let clampedRefl: vec3f = reflColor / (vec3f(1.0) + reflColor * knee);
+
+              let edgeBoost: vec3f = uniforms.uUe5GlassEdgeTint.rgb * (0.35 + 0.65 * glassFresnel);
+              let outRgb: vec3f = clampedRefl + edgeBoost * (0.28 * glassFresnel);
+              let specLuma: f32 = dot(clampedRefl, vec3f(0.2126, 0.7152, 0.0722));
+              let outA: f32 = clamp(max(targetAlpha, specLuma * (0.24 + 0.52 * glassFresnel)), 0.06, 0.88);
+              finalColor = vec4f(outRgb, outA);
+            }
+          #endif
+        `,
+      };
+    }
+
     return {
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
         #ifdef UE5_THIN_GLASS

@@ -1,6 +1,6 @@
 import './style.css';
 import {
-  Engine,
+  AbstractEngine,
   Scene,
   ArcRotateCamera,
   ArcRotateCameraPointersInput,
@@ -20,6 +20,7 @@ import {
   Material,
   Texture,
   Tools,
+  SceneLoader,
 } from '@babylonjs/core';
 import {
   BlueprintDesign,
@@ -47,6 +48,12 @@ import { CameraDirectorSystem } from './viewport/CameraDirectorSystem';
 import { InteractiveElevatorController, ElevatorHudSnapshot } from './viewport/InteractiveElevatorController';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 import { CubeGridTool, CubeGridHudState } from './modeling/CubeGridTool';
+import {
+  createStudioEngine,
+  StudioEngineResult,
+  GraphicsBackendId,
+  setPreferredGraphicsBackend,
+} from './engine/StudioEngineFactory';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
 
@@ -79,7 +86,9 @@ interface ArchvizDesktopBridge {
 }
 
 class ArchvizStudioProApp {
-  private engine: Engine;
+  private engine: AbstractEngine;
+  private graphicsBackend: GraphicsBackendId;
+  private gpuDisplayName: string;
   private scene: Scene;
   private canvas: HTMLCanvasElement;
   private orbitCam: ArcRotateCamera;
@@ -193,6 +202,8 @@ class ArchvizStudioProApp {
   private globalAudioMuted = false;
   private floorPieOpen = false;
   private activeFloorPieMatId = 'travertine_marble';
+  private cubeGridSelectMode = false;
+  private cubeGridDoorIds: string[] = [];
   private solidObstacleCache: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
   private solidObstacleCacheTime = 0;
 
@@ -200,20 +211,39 @@ class ArchvizStudioProApp {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
   }
 
-  constructor() {
+  constructor(engineRes: StudioEngineResult) {
     this.canvas = document.getElementById('renderCanvas') as HTMLCanvasElement;
-    this.engine = new Engine(this.canvas, true, {
-      preserveDrawingBuffer: true,
-      stencil: true,
-      powerPreference: 'high-performance',
-      antialias: true,
-    });
+    this.engine = engineRes.engine;
+    this.graphicsBackend = engineRes.backend;
+    this.gpuDisplayName = engineRes.gpuName;
+
     // Crisp adaptive HiDPI resolution across 1080p, 1440p, 4K & ultrawide displays!
     this.applyAdaptiveResolution();
     this.scene = new Scene(this.engine);
     (window as unknown as Record<string, unknown>).__archvizScene = this.scene;
+    (window as unknown as Record<string, unknown>).__archvizBackend = this.graphicsBackend;
     // High-FPS optimization: skip per-pixel pointer-move scene raypicking when not dragging!
     this.scene.skipPointerMovePicking = true;
+
+    // Update live Graphics Engine API badge in header & Right Dock selector
+    const backendPill = document.getElementById('engineBackendBadge');
+    if (backendPill) {
+      backendPill.textContent = this.graphicsBackend === 'webgpu' ? '⚡ WEBGPU' : 'WEBGL2';
+      backendPill.style.color = this.graphicsBackend === 'webgpu' ? '#6ee7b7' : '#93c5fd';
+      backendPill.title = `Active Graphics Engine: ${this.gpuDisplayName}`;
+    }
+    const selApi = document.getElementById('selGraphicsApi') as HTMLSelectElement | null;
+    if (selApi) {
+      selApi.value = this.graphicsBackend;
+      selApi.addEventListener('change', () => {
+        const next = selApi.value === 'webgl2' ? 'webgl2' : 'webgpu';
+        setPreferredGraphicsBackend(next);
+        this.toast(
+          `Switching Render Engine to ${next === 'webgpu' ? '⚡ WebGPU (DirectX 12 / Vulkan)' : 'WebGL2 (Compatibility)'}...`
+        );
+        setTimeout(() => window.location.reload(), 260);
+      });
+    }
 
     // Surface discrete GPU badge when running inside the Standalone Desktop App
     const desktopBridge = (window as unknown as {
@@ -225,12 +255,10 @@ class ArchvizStudioProApp {
     }).archvizDesktop;
     if (desktopBridge?.isDesktop) {
       const sub = document.getElementById('projectSubtitle');
-      const glInfo = this.engine.getGlInfo();
-      const gpuName = (glInfo?.renderer || 'Hardware GPU').replace(/^ANGLE \(([^,]+),\s*/i, '').replace(/ Direct3D11.*$/i, '');
       const badge = document.createElement('span');
       badge.className = 'desktop-gpu-badge';
-      badge.textContent = '⚡ DESKTOP GPU';
-      badge.title = `Standalone Desktop Mode • ${gpuName}`;
+      badge.textContent = this.graphicsBackend === 'webgpu' ? '⚡ DESKTOP WEBGPU' : '⚡ DESKTOP GPU';
+      badge.title = `Standalone Desktop Mode • ${this.gpuDisplayName}`;
       badge.style.cssText =
         'margin-left:8px;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:0.06em;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.5);color:#6ee7b7;vertical-align:middle;';
       sub?.parentElement?.appendChild(badge);
@@ -369,6 +397,12 @@ class ArchvizStudioProApp {
     this.cubeGrid.onGeometryRebuilt = (meshes) => {
       this.sunRig.applyActiveShadingToMeshes(meshes, true);
       this.renderOutlinerTree();
+    };
+    this.cubeGrid.onCleared = () => {
+      for (const id of this.cubeGridDoorIds) {
+        this.bpGen.unregisterExternalInteractiveDoor(id);
+      }
+      this.cubeGridDoorIds = [];
     };
     this.tourMinimap = new TourMinimap(document.getElementById('tourMinimapCanvas') as HTMLCanvasElement);
     this.tourMinimap.onNavigate = (hit) => {
@@ -1204,6 +1238,17 @@ class ArchvizStudioProApp {
     this.activeRoomStopIdx = -1;
     this.camGlide = null;
     this.clearSelection();
+    this.surfacePlacer.cancel();
+    this.updatePlacementHud(null);
+    if (this.cubeGrid.active) this.setCubeGridMode(false);
+    this.cubeGrid.clearAll();
+    this.matMgr.clearPlacedFurniture();
+    this.foliageSystem.clear();
+    if (this.measureLine) {
+      this.measureLine.dispose();
+      this.measureLine = null;
+    }
+    this.measureStart = null;
     this.bakingEngine.resetSteps();
     this.iesSystem.clear();
 
@@ -1324,6 +1369,8 @@ class ArchvizStudioProApp {
     this.clearSelection();
     this.surfacePlacer.cancel();
     this.updatePlacementHud(null);
+    if (this.cubeGrid.active) this.setCubeGridMode(false);
+    this.cubeGrid.clearAll();
     if (this.charController.active) {
       this.charController.deactivate();
       this.usePlayerInTour = false;
@@ -2239,10 +2286,11 @@ class ArchvizStudioProApp {
       this.setSplitView(false);
     }
 
+    this.cubeGridSelectMode = false;
     this.cubeGrid.setActive(active);
     this.scene.skipPointerMovePicking = !active && this.gizmoMode === 'select';
 
-    // While CubeGrid is active: LMB selects/drags cells, RMB/MMB orbits & pans (just like UE5 Viewport!)
+    // While CubeGrid Grid-Drag is active: LMB selects/drags cells, RMB/MMB orbits & pans (just like UE5 Viewport!)
     const ptrInput = this.orbitCam.inputs.attached.pointers as ArcRotateCameraPointersInput | undefined;
     if (ptrInput) {
       ptrInput.buttons = active ? [1, 2] : [0, 1, 2];
@@ -2250,10 +2298,33 @@ class ArchvizStudioProApp {
 
     document.getElementById('btnToolCubeGrid')?.classList.toggle('active', active);
     document.getElementById('cubeGridHud')?.classList.toggle('hidden', !active);
+    document.getElementById('btnCgModeGrid')?.classList.toggle('active', true);
+    document.getElementById('btnCgModeSelect')?.classList.toggle('active', false);
 
     if (active) {
       this.toast('🧱 UE5 CubeGrid Active — LMB Drag to select cells • [E] Pull • [Q] Push/Carve • RMB Drag to Orbit!');
     }
+  }
+
+  private setCubeGridSubMode(selectMode: boolean): void {
+    if (!this.cubeGrid.active) return;
+    this.cubeGridSelectMode = selectMode;
+    this.cubeGrid.handlePointerUp();
+
+    const ptrInput = this.orbitCam.inputs.attached.pointers as ArcRotateCameraPointersInput | undefined;
+    if (ptrInput) {
+      ptrInput.buttons = selectMode ? [0, 1, 2] : [1, 2];
+    }
+    this.scene.skipPointerMovePicking = selectMode && this.gizmoMode === 'select';
+
+    document.getElementById('btnCgModeGrid')?.classList.toggle('active', !selectMode);
+    document.getElementById('btnCgModeSelect')?.classList.toggle('active', selectMode);
+
+    this.toast(
+      selectMode
+        ? '🖱 CubeGrid Select Mode — LMB selects objects & orbits freely (click Grid Drag to resume cell extrusion)'
+        : '🔲 CubeGrid Grid Drag Mode — LMB drags cells • [E] Pull • [Q] Push/Carve'
+    );
   }
 
   private syncCubeGridHud(st: CubeGridHudState): void {
@@ -2272,6 +2343,128 @@ class ArchvizStudioProApp {
     const selMat = document.getElementById('selCgMaterial') as HTMLSelectElement | null;
     if (selMat && selMat.value !== st.materialId) {
       selMat.value = st.materialId;
+    }
+  }
+
+  /**
+   * Push-carves the selected CubeGrid wall region and cleanly fits a real 3D SketchUp Window
+   * (with UE5 Thin-Walled Glass!) OR a fully functional Interactive Hinged Smart-Lock Door ([Z] to Open/Close!).
+   */
+  private async carveAndInsertCubeGridOpening(kind: 'window' | 'door', assetId: string): Promise<void> {
+    const sel = this.cubeGrid.getSelection();
+    if (!sel || sel.axis === 1) {
+      this.toast(
+        kind === 'window'
+          ? 'Drag a rectangle on a vertical CubeGrid WALL face first, then click 🪟 Carve & Insert Window!'
+          : 'Drag a doorway rectangle on a vertical CubeGrid WALL face first, then click 🚪 Carve Interactive Door!'
+      );
+      return;
+    }
+
+    const opening = this.cubeGrid.carveWallOpening(4);
+    if (!opening) return;
+
+    const rootUrl = kind === 'window' ? '/assets/models/windows/' : '/assets/models/doors/';
+    const fileName = `${assetId}.glb`;
+    const uid = `cg_${kind}_${Date.now()}`;
+
+    try {
+      const imported = await SceneLoader.ImportMeshAsync('', rootUrl, fileName, this.scene);
+      const holder = new TransformNode(uid, this.scene);
+      holder.parent = this.cubeGrid.root;
+
+      const inner = new TransformNode(`${uid}_inner`, this.scene);
+      inner.parent = holder;
+
+      // Re-parent imported top-level roots into `inner`
+      const rootNodes = imported.meshes.filter((m) => !m.parent);
+      const rootTns = imported.transformNodes.filter((t) => !t.parent);
+      for (const m of rootNodes) m.parent = inner;
+      for (const t of rootTns) t.parent = inner;
+
+      // Measure native local size & fit cleanly into the exact carved opening!
+      inner.computeWorldMatrix(true);
+      const bb = inner.getHierarchyBoundingVectors(true);
+      const nativeW = Math.max(0.15, bb.max.x - bb.min.x);
+      const nativeH = Math.max(0.25, bb.max.y - bb.min.y);
+      const nativeD = Math.max(0.05, bb.max.z - bb.min.z);
+
+      const scaleX = opening.widthM / nativeW;
+      const scaleY = opening.heightM / nativeH;
+      const scaleZ = Math.min(2.2, Math.max(0.85, (opening.wallDepthM * 0.92) / nativeD));
+
+      inner.scaling.set(scaleX, scaleY, scaleZ);
+      inner.position.set(
+        -((bb.min.x + bb.max.x) * 0.5) * scaleX,
+        -bb.min.y * scaleY,
+        -((bb.min.z + bb.max.z) * 0.5) * scaleZ
+      );
+
+      holder.position.set(opening.center.x, opening.bottomY, opening.center.z);
+      holder.rotation.y = opening.rotationY;
+
+      // Upgrade glass materials to UE5 Thin-Walled Architectural Glass + enable shadows & collisions!
+      const ue5Glass = this.matMgr.getMaterial('ue5_arch_glass');
+      for (const m of imported.meshes) {
+        if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
+        const mname = ((m.material?.name || '') + ' ' + m.name).toLowerCase();
+        const isGlass = mname.includes('glass') || mname.includes('ue5_windowglass') || mname.includes('玻璃');
+        if (isGlass) {
+          m.material = ue5Glass;
+          m.receiveShadows = false;
+          m.checkCollisions = true;
+          m.metadata = { archType: 'windowGlass', storey: 0, label: 'CubeGrid UE5 Window Glass' };
+        } else {
+          m.receiveShadows = true;
+          m.checkCollisions = true;
+          this.sunRig.shadowGen.addShadowCaster(m, false);
+          m.metadata = {
+            archType: kind === 'window' ? 'windowFrame' : 'door',
+            storey: 0,
+            label: kind === 'window' ? 'CubeGrid Architectural Window' : 'CubeGrid Interactive Smart-Lock Door',
+          };
+        }
+      }
+
+      // If this is a Door, locate `DoorLeaf_Hinge` and register it as a fully functional Interactive Door ([Z] / Gamepad [A])!
+      if (kind === 'door') {
+        const hingeNode =
+          imported.transformNodes.find((t) => t.name.includes('DoorLeaf_Hinge')) ||
+          imported.meshes.find((m) => m.name.includes('DoorLeaf_Hinge')) ||
+          null;
+        if (hingeNode) {
+          // Babylon glTF nodes use rotationQuaternion by default — convert cleanly to Euler so updateInteractiveDoors animates rotation.y!
+          if (hingeNode.rotationQuaternion) {
+            hingeNode.rotation = hingeNode.rotationQuaternion.toEulerAngles();
+            hingeNode.rotationQuaternion = null;
+          }
+          const doorId = `cg_door_${Date.now()}`;
+          const closedY = hingeNode.rotation.y;
+          this.bpGen.registerExternalInteractiveDoor({
+            id: doorId,
+            label: assetId.includes('grey') ? 'Modern Grey Smart-Lock Door' : 'Modern Wooden Smart-Lock Door',
+            kind: 'hinged',
+            pivot: hingeNode as TransformNode,
+            closedValue: closedY,
+            openValue: closedY + 1.58, // Swings smoothly ~90° open!
+            currentValue: closedY,
+            targetValue: closedY,
+            isOpen: false,
+          });
+          this.cubeGridDoorIds.push(doorId);
+        }
+      }
+
+      this.cubeGrid.insertedNodes.push(holder);
+      this.sunRig.applyActiveShadingToMeshes(imported.meshes, true);
+      this.renderOutlinerTree();
+      this.toast(
+        kind === 'window'
+          ? `🪟 Carved ${opening.widthM.toFixed(2)}m × ${opening.heightM.toFixed(2)}m opening & inserted Window with UE5 Glass!`
+          : `🚪 Carved ${opening.widthM.toFixed(2)}m × ${opening.heightM.toFixed(2)}m doorway & inserted Interactive Smart-Lock Door — press [Z] near it to Open/Close!`
+      );
+    } catch (err: any) {
+      this.toast(`Could not insert ${kind}: ${err?.message || 'Load failed'}`);
     }
   }
 
@@ -3282,8 +3475,8 @@ class ArchvizStudioProApp {
       // Dedicated Game View: completely bypass editor selection & gizmos for pure AAA game responsiveness!
       if (this.gameViewActive) return;
 
-      // UE5 CubeGrid Push/Pull Blockout Mode (LMB Click/Drag selects grid cells; RMB orbits!)
-      if (this.cubeGrid.active) {
+      // UE5 CubeGrid Push/Pull Blockout Mode (LMB Click/Drag selects grid cells when in Grid Drag mode; RMB orbits!)
+      if (this.cubeGrid.active && !this.cubeGridSelectMode) {
         if (info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
           this.cubeGrid.handlePointerDown(this.scene.pointerX, this.scene.pointerY, info.event.shiftKey);
           return;
@@ -4177,6 +4370,8 @@ class ArchvizStudioProApp {
     document.getElementById('btnToolCubeGrid')?.addEventListener('click', () => {
       this.setCubeGridMode(!this.cubeGrid.active);
     });
+    document.getElementById('btnCgModeGrid')?.addEventListener('click', () => this.setCubeGridSubMode(false));
+    document.getElementById('btnCgModeSelect')?.addEventListener('click', () => this.setCubeGridSubMode(true));
     document.getElementById('btnCgDone')?.addEventListener('click', () => this.setCubeGridMode(false));
     document.getElementById('btnCgPull')?.addEventListener('click', () => {
       if (this.cubeGrid.pull(1) === 0) this.toast('Drag on any floor or wall face first, then click Pull [E]!');
@@ -4220,6 +4415,14 @@ class ArchvizStudioProApp {
     });
     (document.getElementById('selCgMaterial') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
       this.cubeGrid.setMaterialId((e.target as HTMLSelectElement).value);
+    });
+    document.getElementById('btnCgCarveWindow')?.addEventListener('click', () => {
+      const winId = (document.getElementById('selCgWindow') as HTMLSelectElement | null)?.value || 'skp_win_panoramic_3panel';
+      void this.carveAndInsertCubeGridOpening('window', winId);
+    });
+    document.getElementById('btnCgCarveDoor')?.addEventListener('click', () => {
+      const doorId = (document.getElementById('selCgDoor') as HTMLSelectElement | null)?.value || 'skp_door_modern_wood';
+      void this.carveAndInsertCubeGridOpening('door', doorId);
     });
     document.getElementById('btnSnapToggle')?.addEventListener('click', () => {
       this.snapEnabled = !this.snapEnabled;
@@ -4998,4 +5201,10 @@ class ArchvizStudioProApp {
   }
 }
 
-new ArchvizStudioProApp();
+async function bootstrapArchvizStudioPro(): Promise<void> {
+  const canvas = document.getElementById('renderCanvas') as HTMLCanvasElement;
+  const engineRes = await createStudioEngine(canvas);
+  new ArchvizStudioProApp(engineRes);
+}
+
+void bootstrapArchvizStudioPro();
