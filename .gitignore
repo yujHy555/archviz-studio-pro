@@ -12,3 +12,5 @@ blender_addon/__pycache__/
 desktop/node_modules/
 desktop/release/
 desktop/dist_app/
+sketchup_models/
+**/__pycache__/

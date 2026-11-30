@@ -5,6 +5,7 @@ import {
   PointLight,
   ShadowGenerator,
   HDRCubeTexture,
+  Texture,
   Vector3,
   Color3,
   Color4,
@@ -399,9 +400,10 @@ export class HdriSunRig {
 
     let tex = this.hdriCache.get(id);
     if (!tex) {
-      // Crisp 1024px per cubemap face (4x sharper HDRI skies & Karoo mountains at zero per-frame cost!)
+      // Smooth Trilinear-filtered 1024px per cubemap face (crisp skies & ZERO blocky texel artifacts!)
       tex = new HDRCubeTexture(item.url, this.scene, 1024, false, true, false, true);
       tex.anisotropicFilteringLevel = 16;
+      tex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
       this.hdriCache.set(id, tex);
     }
 
@@ -413,8 +415,8 @@ export class HdriSunRig {
       this.skyboxMesh.dispose();
       this.skyboxMesh = null;
     }
-    // Zero skybox blur (0.0) so 2K HDRI mountain ridges & horizon details render razor-sharp!
-    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.0, false);
+    // Gentle 0.055 microSurface smoothing removes 2K HDRI cubemap pixelation/blockiness while keeping crisp sky detail!
+    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.055, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
       if (this.skyboxMesh.material) {
@@ -536,7 +538,7 @@ export class HdriSunRig {
       curves.shadowsHue = 215;
       curves.shadowsDensity = 10;
       this.pipeline.bloomWeight = 0.08;
-      this.pipeline.sharpen.edgeAmount = 0.28;
+      this.pipeline.sharpen.edgeAmount = 0.12;
     } else if (this.cinemaLook === 'magazine_bright') {
       ip.exposure = this.exposureEv;
       ip.contrast = 1.09;
@@ -548,7 +550,7 @@ export class HdriSunRig {
       curves.highlightsDensity = 6;
       curves.shadowsDensity = 4;
       this.pipeline.bloomWeight = 0.05;
-      this.pipeline.sharpen.edgeAmount = 0.32;
+      this.pipeline.sharpen.edgeAmount = 0.14;
     } else if (this.cinemaLook === 'golden_luxury') {
       ip.exposure = this.exposureEv;
       ip.contrast = 1.22;
@@ -562,7 +564,7 @@ export class HdriSunRig {
       curves.shadowsHue = 220;
       curves.shadowsDensity = 16;
       this.pipeline.bloomWeight = 0.12;
-      this.pipeline.sharpen.edgeAmount = 0.24;
+      this.pipeline.sharpen.edgeAmount = 0.12;
     } else {
       // Twilight Lumen Interior Showcase
       ip.exposure = this.exposureEv;
@@ -577,7 +579,7 @@ export class HdriSunRig {
       curves.shadowsHue = 225;
       curves.shadowsDensity = 26;
       this.pipeline.bloomWeight = 0.15;
-      this.pipeline.sharpen.edgeAmount = 0.26;
+      this.pipeline.sharpen.edgeAmount = 0.12;
     }
 
     ip.colorCurvesEnabled = true;
@@ -866,11 +868,10 @@ export class HdriSunRig {
     light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
 
     const included: AbstractMesh[] = [];
+    // Include ALL storeys upfront during scene load so walking upstairs NEVER rebuilds light lists or pauses shaders!
     for (const m of archMeshes) {
       if (!m || m.isDisposed()) continue;
       const meta = (m.metadata || {}) as { archType?: string; storey?: number };
-      const mStorey = meta.storey ?? 0;
-      if (mStorey !== s) continue;
       const archType = meta.archType || '';
       const lname = m.name.toLowerCase();
       if (
@@ -878,11 +879,13 @@ export class HdriSunRig {
         archType === 'exterior' ||
         archType === 'stairRamp' ||
         archType === 'trim' ||
+        archType === 'windowGlass' ||
         lname.includes('patio') ||
         lname.includes('pool') ||
         lname.includes('driveway') ||
         lname.includes('roof') ||
-        lname.includes('parapet')
+        lname.includes('parapet') ||
+        lname.includes('glazing')
       ) {
         continue;
       }
@@ -902,7 +905,6 @@ export class HdriSunRig {
     }
 
     for (const group of placedGroups) {
-      if (group.storey !== s) continue;
       for (const m of group.meshes) {
         if (!m || m.isDisposed()) continue;
         m.receiveShadows = true;
@@ -912,9 +914,10 @@ export class HdriSunRig {
     }
 
     // ALWAYS keep ACTIVE, ENABLED, vertex-bearing 3rd-person character casting crisp shadows BOTH indoors AND outdoors!
+    // Keep receiveShadows = false on character skins to prevent 100% of curved-mesh face self-shadow acne!
     for (const pm of this.playerShadowMeshes) {
       if (!pm || pm.isDisposed() || !pm.isEnabled() || pm.getTotalVertices() <= 0) continue;
-      pm.receiveShadows = true;
+      pm.receiveShadows = false;
       pm.alwaysSelectAsActiveMesh = true;
       included.push(pm);
       sg.addShadowCaster(pm, false);
@@ -947,7 +950,7 @@ export class HdriSunRig {
 
     this.playerShadowMeshes = meshes.filter((m) => m && !m.isDisposed() && m.isEnabled() && m.getTotalVertices() > 0);
     for (const m of this.playerShadowMeshes) {
-      m.receiveShadows = true;
+      m.receiveShadows = false;
       m.alwaysSelectAsActiveMesh = true;
       this.shadowGen.addShadowCaster(m, false);
       if (rig) {
@@ -961,13 +964,19 @@ export class HdriSunRig {
     this.ensureSceneMaterialsLightLimit(5);
   }
 
-  /** Dynamically retargets the single crisp interior shadow rig whenever user switches/walks to another storey! */
+  /** Zero-hitch O(1) storey elevation update (NEVER recompiles shaders or stalls when walking upstairs!) */
   public setActiveInteriorShadowStorey(storey: number): void {
     if (!this.cachedDesign || this.cachedDesign.isEmptyPlot) return;
     const maxStorey = Math.max(0, (this.cachedDesign.storeyCount || 1) - 1);
     const clamped = Math.max(0, Math.min(maxStorey, storey));
     if (clamped === this.activeShadowStorey && this.interiorShadowRigs.length > 0) return;
-    this.syncInteriorShadowRigs(this.cachedDesign, this.cachedArchMeshes, this.cachedPlacedGroups, clamped);
+    this.activeShadowStorey = clamped;
+    const rig = this.interiorShadowRigs[0];
+    if (rig) {
+      rig.storey = clamped;
+      const baseY = clamped * (this.cachedDesign.storeyHeightM || 3.4);
+      rig.light.position.y = baseY + 12.5;
+    }
   }
 
   /**

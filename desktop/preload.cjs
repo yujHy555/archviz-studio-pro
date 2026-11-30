@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('archvizDesktop', {
   isDesktop: true,
@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('archvizDesktop', {
   openImportsFolder: () => ipcRenderer.invoke('archviz:open-imports-folder'),
   openCustomModelsFolder: () => ipcRenderer.invoke('archviz:open-custom-models-folder'),
   listCustomModels: () => ipcRenderer.invoke('archviz:list-custom-models'),
+  getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : file?.path || ''),
+  importSketchupFile: (skpPath, mode = 'building') => ipcRenderer.invoke('archviz:import-skp', { skpPath, mode }),
   saveProjectFile: (opts) => ipcRenderer.invoke('archviz:save-project', opts),
   openProjectFile: () => ipcRenderer.invoke('archviz:open-project'),
   saveBinaryFile: (opts) => ipcRenderer.invoke('archviz:save-binary-file', opts),

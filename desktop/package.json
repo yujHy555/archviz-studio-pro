@@ -35,6 +35,10 @@
       {
         "from": "../dist",
         "to": "app_dist"
+      },
+      {
+        "from": "tools",
+        "to": "skp_tools"
       }
     ],
     "win": {

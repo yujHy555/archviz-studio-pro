@@ -121,17 +121,19 @@
         <button id="btnLoad3Bed" class="chip-btn">3-Bed Villa</button>
         <button id="btnLoad4BedDouble" class="chip-btn active">4-Bed 2-Storey</button>
         <button id="btnLoadCorp4" class="chip-btn">Corporate 4-Storey</button>
+        <button id="btnLoadApartment" class="chip-btn" title="Triple-AAA SketchUp Apartment Interior Example">Apartment</button>
+        <button id="btnLoadDemoHouse" class="chip-btn" title="Triple-AAA SketchUp Exterior &amp; Interior Demo House">Demo House</button>
         <label class="chip-btn file-chip" for="dxfUploadInput">
           + CAD (.DXF)
           <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
         </label>
-        <label class="chip-btn file-chip" for="buildingGlbUploadInput" title="Import a full Building (.GLB) from Blender with all PBR materials">
-          + Building (.GLB)
-          <input id="buildingGlbUploadInput" type="file" accept=".glb,.gltf" class="hidden" />
+        <label class="chip-btn file-chip" for="buildingGlbUploadInput" title="Import a full Building (.GLB, .GLTF, or SketchUp .SKP) with automatic Triple-AAA PBR materials">
+          + Building (.GLB/.SKP)
+          <input id="buildingGlbUploadInput" type="file" accept=".glb,.gltf,.skp" class="hidden" />
         </label>
-        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp, Blender, or Chocofur (.GLB/.GLTF/.OBJ)">
+        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp (.SKP), Blender, or Chocofur (.GLB/.GLTF/.OBJ)">
           + Import Mesh
-          <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj" class="hidden" />
+          <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj,.skp" class="hidden" />
         </label>
         <a
           id="btnDownloadBlenderAddon"
@@ -231,6 +233,18 @@
             <button class="filter-pill" data-cat="Tech">Screens</button>
             <button class="filter-pill" data-cat="Office">Office</button>
             <button class="filter-pill" data-cat="Corporate">Corporate</button>
+            <button class="filter-pill" data-cat="Imported">Imported</button>
+          </div>
+          <div style="display: flex; gap: 6px; margin-bottom: 8px">
+            <label
+              class="chip-btn accent-cyan file-chip"
+              for="libraryAddModelInput"
+              style="flex: 1; justify-content: center"
+              title="Add a SketchUp (.SKP), Blender (.GLB/.GLTF), or .OBJ model directly into the Model Library"
+            >
+              + Add .SKP / .GLB to Library
+              <input id="libraryAddModelInput" type="file" accept=".skp,.glb,.gltf,.obj" class="hidden" />
+            </label>
           </div>
           <div id="modelGrid" class="asset-grid"></div>
         </div>
@@ -280,10 +294,18 @@
                 style="margin-bottom: 0; flex: 1"
                 placeholder="Search App Model Library (bed, sofa, stove, curtain, TV, umbrella, tree...)"
               />
+              <label
+                class="chip-btn accent-cyan file-chip"
+                for="cadLibraryAddModelInput"
+                title="Add a SketchUp (.SKP), Blender (.GLB/.GLTF), or .OBJ model directly into the Model Library"
+              >
+                + Add .SKP/.GLB
+                <input id="cadLibraryAddModelInput" type="file" accept=".skp,.glb,.gltf,.obj" class="hidden" />
+              </label>
               <button
                 id="btnOpenLocalModelsDir"
                 class="chip-btn hidden"
-                title="Open Documents/Archviz Studio Pro/Custom Models — drop .GLB files here!"
+                title="Open Documents/Archviz Studio Pro/Custom Models — drop .SKP / .GLB files here!"
               >
                 📂 Folder
               </button>
@@ -312,6 +334,14 @@
             <div class="char-stage-wrap">
               <canvas id="charTurntableCanvas" class="char-turntable-canvas"></canvas>
               <canvas id="charNavGizmo" class="char-nav-gizmo" width="84" height="84" title="Click axis to snap character view"></canvas>
+              <button
+                id="btnCharToggleOrtho"
+                type="button"
+                class="char-ortho-btn"
+                title="Toggle Perspective / Orthographic Camera (HDRI Background Always Visible)"
+              >
+                Persp
+              </button>
               <div class="char-stage-controls">
                 <button id="btnCharIdleMode" type="button" class="chip-btn active">🧍 Idle</button>
                 <button id="btnCharWalkMode" type="button" class="chip-btn">🚶 Walk (In-Place)</button>
@@ -768,21 +798,21 @@
         <div class="slider-group">
           <div class="slider-row">
             <span>Glass HDRI Reflectivity</span>
-            <span id="valGlassReflect" class="slider-val">3.2×</span>
+            <span id="valGlassReflect" class="slider-val">4.2×</span>
           </div>
-          <input id="slGlassReflect" type="range" min="0.5" max="7.5" step="0.1" value="3.2" class="studio-range" />
+          <input id="slGlassReflect" type="range" min="0.5" max="7.5" step="0.1" value="4.2" class="studio-range" />
 
           <div class="slider-row">
             <span>Glass Tint Opacity</span>
-            <span id="valGlassOpacity" class="slider-val">20%</span>
+            <span id="valGlassOpacity" class="slider-val">34%</span>
           </div>
-          <input id="slGlassOpacity" type="range" min="0.08" max="0.70" step="0.02" value="0.20" class="studio-range" />
+          <input id="slGlassOpacity" type="range" min="0.08" max="0.70" step="0.02" value="0.34" class="studio-range" />
 
           <div class="slider-row">
             <span>Glass Mirror Metallic</span>
-            <span id="valGlassMetallic" class="slider-val">20%</span>
+            <span id="valGlassMetallic" class="slider-val">30%</span>
           </div>
-          <input id="slGlassMetallic" type="range" min="0.05" max="0.80" step="0.02" value="0.20" class="studio-range" />
+          <input id="slGlassMetallic" type="range" min="0.05" max="0.80" step="0.02" value="0.30" class="studio-range" />
         </div>
 
         <div class="divider"></div>

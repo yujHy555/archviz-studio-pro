@@ -2,6 +2,7 @@ import {
   Engine,
   Scene,
   ArcRotateCamera,
+  Camera,
   Vector3,
   Color3,
   Color4,
@@ -10,6 +11,10 @@ import {
   ShadowGenerator,
   MeshBuilder,
   PBRMaterial,
+  StandardMaterial,
+  BackgroundMaterial,
+  Texture,
+  VertexBuffer,
   DynamicTexture,
   HDRCubeTexture,
   SceneLoader,
@@ -56,7 +61,7 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
     fileName: 'carla_01.glb',
     heightM: 1.72,
     facingOffsetRad: 0,
-    groundOffsetM: -0.055,
+    groundOffsetM: 0.002,
     matteSpecular: true,
   },
 ];
@@ -344,10 +349,48 @@ export class CharacterSelectorPanel {
     cam.minZ = 0.08;
     this.camera = cam;
 
-    // Embedded Blender-style 3D Navigation Gizmo inside the Character Selector viewport!
+    // Embedded Blender-style 3D Navigation Gizmo + Persp/Ortho toggle (keeps HDRI dome visible & un-zoomed in ALL views!)
+    const orthoBtn = this.container.querySelector('#btnCharToggleOrtho') as HTMLButtonElement | null;
+    const syncCharProjection = (isOrtho: boolean) => {
+      cam.mode = isOrtho ? Camera.ORTHOGRAPHIC_CAMERA : Camera.PERSPECTIVE_CAMERA;
+      cam.minZ = isOrtho ? -12 : 0.08;
+      cam.maxZ = 240;
+      if (isOrtho) {
+        const aspect = Math.max(0.4, this.canvas.width / Math.max(1, this.canvas.height));
+        const halfH = Math.max(0.95, cam.radius * 0.42);
+        cam.orthoTop = halfH;
+        cam.orthoBottom = -halfH;
+        cam.orthoLeft = -halfH * aspect;
+        cam.orthoRight = halfH * aspect;
+      }
+      // Scale dome inward in Orthographic mode so the parallel ortho rays span ~40° of the HDRI instead of zooming into 4°!
+      if (this.skyboxMesh) {
+        this.skyboxMesh.scaling.setAll(isOrtho ? 0.14 : 1.0);
+        this.skyboxMesh.position.set(0, isOrtho ? 0.96 : -0.12 + 1.65, 0);
+      }
+      if (orthoBtn) {
+        orthoBtn.textContent = isOrtho ? 'Ortho → Persp' : 'Persp';
+        orthoBtn.classList.toggle('active', isOrtho);
+        orthoBtn.classList.toggle('is-ortho', isOrtho);
+      }
+    };
+
     if (this.gizmoCanvas) {
       this.navGizmo = new BlenderNavGizmo(this.gizmoCanvas, cam);
+      this.navGizmo.onSnapView = (_view, isOrtho) => {
+        syncCharProjection(isOrtho);
+      };
     }
+
+    orthoBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const currentlyOrtho = cam.mode === Camera.ORTHOGRAPHIC_CAMERA;
+      syncCharProjection(!currentlyOrtho);
+      if (currentlyOrtho) {
+        // Restore flattering 3/4 studio perspective angle when switching back from Ortho
+        cam.beta = Math.PI * 0.46;
+      }
+    });
 
     // Tone-mapped ACES Filmic studio pipeline
     scene.imageProcessingConfiguration.toneMappingEnabled = true;
@@ -502,12 +545,107 @@ export class CharacterSelectorPanel {
       this.skyboxMesh = null;
     }
     const activeHdr = isNight ? this.nightHdrTex! : this.dayHdrTex!;
-    const sky = scene.createDefaultSkybox(activeHdr, true, 120, 0.0, false);
-    if (sky) {
-      sky.isPickable = false;
-      sky.infiniteDistance = true;
-      this.skyboxMesh = sky;
+    activeHdr.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
+    const sky = this.createGroundProjectedHdriDome(scene, activeHdr, -0.12, 1.65, 32);
+    this.skyboxMesh = sky;
+  }
+
+  /**
+   * Builds a true AAA Ground-Projected HDRI Skybox Dome:
+   * - Flattens the lower hemisphere cleanly onto worldY = groundY (-0.12m, flush with the turntable cylinder bottom!)
+   * - Projects HDRI floor rays from virtual camera height (+1.65m) so the real Airport tarmac / Hansaplatz plaza
+   *   renders as a flat, solid physical ground level with true 3D perspective parallax!
+   */
+  private createGroundProjectedHdriDome(
+    scene: Scene,
+    hdrTex: HDRCubeTexture,
+    groundY = -0.12,
+    camHeight = 1.65,
+    radius = 32
+  ): AbstractMesh {
+    const dome = MeshBuilder.CreateSphere(
+      'charGroundProjectedHdriDome',
+      { diameter: radius * 2, segments: 48, sideOrientation: 1 }, // BACKSIDE (inside visible!)
+      scene
+    );
+    const pos = dome.getVerticesData(VertexBuffer.PositionKind);
+    if (pos) {
+      for (let i = 0; i < pos.length; i += 3) {
+        const vx = pos[i];
+        const vy = pos[i + 1];
+        const vz = pos[i + 2];
+        // Local origin (0,0,0) = HDRI capture camera at +camHeight above flat ground plane (localY = -camHeight).
+        // Flatten any downward ray onto the physical ground plane y = -camHeight while keeping its exact cubemap ray direction!
+        if (vy < -0.02) {
+          const t = -camHeight / vy;
+          const dist = Math.hypot(vx * t, vz * t);
+          if (dist < radius) {
+            pos[i] = vx * t;
+            pos[i + 1] = -camHeight;
+            pos[i + 2] = vz * t;
+          } else {
+            // Smoothly curve outer horizon into the dome wall
+            const scale = radius / Math.max(0.001, dist);
+            pos[i] = vx * t * scale;
+            pos[i + 1] = Math.max(-camHeight, vy * scale);
+            pos[i + 2] = vz * t * scale;
+          }
+        }
+      }
+      dome.updateVerticesData(VertexBuffer.PositionKind, pos);
     }
+    // Position local origin at +camHeight above world groundY so flat floor sits strictly at worldY = -0.12m!
+    dome.position.set(0, groundY + camHeight, 0);
+    dome.isPickable = false;
+    dome.receiveShadows = false;
+    dome.alwaysSelectAsActiveMesh = true; // Keeps HDRI background 100% visible in BOTH Perspective & Orthographic views!
+
+    const bgMat = new BackgroundMaterial(`charGroundProjMat_${this.isNightMode ? 'night' : 'day'}`, scene);
+    const skyTex = hdrTex.clone();
+    skyTex.coordinatesMode = Texture.SKYBOX_MODE;
+    bgMat.reflectionTexture = skyTex;
+    bgMat.reflectionBlur = 0.025; // Smooth anti-aliased HDRI sky & ground with zero pixelation
+    bgMat.enableNoise = false;
+    bgMat.shadowLevel = 0;
+    // CRITICAL: dome already uses BACKSIDE orientation — keep backFaceCulling=true + disableDepthWrite=true
+    // so in Orthographic views the far wall ALWAYS renders BEHIND the character & turntable!
+    bgMat.backFaceCulling = true;
+    bgMat.disableDepthWrite = true;
+    dome.renderingGroupId = 0;
+    dome.material = bgMat;
+    if (this.camera && this.camera.mode === Camera.ORTHOGRAPHIC_CAMERA) {
+      dome.scaling.setAll(0.14);
+      dome.position.set(0, 0.96, 0);
+    }
+
+    // Grounded Contact Shadow Disc right under the turntable cylinder at Y = -0.118m!
+    if (!scene.getMeshByName('turntableGroundContactShadow')) {
+      const shadowDisc = MeshBuilder.CreateDisc('turntableGroundContactShadow', { radius: 1.45, tessellation: 48 }, scene);
+      shadowDisc.rotation.x = Math.PI * 0.5;
+      shadowDisc.position.y = groundY + 0.002;
+      shadowDisc.isPickable = false;
+      shadowDisc.receiveShadows = false;
+      const st = new DynamicTexture('turntableGroundShadowTex', { width: 256, height: 256 }, scene, false);
+      const sctx = st.getContext() as unknown as CanvasRenderingContext2D;
+      const grad = sctx.createRadialGradient(128, 128, 52, 128, 128, 124);
+      grad.addColorStop(0.0, 'rgba(4, 6, 10, 0.72)');
+      grad.addColorStop(0.62, 'rgba(4, 6, 10, 0.42)');
+      grad.addColorStop(1.0, 'rgba(4, 6, 10, 0.0)');
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 256, 256);
+      st.hasAlpha = true;
+      st.update(false);
+      const sm = new StandardMaterial('turntableGroundShadowMat', scene);
+      sm.diffuseTexture = st;
+      sm.opacityTexture = st;
+      sm.emissiveColor = Color3.Black();
+      sm.specularColor = Color3.Black();
+      sm.disableLighting = true;
+      sm.disableDepthWrite = true;
+      shadowDisc.material = sm;
+    }
+
+    return dome;
   }
 
   /** Procedural high-detail Road Asphalt / Tarmac PBR Albedo for the turntable top! */

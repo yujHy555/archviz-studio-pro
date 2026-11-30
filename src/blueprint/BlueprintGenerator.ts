@@ -137,24 +137,25 @@ export class BlueprintGenerator {
     this.matMgr = matMgr;
 
     // SUPER-OPTIMIZED HIGH-REFLECTANCE FAKE-HDRI ARCHITECTURAL GLASS:
-    // Crystal-clear transparency + rich HDRI sky/mountain reflections from most angles + live exposed UI controls!
+    // Visibly reflective from BOTH inside & outside by default + crystal-clear transparency + live exposed UI controls!
     this.glassMat = new PBRMaterial('archStudioUE5Glass', scene);
-    this.glassMat.albedoColor = new Color3(0.76, 0.88, 0.96);
-    this.glassMat.metallic = 0.20;
-    this.glassMat.roughness = 0.014;
-    this.glassMat.alpha = 0.20;
+    this.glassMat.albedoColor = new Color3(0.54, 0.74, 0.90);
+    this.glassMat.metallic = 0.30;
+    this.glassMat.roughness = 0.025;
+    this.glassMat.alpha = 0.34;
     this.glassMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    this.glassMat.indexOfRefraction = 1.54;
+    this.glassMat.indexOfRefraction = 1.85;
     this.glassMat.metallicF0Factor = 1.0;
     this.glassMat.useRadianceOverAlpha = true;
     this.glassMat.useSpecularOverAlpha = true;
-    this.glassMat.environmentIntensity = 3.2;
-    this.glassMat.directIntensity = 1.5;
+    this.glassMat.environmentIntensity = 4.2;
+    this.glassMat.directIntensity = 1.65;
     this.glassMat.clearCoat.isEnabled = true;
     this.glassMat.clearCoat.intensity = 1.0;
-    this.glassMat.clearCoat.roughness = 0.008;
-    this.glassMat.clearCoat.indexOfRefraction = 1.58;
-    this.glassMat.backFaceCulling = true;
+    this.glassMat.clearCoat.roughness = 0.012;
+    this.glassMat.clearCoat.indexOfRefraction = 1.85;
+    this.glassMat.backFaceCulling = false;
+    this.glassMat.twoSidedLighting = true;
     this.glassMat.disableDepthWrite = true;
     this.glassMat.maxSimultaneousLights = 4;
 
@@ -1177,23 +1178,56 @@ export class BlueprintGenerator {
           BlueprintGenerator.prepareMeshForBaking(balc, 1, 1, 1.8);
           this.shadowGen.addShadowCaster(balc, false);
 
-          // Full 3-sided perimeter glass safety balustrade (North + West + East) so player can NEVER step off L1 balcony!
-          const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: balcW - 0.12, height: 1.04, depth: 0.04 }, this.scene);
-          rail.position.set(balcCx, 0.52, balcStartZ + balcDepth - 0.06);
+          // Full 3-sided perimeter glass safety balustrade + brushed-metal top handrail & vertical stanchion posts!
+          const railZ = balcStartZ + balcDepth - 0.06;
+          const rail = MeshBuilder.CreateBox('L1_Balcony_Glass_Rail', { width: balcW - 0.12, height: 1.04, depth: 0.036 }, this.scene);
+          rail.position.set(balcCx, 0.52, railZ);
           rail.material = this.glassMat;
+          rail.alphaIndex = 24;
           rail.parent = s1;
           rail.metadata = { archType: 'windowGlass', storey: 1, label: 'L1 Balcony Glass Balustrade' };
 
+          // Crisp brushed-steel top handrail + dark aluminum bottom channel on North balcony rail
+          const railCapN = MeshBuilder.CreateBox('L1_Balcony_RailCap_N', { width: balcW - 0.08, height: 0.042, depth: 0.068 }, this.scene);
+          railCapN.position.set(balcCx, 1.055, railZ);
+          railCapN.material = this.elevMetalDoorMat;
+          railCapN.parent = s1;
+          const railShoeN = MeshBuilder.CreateBox('L1_Balcony_RailShoe_N', { width: balcW - 0.08, height: 0.06, depth: 0.075 }, this.scene);
+          railShoeN.position.set(balcCx, 0.03, railZ);
+          railShoeN.material = this.mullionMat;
+          railShoeN.parent = s1;
+
+          // Architectural vertical stanchion posts every ~2.2m along North balcony rail
+          const postCount = Math.max(4, Math.round(balcW / 2.2));
+          for (let pi = 0; pi <= postCount; pi++) {
+            const px = balcCx - (balcW * 0.5 - 0.06) + (pi / postCount) * (balcW - 0.12);
+            const post = MeshBuilder.CreateBox(`L1_Balcony_Post_N_${pi}`, { width: 0.045, height: 1.06, depth: 0.055 }, this.scene);
+            post.position.set(px, 0.53, railZ);
+            post.material = this.mullionMat;
+            post.parent = s1;
+          }
+
           [-1, 1].forEach((side) => {
+            const sideX = balcCx + side * (balcW * 0.5 - 0.06);
             const sideRail = MeshBuilder.CreateBox(
               `L1_Balcony_Glass_Rail_${side < 0 ? 'W' : 'E'}`,
-              { width: 0.04, height: 1.04, depth: balcDepth - 0.08 },
+              { width: 0.036, height: 1.04, depth: balcDepth - 0.08 },
               this.scene
             );
-            sideRail.position.set(balcCx + side * (balcW * 0.5 - 0.06), 0.52, balcStartZ + balcDepth * 0.5);
+            sideRail.position.set(sideX, 0.52, balcStartZ + balcDepth * 0.5);
             sideRail.material = this.glassMat;
+            sideRail.alphaIndex = 24;
             sideRail.parent = s1;
             sideRail.metadata = { archType: 'windowGlass', storey: 1, label: 'L1 Balcony Side Rail' };
+
+            const capSide = MeshBuilder.CreateBox(
+              `L1_Balcony_RailCap_${side < 0 ? 'W' : 'E'}`,
+              { width: 0.068, height: 0.042, depth: balcDepth - 0.04 },
+              this.scene
+            );
+            capSide.position.set(sideX, 1.055, balcStartZ + balcDepth * 0.5);
+            capSide.material = this.elevMetalDoorMat;
+            capSide.parent = s1;
           });
         }
       }
@@ -2038,6 +2072,16 @@ export class BlueprintGenerator {
           fixedGlass.isPickable = false;
           fixedGlass.metadata = { archType: 'windowGlass', storey, label: 'Fixed Architectural Glazing' };
 
+          // Crisp center meeting mullion stile on the fixed glass panel so closed glazing is always visually grounded
+          const fixedStile = MeshBuilder.CreateBox(
+            `FixedStile_${wall.id}_${idx}`,
+            { width: 0.042, height: paneH, depth: 0.046 },
+            this.scene
+          );
+          fixedStile.position.set(opStart + 0.06 + halfW - 0.021, op.sillM + opH * 0.5, -0.025);
+          fixedStile.material = this.mullionMat;
+          fixedStile.parent = holder;
+
           const sliderId = `slider_${wall.id}_${idx}`;
           const sliderLabel = `L${storey} Glass Sliding Door`;
           const closedX = opStart + 0.06 + halfW * 1.5;
@@ -2118,13 +2162,14 @@ export class BlueprintGenerator {
 
   /**
    * Replaces the current architectural building shell with a full .GLB building exported from Blender
-   * (via the Archviz Studio Pro Blender Add-on Live Bridge or direct .GLB file upload),
-   * keeping ALL Blender Principled BSDF PBR materials, textures, shadows, and lawn ground!
+   * or converted directly from SketchUp (.SKP), automatically upgrading ALL materials to Triple-AAA PBR
+   * (reflective glass, brushed metals, matte textiles/walls, satin wood/stone, alpha-clipped foliage)
+   * AND auto-classifying walkable floors vs solid walls for instant 3rd-Person walkthroughs!
    */
-  public async loadExternalBuildingGlb(url: string, displayName: string): Promise<GeneratedArchResult> {
+  public async loadExternalBuildingGlb(url: string, displayName: string, presetId?: string): Promise<GeneratedArchResult> {
     this.clear();
 
-    const root = new TransformNode(`BlenderBuilding_${Date.now()}`, this.scene);
+    const root = new TransformNode(`ExternalBuilding_${presetId || Date.now()}`, this.scene);
     this.currentRoot = root;
     const s0 = new TransformNode('Storey_0', this.scene);
     s0.parent = root;
@@ -2132,57 +2177,275 @@ export class BlueprintGenerator {
     this.storeyRoofMeshes.set(0, []);
 
     const imported = await SceneLoader.ImportMeshAsync('', '', url, this.scene, undefined, '.glb');
-    const modelGroup = new TransformNode('BlenderBuildingMeshGroup', this.scene);
+    const modelGroup = new TransformNode('ExternalBuildingMeshGroup', this.scene);
     modelGroup.parent = s0;
 
+    // Triple-AAA Automatic SketchUp / BIM Material Adaptation!
+    const adaptedMats = new Set<PBRMaterial>();
     for (const m of imported.meshes) {
       if (!m.parent) m.parent = modelGroup;
       m.receiveShadows = true;
       m.isPickable = true;
-      if (m.material instanceof PBRMaterial) {
-        sanitizeLeafMaterial(this.scene, m.material, false);
-      }
-      if (m instanceof Mesh && m.getTotalVertices() > 0) {
-        m.metadata = {
-          ...(m.metadata || {}),
-          archType: 'wall',
-          storey: 0,
-          label: m.name || displayName,
-          bakeable: true,
-        };
-        this.shadowGen.addShadowCaster(m, true);
-        this.bakeableMeshes.push(m);
+
+      if (m.material instanceof PBRMaterial && !adaptedMats.has(m.material)) {
+        adaptedMats.add(m.material);
+        const mat = m.material;
+        const mname = (mat.name || m.name || '').toLowerCase();
+        mat.maxSimultaneousLights = 5;
+
+        // SketchUp models frequently use flipped faces — double-sided shading keeps every wall & ceiling rock-solid!
+        mat.backFaceCulling = false;
+        mat.twoSidedLighting = true;
+
+        if (mname.includes('glass') || mname.includes('window') || mname.includes('glaz') || mname.includes('kinh') || mat.alpha < 0.85) {
+          // Adaptive Reflective Architectural Glass (transparent + crisp sky/HDRI reflections!)
+          mat.metallic = Math.max(mat.metallic ?? 0, 0.24);
+          mat.roughness = Math.min(mat.roughness ?? 0.05, 0.04);
+          mat.alpha = Math.max(0.22, Math.min(0.45, mat.alpha < 0.98 ? mat.alpha : 0.30));
+          mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+          mat.indexOfRefraction = 1.75;
+          mat.environmentIntensity = 3.4;
+          mat.useRadianceOverAlpha = true;
+          mat.useSpecularOverAlpha = true;
+          mat.clearCoat.isEnabled = true;
+          mat.clearCoat.intensity = 1.0;
+          mat.clearCoat.roughness = 0.02;
+          mat.backFaceCulling = false;
+          mat.disableDepthWrite = true;
+        } else if (mname.includes('mirror') || mname.includes('guong')) {
+          mat.metallic = 0.98;
+          mat.roughness = 0.03;
+          mat.environmentIntensity = 2.4;
+        } else if (
+          mname.includes('metal') ||
+          mname.includes('chrome') ||
+          mname.includes('steel') ||
+          mname.includes('inox') ||
+          mname.includes('brass') ||
+          mname.includes('gold') ||
+          mname.includes('alum') ||
+          mname.includes('iron') ||
+          mname.includes('copper')
+        ) {
+          mat.metallic = Math.max(mat.metallic ?? 0.85, 0.88);
+          mat.roughness = Math.min(mat.roughness ?? 0.35, 0.26);
+          mat.environmentIntensity = 1.5;
+        } else if (
+          mname.includes('leaf') ||
+          mname.includes('leaves') ||
+          mname.includes('foliage') ||
+          mname.includes('plant') ||
+          mname.includes('tree') ||
+          mname.includes('cay') ||
+          mname.includes('la_')
+        ) {
+          sanitizeLeafMaterial(this.scene, mat, true);
+        } else if (
+          mname.includes('wood') ||
+          mname.includes('oak') ||
+          mname.includes('parquet') ||
+          mname.includes('go_') ||
+          mname.includes('san') ||
+          mname.includes('floor') ||
+          mname.includes('marble') ||
+          mname.includes('tile') ||
+          mname.includes('stone') ||
+          mname.includes('ceramic')
+        ) {
+          mat.metallic = 0.02;
+          mat.roughness = Math.max(0.28, Math.min(0.55, mat.roughness ?? 0.42));
+          mat.clearCoat.isEnabled = true;
+          mat.clearCoat.intensity = 0.16;
+          mat.clearCoat.roughness = 0.22;
+          mat.environmentIntensity = 0.82;
+        } else {
+          // Matte zero-blowout plaster, painted walls, fabrics, upholstery, rugs, curtains!
+          sanitizeLeafMaterial(this.scene, mat, false);
+          mat.metallic = Math.min(mat.metallic ?? 0, 0.08);
+          mat.roughness = Math.max(0.76, mat.roughness ?? 0.86);
+          mat.metallicF0Factor = 0.08;
+          mat.environmentIntensity = 0.62;
+        }
       }
     }
 
-    // Center horizontally & rest bottom cleanly at Y = 0.00m
+    // Center horizontally on the vertex-weighted building core (the detailed house/apartment has 95%+ of all vertices,
+    // whereas long SketchUp street strips / boundary fences only have a few dozen vertices!) and rest cleanly at Y = 0.00m.
     modelGroup.computeWorldMatrix(true);
     const bounds = modelGroup.getHierarchyBoundingVectors(true);
     const size = bounds.max.subtract(bounds.min);
-    const cx = (bounds.min.x + bounds.max.x) * 0.5;
-    const cz = (bounds.min.z + bounds.max.z) * 0.5;
+
+    const meshSamples: Array<{ cx: number; cz: number; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; weight: number }> = [];
+    let totalWeight = 0;
+    for (const m of imported.meshes) {
+      if (!(m instanceof Mesh)) continue;
+      const verts = m.getTotalVertices();
+      if (verts < 12) continue;
+      m.computeWorldMatrix(true);
+      const bb = m.getBoundingInfo().boundingBox;
+      const ms = bb.maximumWorld.subtract(bb.minimumWorld);
+      const spanXZ = Math.max(ms.x, ms.z);
+      // Skip giant flat road/ground/backdrop planes when finding the architectural core
+      if (spanXZ > 45 && ms.y < 3.5) continue;
+      const w = Math.min(verts, 25000);
+      meshSamples.push({
+        cx: (bb.minimumWorld.x + bb.maximumWorld.x) * 0.5,
+        cz: (bb.minimumWorld.z + bb.maximumWorld.z) * 0.5,
+        minX: bb.minimumWorld.x,
+        maxX: bb.maximumWorld.x,
+        minY: bb.minimumWorld.y,
+        maxY: bb.maximumWorld.y,
+        minZ: bb.minimumWorld.z,
+        maxZ: bb.maximumWorld.z,
+        weight: w,
+      });
+      totalWeight += w;
+    }
+
+    // Weighted median X & Z (100% immune to distant stray props or 100m roads!)
+    const weightedMedian = (arr: Array<{ val: number; w: number }>, tot: number): number => {
+      arr.sort((a, b) => a.val - b.val);
+      let acc = 0;
+      const half = tot * 0.5;
+      for (const item of arr) {
+        acc += item.w;
+        if (acc >= half) return item.val;
+      }
+      return arr.length ? arr[Math.floor(arr.length / 2)].val : 0;
+    };
+
+    let cx = (bounds.min.x + bounds.max.x) * 0.5;
+    let cz = (bounds.min.z + bounds.max.z) * 0.5;
+    let coreW = Math.max(8, Math.round(size.x * 10) / 10);
+    let coreD = Math.max(8, Math.round(size.z * 10) / 10);
+    let coreH = Math.max(3.2, Math.round(size.y * 10) / 10);
+
+    if (meshSamples.length > 0 && totalWeight > 0) {
+      const medX = weightedMedian(meshSamples.map((s) => ({ val: s.cx, w: s.weight })), totalWeight);
+      const medZ = weightedMedian(meshSamples.map((s) => ({ val: s.cz, w: s.weight })), totalWeight);
+      let cMinX = Infinity, cMaxX = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity, cMinY = Infinity, cMaxY = -Infinity;
+      let clusterHits = 0;
+      for (const s of meshSamples) {
+        if (Math.hypot(s.cx - medX, s.cz - medZ) <= 22) {
+          cMinX = Math.min(cMinX, s.minX);
+          cMaxX = Math.max(cMaxX, s.maxX);
+          cMinZ = Math.min(cMinZ, s.minZ);
+          cMaxZ = Math.max(cMaxZ, s.maxZ);
+          cMinY = Math.min(cMinY, s.minY);
+          cMaxY = Math.max(cMaxY, s.maxY);
+          clusterHits++;
+        }
+      }
+      if (clusterHits > 0 && Number.isFinite(cMinX)) {
+        cx = (cMinX + cMaxX) * 0.5;
+        cz = (cMinZ + cMaxZ) * 0.5;
+        coreW = Math.max(8, Math.round((cMaxX - cMinX) * 10) / 10);
+        coreD = Math.max(8, Math.round((cMaxZ - cMinZ) * 10) / 10);
+        coreH = Math.max(3.2, Math.round((cMaxY - cMinY) * 10) / 10);
+      }
+    }
+
+    // Rest the exact model bottom at Y = 0.00m so floors & foundations sit flush on the estate lawn!
     modelGroup.position.set(-cx, -bounds.min.y, -cz);
+    modelGroup.computeWorldMatrix(true);
 
-    const wM = Math.max(8, Math.round(size.x * 10) / 10);
-    const dM = Math.max(8, Math.round(size.z * 10) / 10);
-    const hM = Math.max(3.4, Math.round(size.y * 10) / 10);
+    // Auto-classify walkable floors, ceilings & walls based on mesh name + world bounding box!
+    for (const m of imported.meshes) {
+      if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
+      m.computeWorldMatrix(true);
+      const bb = m.getBoundingInfo().boundingBox;
+      const mSize = bb.maximumWorld.subtract(bb.minimumWorld);
+      const lname = (m.name + ' ' + (m.material?.name || '')).toLowerCase();
+      let archType: string = 'wall';
+      if (lname.includes('glass') || lname.includes('window') || lname.includes('kinh')) {
+        archType = 'windowGlass';
+      } else if (
+        lname.includes('ceil') ||
+        lname.includes('roof') ||
+        lname.includes('tran') ||
+        (bb.minimumWorld.y > Math.max(2.2, coreH * 0.68) && mSize.y < 0.65)
+      ) {
+        archType = 'ceiling';
+      } else if (
+        lname.includes('floor') ||
+        lname.includes('san') ||
+        lname.includes('ground') ||
+        lname.includes('rug') ||
+        lname.includes('carpet') ||
+        (bb.maximumWorld.y < 0.45 && Math.max(mSize.x, mSize.z) > 1.2 && mSize.y < 0.45)
+      ) {
+        archType = 'floor';
+      }
 
-    // Surround imported Blender building with the Emerald Garden Lawn 2K PBR ground plane cleanly at Y = -0.02m
-    const siteW = wM + 46;
-    const siteD = dM + 46;
+      m.metadata = {
+        ...(m.metadata || {}),
+        archType,
+        storey: 0,
+        label: m.name || displayName,
+        bakeable: archType !== 'windowGlass',
+      };
+      if (archType !== 'windowGlass') {
+        this.shadowGen.addShadowCaster(m, false);
+        this.bakeableMeshes.push(m);
+      }
+      if (archType === 'ceiling') {
+        this.roofMeshes.push(m);
+        this.storeyRoofMeshes.get(0)?.push(m);
+      }
+    }
+
+    const wM = Math.min(48, coreW);
+    const dM = Math.min(48, coreD);
+    const hM = Math.min(18, coreH);
+
+    // Expansive walkable matte exterior lawn surrounding the imported building at Y = -0.06m (zero edge cutoff!)
+    const siteW = Math.max(size.x + 120, 220);
+    const siteD = Math.max(size.z + 120, 220);
     const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
-    siteBase.position.set(0, -0.17, 0);
+    siteBase.position.set(0, -0.21, 0);
     siteBase.material = this.matMgr.getMaterial('garden_lawn_pbr');
     siteBase.parent = root;
     siteBase.receiveShadows = true;
     siteBase.metadata = { archType: 'exterior', label: 'Garden Lawn PBR (2K Emerald Grass)', bakeable: false };
-    BlueprintGenerator.prepareMeshForBaking(siteBase, siteW / 2.8, siteD / 2.8);
+    BlueprintGenerator.prepareMeshForBaking(siteBase, 1, 1, 2.8);
+    siteBase.freezeWorldMatrix();
+
+    // Also add an invisible walkable base safety floor slab at Y = 0.00m inside the building footprint so player never falls through thin SKP faces!
+    const safetyFloor = MeshBuilder.CreateBox('External_Walkable_Floor_Slab', { width: wM + 8, height: 0.04, depth: dM + 8 }, this.scene);
+    safetyFloor.position.set(0, -0.01, 0);
+    safetyFloor.parent = s0;
+    safetyFloor.isVisible = false;
+    safetyFloor.isPickable = false;
+    safetyFloor.metadata = { archType: 'floor', storey: 0, label: 'Walkable Base Floor' };
+
+    const isDemoHouse = presetId === 'skp-demo-house-01';
+    const isApartment = presetId === 'skp-apartment-01';
+    const tourStops: BlueprintDesign['tourStops'] = isDemoHouse
+      ? [
+          { name: 'Front Hero Elevation', storey: 0, pos: [-wM * 0.52, 2.4, dM * 0.62], look: [0, 2.4, 0] },
+          { name: 'Courtyard & Terrace', storey: 0, pos: [wM * 0.38, 1.85, dM * 0.48], look: [-wM * 0.12, 2.0, -dM * 0.1] },
+          { name: 'Rear Garden View', storey: 0, pos: [wM * 0.55, 2.6, -dM * 0.58], look: [0, 2.2, 0] },
+          { name: 'Estate Aerial View', storey: 0, pos: [-wM * 0.68, 9.5, dM * 0.72], look: [0, 1.5, 0] },
+        ]
+      : isApartment
+      ? [
+          { name: 'Kitchen & Living Hero', storey: 0, pos: [wM * 0.16, 1.62, dM * 0.08], look: [wM * 0.34, 1.35, -dM * 0.25] },
+          { name: 'Apartment Center', storey: 0, pos: [0, 1.62, dM * 0.22], look: [0, 1.35, -dM * 0.22] },
+          { name: 'West Rooms View', storey: 0, pos: [-wM * 0.26, 1.62, 0.4], look: [wM * 0.18, 1.35, -0.3] },
+          { name: 'Cutaway Plan View', storey: 0, pos: [wM * 0.52, 8.2, dM * 0.68], look: [0, 0.8, 0] },
+        ]
+      : [
+          { name: 'Hero Exterior View', storey: 0, pos: [wM * 0.65, 2.6, dM * 0.72], look: [0, hM * 0.38, 0] },
+          { name: 'Interior Center', storey: 0, pos: [0, 1.62, dM * 0.22], look: [0, 1.35, -dM * 0.22] },
+          { name: 'West Angle', storey: 0, pos: [-wM * 0.45, 2.1, dM * 0.42], look: [0, 1.5, 0] },
+          { name: 'Aerial Overview', storey: 0, pos: [wM * 0.7, Math.max(7.5, hM * 1.4), dM * 0.75], look: [0, 1.2, 0] },
+        ];
 
     const syntheticDesign: BlueprintDesign = {
-      id: `blender-${Date.now()}`,
-      name: `${displayName} (Blender Live Sync)`,
+      id: presetId || `external-${Date.now()}`,
+      name: displayName,
       category: 'residential',
-      subtitle: `Blender PBR Building • ${wM}m × ${dM}m × ${hM}m`,
+      subtitle: `SketchUp AAA PBR Showcase • ${wM}m × ${dM}m × ${hM}m`,
       totalAreaSqm: Math.round(wM * dM),
       widthM: wM,
       depthM: dM,
@@ -2191,7 +2454,7 @@ export class BlueprintGenerator {
       hasPool: false,
       rooms: [
         {
-          id: 'blender-main',
+          id: 'ext-main',
           name: displayName,
           storey: 0,
           x: 0,
@@ -2203,11 +2466,7 @@ export class BlueprintGenerator {
         },
       ],
       walls: [],
-      tourStops: [
-        { name: 'Exterior Hero View', storey: 0, pos: [wM * 0.72, 2.1, dM * 0.78], look: [0, hM * 0.35, 0] },
-        { name: 'Center Interior', storey: 0, pos: [0, 1.65, dM * 0.25], look: [0, 1.5, -dM * 0.2] },
-        { name: 'Opposite Facade', storey: 0, pos: [-wM * 0.72, 2.1, -dM * 0.75], look: [0, hM * 0.35, 0] },
-      ],
+      tourStops,
     };
     this.activeDesign = syntheticDesign;
 

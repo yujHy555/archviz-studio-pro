@@ -37,6 +37,8 @@ export interface ModelLibraryItem {
   fileName: string;
   thumb: string;
   defaultScale?: number;
+  skpPath?: string;
+  pluginExtension?: string;
 }
 
 export interface PlacedFurnitureItem {
@@ -666,7 +668,7 @@ export class AssetMaterialManager {
 
     const p = (async () => {
       try {
-        const pluginExt = spec.fileName.startsWith('blob:') ? '.gltf' : undefined;
+        const pluginExt = spec.pluginExtension || (spec.fileName.startsWith('blob:') ? '.glb' : undefined);
         const container = await SceneLoader.LoadAssetContainerAsync(
           spec.rootUrl,
           spec.fileName,
@@ -1694,7 +1696,7 @@ export class AssetMaterialManager {
   }
 
   public registerLocalCustomModels(
-    entries: Array<{ id: string; name: string; rootUrl: string; fileName: string }>
+    entries: Array<{ id: string; name: string; rootUrl: string; fileName: string; skpPath?: string }>
   ): number {
     let added = 0;
     for (const e of entries) {
@@ -1707,21 +1709,32 @@ export class AssetMaterialManager {
         fileName: e.fileName,
         thumb: '/assets/textures/arch_concrete/diffuse.jpg',
         defaultScale: 1.0,
+        skpPath: e.skpPath,
       });
       added++;
     }
     return added;
   }
 
-  public registerRemoteBlenderModel(url: string, name: string): ModelLibraryItem {
-    const id = `blender_${Date.now()}`;
+  public registerRemoteBlenderModel(
+    url: string,
+    name: string,
+    category = 'Imported',
+    badge = 'Blender'
+  ): ModelLibraryItem {
     const lastSlash = url.lastIndexOf('/');
     const rootUrl = lastSlash >= 0 ? url.slice(0, lastSlash + 1) : '/';
-    const fileName = lastSlash >= 0 ? url.slice(lastSlash + 1) : url;
+    const fileName = decodeURIComponent(lastSlash >= 0 ? url.slice(lastSlash + 1) : url);
+    const existing = this.models.find((m) => m.rootUrl === rootUrl && m.fileName === fileName);
+    if (existing) {
+      existing.skpPath = undefined;
+      return existing;
+    }
+    const id = `lib_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const item: ModelLibraryItem = {
       id,
-      name: `${name} (Blender)`,
-      category: 'Living',
+      name: badge ? `${name} (${badge})` : name,
+      category,
       rootUrl,
       fileName,
       thumb: '/assets/textures/arch_concrete/diffuse.jpg',
@@ -1861,8 +1874,8 @@ export class AssetMaterialManager {
     } else if (blueprintId === 'steyn-4bed-double-storey') {
       const y1 = storeyHeightM + 0.09;
       list.push(
-        // Ground Floor — Spacious 22m × 15.6m open plan with wide circulation around stairwell (x=1.4..3.2, z=-0.6..4.4)!
-        { id: 'aaa_oled_wall_tv', pos: [-3.4, 0.09, -1.42], rot: 0, scale: 0.96, s: 0 },
+        // Ground Floor — Spacious 22m × 15.6m open plan with OLED TV centered cleanly on solid feature wall (100% clear of Door 1!)
+        { id: 'aaa_oled_wall_tv', pos: [-1.1, 0.09, -1.25], rot: 0, scale: 0.96, s: 0 },
         { id: 'sofa_02', pos: [-4.4, 0.09, 3.2], rot: Math.PI, scale: 1.0, s: 0 },
         { id: 'modern_coffee_table_01', pos: [-4.4, 0.09, 1.75], rot: 0, scale: 1.0, s: 0, tag: 'ds_coffee' },
         { id: 'classic_laptop', pos: [-4.4, 0.5, 1.75], rot: 0.3, scale: 1.0, s: 0, onTopOf: 'ds_coffee', dx: 0.14, dz: 0.0 },

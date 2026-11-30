@@ -55,7 +55,7 @@ interface ArchvizDesktopBridge {
   notifyStudioReady?: () => void;
   getGpuInfo?: () => Promise<{ ok: boolean; bridgeUrl?: string }>;
   openCustomModelsFolder?: () => Promise<boolean>;
-  listCustomModels?: () => Promise<Array<{ id: string; name: string; rootUrl: string; fileName: string }>>;
+  listCustomModels?: () => Promise<Array<{ id: string; name: string; rootUrl: string; fileName: string; skpPath?: string }>>;
   saveProjectFile?: (opts: {
     json: string;
     suggestedName: string;
@@ -68,6 +68,11 @@ interface ArchvizDesktopBridge {
     filters?: Array<{ name: string; extensions: string[] }>;
   }) => Promise<{ canceled: boolean; filePath?: string }>;
   revealInExplorer?: (filePath: string) => Promise<boolean>;
+  getPathForFile?: (file: File) => string;
+  importSketchupFile?: (
+    skpPath: string,
+    mode?: 'building' | 'mesh' | 'library'
+  ) => Promise<{ ok: boolean; glbUrl?: string; rootUrl?: string; fileName?: string; name?: string; sizeBytes?: number; error?: string }>;
   onMenuAction?: (cb: (action: string) => void) => void;
 }
 
@@ -723,7 +728,7 @@ class ArchvizStudioProApp {
         this.toast(
           files.length > 0
             ? `📂 Found ${files.length} custom 3D model(s) in Documents/Archviz Studio Pro/Custom Models`
-            : 'Drop any .GLB/.GLTF/.OBJ models into Documents/Archviz Studio Pro/Custom Models & click ↻'
+            : 'Drop any .SKP/.GLB/.GLTF/.OBJ models into Documents/Archviz Studio Pro/Custom Models & click ↻'
         );
       }
     } catch {
@@ -779,7 +784,7 @@ class ArchvizStudioProApp {
 
     this.closeNewPlotDialog();
     this.activeProjectFilePath = null;
-    ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) =>
+    ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4', 'btnLoadApartment', 'btnLoadDemoHouse'].forEach((id) =>
       document.getElementById(id)?.classList.remove('active')
     );
 
@@ -1300,10 +1305,20 @@ class ArchvizStudioProApp {
     }
   }
 
-  private async loadBlenderBuildingFromUrl(url: string, displayName: string): Promise<void> {
+  private async loadBlenderBuildingFromUrl(
+    url: string,
+    displayName: string,
+    presetId?: string
+  ): Promise<void> {
+    // Bump loadGeneration immediately so any in-flight default blueprint furniture/IES spawning cancels cleanly!
+    const gen = ++this.loadGeneration;
     this.clearSelection();
     this.surfacePlacer.cancel();
     this.updatePlacementHud(null);
+    if (this.charController.active) {
+      this.charController.deactivate();
+      this.usePlayerInTour = false;
+    }
     this.matMgr.clearPlacedFurniture();
     this.iesSystem.clear();
     this.foliageSystem.clear();
@@ -1312,10 +1327,15 @@ class ArchvizStudioProApp {
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
 
-    this.setScenePreloader(30, `Importing "${displayName}"`, 'Receiving building geometry & PBR materials from Blender...');
-    this.toast(`Receiving Building "${displayName}" from Blender with all PBR materials...`);
+    this.setScenePreloader(
+      28,
+      `Loading "${displayName}"`,
+      'Adapting SketchUp / Blender PBR materials, reflections & collision surfaces...'
+    );
+    this.toast(`Loading "${displayName}" with Triple-AAA PBR materials...`);
     try {
-      const res = await this.bpGen.loadExternalBuildingGlb(url, displayName);
+      const res = await this.bpGen.loadExternalBuildingGlb(url, displayName, presetId);
+      if (gen !== this.loadGeneration) return;
       this.activeResult = res;
       this.activeDesign = res.blueprint;
       this.activeStorey = 'all';
@@ -1326,6 +1346,12 @@ class ArchvizStudioProApp {
       }
       this.syncInteriorFloorShadows();
       this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
+
+      // Sync player controller & elevator bounds for seamless 3rd-person walkthrough inside SketchUp/GLB scenes!
+      this.charController.setSiteBounds(res.blueprint.widthM, res.blueprint.depthM);
+      this.charController.setStairZones(res.stairZones);
+      this.charController.setPoolWaterBounds(res.poolWaterBounds);
+      this.elevatorCtrl.setRig(res.interactiveElevator);
 
       const sub = document.getElementById('projectSubtitle');
       if (sub) sub.textContent = `Project: ${res.blueprint.name} • ${res.blueprint.subtitle}`;
@@ -1339,23 +1365,124 @@ class ArchvizStudioProApp {
       this.syncBlueprintOverlayCanvas();
       this.setSplitView(false);
       this.switchToOrbit();
-      this.frameSelectionOrScene();
+      // Hero framing centered right on the building core (avoids distant roads zooming camera way out!)
+      const coreSpan = Math.max(res.blueprint.widthM, res.blueprint.depthM);
+      this.orbitCam.setTarget(new Vector3(0, Math.min(2.4, res.blueprint.storeyHeightM * 0.55), 0));
+      this.orbitCam.alpha = presetId === 'skp-demo-house-01' ? -Math.PI * 0.78 : -Math.PI * 0.34;
+      this.orbitCam.beta = presetId === 'skp-demo-house-01' ? Math.PI * 0.42 : presetId === 'skp-apartment-01' ? Math.PI * 0.31 : Math.PI * 0.37;
+      this.orbitCam.radius = presetId === 'skp-demo-house-01' ? 28 : Math.max(12, Math.min(34, coreSpan * 0.92));
+      this.orbitCam.upperRadiusLimit = Math.max(120, coreSpan * 3.5);
 
-      this.setScenePreloader(85, `Finalizing "${displayName}"`, 'Compiling PBR materials & real-time shadows on GPU...');
+      this.setScenePreloader(85, `Finalizing "${displayName}"`, 'Compiling Triple-AAA PBR materials & real-time shadows on GPU...');
       await this.waitForGpuSceneReady();
       this.recordUndoState();
-      this.toast(`🏠 Imported Building "${displayName}" from Blender with all PBR materials in place!`);
+      this.toast(`🏠 Loaded "${displayName}" with Triple-AAA PBR materials & walkthrough collision ready!`);
     } finally {
       this.hideScenePreloader();
     }
   }
 
-  private async importBlenderMeshFromUrl(url: string, displayName: string): Promise<void> {
-    const libItem = this.matMgr.registerRemoteBlenderModel(url, displayName);
+  private async importBlenderMeshFromUrl(
+    url: string,
+    displayName: string,
+    badge = 'Blender',
+    autoStartPlacement = true
+  ): Promise<void> {
+    const libItem = this.matMgr.registerRemoteBlenderModel(url, displayName, 'Imported', badge);
     this.renderModelLibraryUI();
     this.activateLeftTab('models');
-    await this.beginInteractivePlacement('model', libItem.id, libItem.name);
-    this.toast(`🪑 Received "${displayName}" from Blender — move mouse onto any 3D surface & click to place! ([R] Rotate • [Esc] Cancel)`);
+    if (autoStartPlacement) {
+      await this.beginInteractivePlacement('model', libItem.id, libItem.name);
+      this.toast(`🪑 Added "${libItem.name}" to Model Library — click any 3D surface to place! ([R] Rotate • [Esc] Cancel)`);
+    } else {
+      this.toast(`📦 Added "${libItem.name}" to your Model Library (Imported) — drag or click to place anytime!`);
+    }
+  }
+
+  /**
+   * If a Model Library item is a raw SketchUp (.skp) sitting in Custom Models/,
+   * transparently convert & cache it into a Triple-AAA .glb in Custom Models/ on first use.
+   */
+  private async ensureLibraryModelReady(modelId: string): Promise<boolean> {
+    const item = this.matMgr.models.find((m) => m.id === modelId);
+    if (!item) return false;
+    if (!item.fileName.toLowerCase().endsWith('.skp') && !item.skpPath) return true;
+
+    const desk = this.getDesktopBridge();
+    if (!desk?.importSketchupFile || !item.skpPath) {
+      this.toast('Converting .SKP library assets requires the Standalone Desktop Edition.');
+      return false;
+    }
+
+    this.setScenePreloader(
+      24,
+      `Preparing SketchUp Library Asset "${item.name}"`,
+      'Converting .SKP geometry & adapting Triple-AAA PBR materials (cached for instant reuse)...'
+    );
+    try {
+      const conv = await desk.importSketchupFile(item.skpPath, 'library');
+      if (!conv.ok || !conv.glbUrl) {
+        this.toast(`SketchUp Library Conversion Error: ${conv.error || 'Failed'}`);
+        return false;
+      }
+      item.rootUrl = conv.rootUrl || '/assets/custom_models/';
+      item.fileName = conv.fileName || decodeURIComponent(conv.glbUrl.split('/').pop() || '');
+      item.skpPath = undefined;
+      this.renderModelLibraryUI();
+      return true;
+    } catch (err: any) {
+      this.toast(`SketchUp Library Conversion Error: ${err?.message || 'Failed'}`);
+      return false;
+    } finally {
+      this.hideScenePreloader();
+    }
+  }
+
+  private async addModelFileToLibrary(file: File, autoStartPlacement = false): Promise<void> {
+    const lower = file.name.toLowerCase();
+    const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Custom Model';
+
+    if (lower.endsWith('.skp')) {
+      const desk = this.getDesktopBridge();
+      if (!desk?.importSketchupFile) {
+        this.toast('Adding .SKP files to the Model Library requires the Standalone Desktop Edition.');
+        return;
+      }
+      const skpPath = desk.getPathForFile?.(file) || '';
+      this.setScenePreloader(
+        18,
+        `Adding SketchUp "${baseName}" to Library`,
+        'Converting .SKP & saving Triple-AAA PBR asset to Custom Models Library...'
+      );
+      try {
+        const conv = await desk.importSketchupFile(skpPath, 'library');
+        this.hideScenePreloader();
+        if (!conv.ok || !conv.glbUrl) {
+          this.toast(`SketchUp Library Import Error: ${conv.error || 'Conversion failed'}`);
+          return;
+        }
+        await this.importBlenderMeshFromUrl(conv.glbUrl, conv.name || baseName, 'SketchUp', autoStartPlacement);
+      } catch (err: any) {
+        this.hideScenePreloader();
+        this.toast(`SketchUp Library Import Error: ${err?.message || 'Conversion failed'}`);
+      }
+      return;
+    }
+
+    // Standard .GLB / .GLTF / .OBJ direct add to Model Library
+    const blobUrl = URL.createObjectURL(file);
+    const ext = lower.endsWith('.obj') ? '.obj' : lower.endsWith('.gltf') ? '.gltf' : '.glb';
+    const item = this.matMgr.registerRemoteBlenderModel(blobUrl, baseName, 'Imported', ext.slice(1).toUpperCase());
+    item.rootUrl = '';
+    item.fileName = blobUrl;
+    item.pluginExtension = ext;
+    this.renderModelLibraryUI();
+    this.activateLeftTab('models');
+    if (autoStartPlacement) {
+      await this.beginInteractivePlacement('model', item.id, item.name);
+    } else {
+      this.toast(`📦 Added "${item.name}" to your Model Library (Imported) — drag or click to place!`);
+    }
   }
 
   // ==================== REAL-TIME INTERIOR FLOOR SHADOW SYNC ====================
@@ -1411,6 +1538,10 @@ class ArchvizStudioProApp {
     onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
   ): Promise<void> {
     this.clearSelection();
+    if (kind === 'model') {
+      const ready = await this.ensureLibraryModelReady(id);
+      if (!ready) return;
+    }
     if (this.splitPct > 65) this.setSplitView(false);
     this.updatePlacementHud(`Loading <strong>${name}</strong> preview...`);
     await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
@@ -3030,6 +3161,8 @@ class ArchvizStudioProApp {
         this.recordUndoState();
         this.toast(`Applied PBR "${payload.name}" → ${pick.pickedMesh.metadata?.label || pick.pickedMesh.name}`);
       } else if (payload.type === 'model') {
+        const ready = await this.ensureLibraryModelReady(payload.id);
+        if (!ready) return;
         const pt = pick.pickedPoint.clone();
         if (this.snapEnabled) {
           pt.x = Math.round(pt.x / this.snapGridM) * this.snapGridM;
@@ -3782,9 +3915,9 @@ class ArchvizStudioProApp {
       });
     });
 
-    // 3 Architectural Project Presets (3-Bed, 4-Bed Double-Storey, Corporate 4-Storey)
+    // 5 Architectural Project Presets (3-Bed, 4-Bed Double-Storey, Corporate 4-Storey, Apartment, Demo House)
     const setProjChip = (activeId: string) => {
-      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) => {
+      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4', 'btnLoadApartment', 'btnLoadDemoHouse'].forEach((id) => {
         document.getElementById(id)?.classList.toggle('active', id === activeId);
       });
     };
@@ -3799,6 +3932,22 @@ class ArchvizStudioProApp {
     document.getElementById('btnLoadCorp4')?.addEventListener('click', () => {
       setProjChip('btnLoadCorp4');
       void this.loadBlueprint(CORPORATE_4STOREY_TOWER_BLUEPRINT, true);
+    });
+    document.getElementById('btnLoadApartment')?.addEventListener('click', () => {
+      setProjChip('btnLoadApartment');
+      void this.loadBlenderBuildingFromUrl(
+        '/assets/buildings/apartment/apartment.glb',
+        'Apartment — SketchUp AAA Interior',
+        'skp-apartment-01'
+      );
+    });
+    document.getElementById('btnLoadDemoHouse')?.addEventListener('click', () => {
+      setProjChip('btnLoadDemoHouse');
+      void this.loadBlenderBuildingFromUrl(
+        '/assets/buildings/demo_house/demo_house.glb',
+        'Demo House — SketchUp AAA Villa',
+        'skp-demo-house-01'
+      );
     });
 
     // Exploded Axonometric Storey Button
@@ -3825,13 +3974,45 @@ class ArchvizStudioProApp {
       dxfInput.value = '';
     });
 
-    // Offline / Direct Blender Full Building .GLB Import (works on Vercel & localhost!)
+    // Direct Full Building Import (.GLB, .GLTF, or native SketchUp .SKP → Triple-AAA PBR!)
     const buildingGlbInput = document.getElementById('buildingGlbUploadInput') as HTMLInputElement | null;
     buildingGlbInput?.addEventListener('change', async () => {
       const f = buildingGlbInput.files?.[0];
       if (!f) return;
+      const lower = f.name.toLowerCase();
+      if (lower.endsWith('.skp')) {
+        const desk = this.getDesktopBridge();
+        if (!desk?.importSketchupFile) {
+          this.toast('Direct .SKP import requires the Standalone Desktop Edition of Archviz Studio Pro.');
+          buildingGlbInput.value = '';
+          return;
+        }
+        const skpPath = desk.getPathForFile?.(f) || '';
+        this.setScenePreloader(
+          16,
+          `Converting SketchUp "${f.name}"`,
+          'Decoding native .SKP geometry, relinking textures & adapting Triple-AAA PBR shaders...'
+        );
+        try {
+          const conv = await desk.importSketchupFile(skpPath, 'building');
+          if (!conv.ok || !conv.glbUrl) {
+            this.hideScenePreloader();
+            this.toast(`SketchUp (.SKP) Import Error: ${conv.error || 'Conversion failed'}`);
+          } else {
+            setProjChip('');
+            await this.loadBlenderBuildingFromUrl(conv.glbUrl, conv.name || f.name.replace(/\.skp$/i, ''));
+          }
+        } catch (err: any) {
+          this.hideScenePreloader();
+          this.toast(`SketchUp (.SKP) Import Error: ${err?.message || 'Conversion failed'}`);
+        }
+        buildingGlbInput.value = '';
+        return;
+      }
+
       const objUrl = URL.createObjectURL(f);
       try {
+        setProjChip('');
         await this.loadBlenderBuildingFromUrl(objUrl, f.name.replace(/\.[^.]+$/, ''));
       } catch (err: any) {
         this.toast(`Building GLB Import Error: ${err?.message || 'Invalid GLB file'}`);
@@ -3845,6 +4026,12 @@ class ArchvizStudioProApp {
     customInput.addEventListener('change', async () => {
       const f = customInput.files?.[0];
       if (!f) return;
+      if (f.name.toLowerCase().endsWith('.skp')) {
+        await this.addModelFileToLibrary(f, true);
+        customInput.value = '';
+        return;
+      }
+
       try {
         const s = this.activeStorey === 'all' ? 0 : this.activeStorey;
         const placed = await this.matMgr.importCustomModelFile(
@@ -3864,9 +4051,20 @@ class ArchvizStudioProApp {
         this.recordUndoState();
         this.toast(`Imported "${f.name}" onto Level ${s}`);
       } catch {
-        this.toast(`Could not import ${f.name} — export as .GLB or .OBJ.`);
+        this.toast(`Could not import ${f.name} — export as .GLB, .OBJ, or .SKP.`);
       }
       customInput.value = '';
+    });
+
+    // Dedicated "+ Add .SKP / .GLB to Library" buttons in BOTH Left Dock & Split-Pane Model Library!
+    ['libraryAddModelInput', 'cadLibraryAddModelInput'].forEach((inputId) => {
+      const inp = document.getElementById(inputId) as HTMLInputElement | null;
+      inp?.addEventListener('change', async () => {
+        const f = inp.files?.[0];
+        if (!f) return;
+        await this.addModelFileToLibrary(f, false);
+        inp.value = '';
+      });
     });
 
     // Transform Gizmo & Snap

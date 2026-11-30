@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, shell, ipcMain, dialog, session } = require('e
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 
 // ==================== HIGH-FIDELITY DEDICATED GPU FLAGS ====================
 // Force discrete NVIDIA/AMD GPU, native Direct3D11 hardware ANGLE, WebGL2 & 4GB V8 heap
@@ -76,6 +77,30 @@ function resolveProjectsDir() {
   const dir = path.join(app.getPath('documents'), 'Archviz Studio Pro', 'Projects');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+function resolveSkpToolsDir() {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'skp_tools');
+  }
+  return path.join(__dirname, 'tools');
+}
+
+function findBlenderExecutable() {
+  const candidates = [
+    process.env.BLENDER_EXE,
+    'C:\\Program Files\\Blender Foundation\\Blender 5.0\\blender.exe',
+    'C:\\Program Files\\Blender Foundation\\Blender 4.4\\blender.exe',
+    'C:\\Program Files\\Blender Foundation\\Blender 4.3\\blender.exe',
+    'C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe',
+    'C:\\Program Files\\Blender Foundation\\Blender 4.1\\blender.exe',
+    'C:\\Program Files\\Blender Foundation\\Blender 4.0\\blender.exe',
+    'C:\\Program Files\\Blender Foundation\\Blender 3.6\\blender.exe',
+  ].filter(Boolean);
+  for (const exe of candidates) {
+    if (fs.existsSync(exe)) return exe;
+  }
+  return 'blender';
 }
 
 /**
@@ -534,6 +559,14 @@ ipcMain.handle('archviz:list-custom-models', () => {
   const out = [];
   try {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const existingGlbBases = new Set();
+    for (const ent of entries) {
+      if (!ent.isFile()) continue;
+      const ext = path.extname(ent.name).toLowerCase();
+      if (ext === '.glb' || ext === '.gltf') {
+        existingGlbBases.add(ent.name.slice(0, -ext.length).toLowerCase());
+      }
+    }
     for (const ent of entries) {
       if (!ent.isFile()) continue;
       const ext = path.extname(ent.name).toLowerCase();
@@ -544,6 +577,17 @@ ipcMain.handle('archviz:list-custom-models', () => {
           name: base.replace(/[_-]+/g, ' '),
           rootUrl: '/assets/custom_models/',
           fileName: ent.name,
+        });
+      } else if (ext === '.skp') {
+        const base = ent.name.slice(0, -ext.length);
+        // If already converted into a .glb in Custom Models, avoid listing a duplicate raw .skp entry
+        if (existingGlbBases.has(base.toLowerCase())) continue;
+        out.push({
+          id: `local_skp_${base.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+          name: `${base.replace(/[_-]+/g, ' ')} (SketchUp)`,
+          rootUrl: '/assets/custom_models/',
+          fileName: ent.name,
+          skpPath: path.join(dir, ent.name),
         });
       }
     }
@@ -607,6 +651,92 @@ ipcMain.handle('archviz:reveal-file', (_ev, filePath) => {
     return true;
   }
   return false;
+});
+
+ipcMain.handle('archviz:import-skp', async (_ev, opts = {}) => {
+  try {
+    let skpPath = typeof opts?.skpPath === 'string' ? opts.skpPath : '';
+    const mode = opts?.mode === 'mesh' || opts?.mode === 'library' ? opts.mode : 'building';
+
+    if (!skpPath || !fs.existsSync(skpPath)) {
+      const picked = await dialog.showOpenDialog(mainWindow, {
+        title: 'Import SketchUp (.SKP) File',
+        properties: ['openFile'],
+        filters: [{ name: 'SketchUp Model', extensions: ['skp'] }],
+      });
+      if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+        return { ok: false, error: 'Canceled' };
+      }
+      skpPath = picked.filePaths[0];
+    }
+
+    const toolsDir = resolveSkpToolsDir();
+    const scriptPath = path.join(toolsDir, 'skp_to_aaa_glb.py');
+    if (!fs.existsSync(scriptPath)) {
+      return { ok: false, error: `SketchUp converter script missing at ${scriptPath}` };
+    }
+
+    const blenderExe = findBlenderExecutable();
+    const rawBase = path.basename(skpPath, path.extname(skpPath));
+    const safeName = rawBase.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'SketchUp_Model';
+    const persistInLibrary = mode === 'library' || mode === 'mesh';
+    const outDir = persistInLibrary ? resolveCustomModelsDir() : resolveBlenderImportDir();
+    const fileName = persistInLibrary ? `${safeName}.glb` : `${Date.now()}_${safeName}.glb`;
+    const outGlbPath = path.join(outDir, fileName);
+    const glbUrl = persistInLibrary
+      ? `/assets/custom_models/${encodeURIComponent(fileName)}`
+      : `/assets/blender_imports/${fileName}`;
+
+    const maxTex = persistInLibrary ? '1024' : '1024';
+    const maxTris = persistInLibrary ? '85000' : '180000';
+
+    await new Promise((resolve, reject) => {
+      const proc = spawn(
+        blenderExe,
+        ['--background', '--python', scriptPath, '--', skpPath, outGlbPath, maxTex, maxTris],
+        {
+          cwd: toolsDir,
+          windowsHide: true,
+        }
+      );
+
+      let stderrTail = '';
+      let stdoutTail = '';
+      proc.stdout?.on('data', (d) => {
+        stdoutTail = (stdoutTail + d.toString()).slice(-4000);
+      });
+      proc.stderr?.on('data', (d) => {
+        stderrTail = (stderrTail + d.toString()).slice(-4000);
+      });
+      proc.on('error', (err) => {
+        reject(new Error(`Blender could not be started (${blenderExe}): ${err.message}`));
+      });
+      proc.on('close', (code) => {
+        if (code === 0 && fs.existsSync(outGlbPath)) {
+          resolve();
+        } else {
+          reject(
+            new Error(
+              `SketchUp conversion failed (exit ${code}). ${stderrTail.slice(-400) || stdoutTail.slice(-400)}`
+            )
+          );
+        }
+      });
+    });
+
+    const stat = fs.statSync(outGlbPath);
+    return {
+      ok: true,
+      glbUrl,
+      fileName,
+      rootUrl: persistInLibrary ? '/assets/custom_models/' : '/assets/blender_imports/',
+      name: rawBase.replace(/[_-]+/g, ' ').trim() || 'SketchUp Model',
+      sizeBytes: stat.size,
+    };
+  } catch (err) {
+    console.error('[Archviz Desktop] SKP import failed:', err);
+    return { ok: false, error: String(err?.message || err) };
+  }
 });
 
 // Single-instance lock so double-clicking the desktop icon focuses the running studio
