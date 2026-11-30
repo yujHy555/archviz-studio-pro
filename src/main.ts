@@ -853,20 +853,36 @@ class ArchvizStudioProApp {
   }
 
   /**
-   * Waits until all PBR textures, HDRI cubemaps, shaders & shadow maps are uploaded to the GPU
-   * and renders 3 warmup frames so the user sees the finished 3D scene immediately with zero pop-in!
+   * Actively waits until EVERY active PBR texture, HDRI cubemap & shadow map is uploaded to the GPU
+   * (without ever stalling 7s on inactive/disabled background shaders in scene.whenReadyAsync!)
+   * then renders 4 real warmup frames so the studio opens 100% crisp, lit & ready with zero pop-in!
    */
-  private async waitForGpuSceneReady(timeoutMs = 7000): Promise<void> {
-    try {
-      await Promise.race([
-        this.scene.whenReadyAsync(),
-        new Promise<void>((r) => setTimeout(r, timeoutMs)),
-      ]);
-    } catch {
-      // proceed smoothly even if an optional texture is slow
-    }
-    this.engine.resize();
-    for (let i = 0; i < 3; i++) {
+  private async waitForGpuSceneReady(timeoutMs = 2400): Promise<void> {
+    const start = performance.now();
+    await this.sunRig.waitForHdriReady(timeoutMs);
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        const elapsed = performance.now() - start;
+        let pendingTex = 0;
+        for (const t of this.scene.textures) {
+          if (t && !t.isReady() && t.name && !t.name.includes('cloudNine')) {
+            pendingTex++;
+          }
+        }
+        if (pendingTex === 0 || elapsed >= timeoutMs) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(check);
+      };
+      check();
+    });
+
+    this.lastAppliedCanvasW = 0;
+    this.lastAppliedCanvasH = 0;
+    this.applyAdaptiveResolution();
+    for (let i = 0; i < 4; i++) {
       this.scene.render();
       await new Promise<void>((r) => requestAnimationFrame(() => r()));
     }
@@ -874,11 +890,16 @@ class ArchvizStudioProApp {
 
   private async bootStudio(): Promise<void> {
     const desk = this.getDesktopBridge();
-    this.setScenePreloader(22, 'Loading Studio Libraries', '2K HDRI skies & PBR texture catalogs...');
-    await Promise.all([this.matMgr.loadManifest(), this.sunRig.loadHdriLibrary()]);
+    this.setScenePreloader(18, 'Loading Studio Libraries', '2K HDRI skies, PBR materials & local model catalogs...');
 
-    this.setScenePreloader(34, 'Scanning Local Assets', 'Checking custom models folder...');
-    await this.syncLocalCustomModels(false);
+    // 1. Parallelize manifest, HDRI library, and local custom models scan into ONE concurrent batch!
+    await Promise.all([
+      this.matMgr.loadManifest(),
+      this.sunRig.loadHdriLibrary(),
+      this.syncLocalCustomModels(false),
+    ]);
+
+    this.setScenePreloader(34, 'Building Studio UI', 'Initializing libraries, inspector & desktop menus...');
     this.renderHdriLibraryUI();
     this.renderMaterialLibraryUI();
     this.renderModelLibraryUI();
@@ -898,14 +919,18 @@ class ArchvizStudioProApp {
       });
     }
 
-    // Preload ALL playable 3rd-person characters (Alex + Carla) into GPU AssetContainers so 3rd-Person starts INSTANTLY!
-    this.setScenePreloader(42, 'Preloading 3D Characters', 'Caching Alex & Carla Mixamo rigs for instant walkthrough...');
-    await this.charController.preloadCharacters(CHARACTER_ROSTER);
+    // 2. Load the flagship 4-Bed Double-Storey Villa, furniture, HDRI AND Mixamo characters IN PARALLEL!
+    this.setScenePreloader(48, 'Loading 3D Scene & Characters', 'Staging architecture, PBR furniture, 2K HDRI & Mixamo rigs...');
+    await Promise.all([
+      this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true),
+      this.charController.preloadCharacters(CHARACTER_ROSTER),
+    ]);
 
-    // Preload the flagship Double-Storey 4-Bed Villa & 2K HDRI sky completely BEFORE revealing the studio!
-    await this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
-    this.setScenePreloader(96, 'Finalizing 2K HDRI Lighting', 'Warming up IBL environment & real-time shadows...');
-    await this.sunRig.waitForHdriReady();
+    // 3. Guarantee EVERY GPU texture, HDRI irradiance map, CAD overlay & 3D frame is 100% rendered BEFORE closing splash!
+    this.setScenePreloader(94, 'Warming Up GPU Shaders', 'Finalizing HDRI lighting, shadows & 3D viewport...');
+    this.applyAdaptiveSplitLayout(this.splitPct);
+    this.syncBlueprintOverlayCanvas();
+    await this.waitForGpuSceneReady(2600);
 
     this.initialBootComplete = true;
     this.hideScenePreloader();

@@ -502,10 +502,10 @@ async function createMainWindow() {
 
   buildAppMenu();
 
-  // Keep splash screen open until the renderer finishes preloading the default 3D scene & notifies studio-ready!
+  // Keep splash screen open until the renderer finishes preloading ALL assets, textures, HDRI & warmup frames!
   revealFallbackTimer = setTimeout(() => {
     revealMainStudioWindow();
-  }, 22000);
+  }, 45000);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
