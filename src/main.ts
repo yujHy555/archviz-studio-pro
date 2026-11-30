@@ -104,6 +104,10 @@ class ArchvizStudioProApp {
   private bpOverlay: BlueprintOverlayRenderer;
   private navGizmo: BlenderNavGizmo;
   private surfacePlacer: InteractiveSurfacePlacer;
+  private lastPlacementHudHtml: string | null = null;
+  private placementHoverRaf = 0;
+  private pendingHoverPick: { x: number; y: number; shift: boolean; mode: 'place' | 'drag' } | null = null;
+  private lastHoverPickPos = { x: -999, y: -999 };
   private cubeGrid: CubeGridTool;
   private tourMinimap: TourMinimap;
   private charSelector!: CharacterSelectorPanel;
@@ -224,6 +228,8 @@ class ArchvizStudioProApp {
     (window as unknown as Record<string, unknown>).__archvizBackend = this.graphicsBackend;
     // High-FPS optimization: skip per-pixel pointer-move scene raypicking when not dragging!
     this.scene.skipPointerMovePicking = true;
+    this.scene.skipPointerDownPicking = true;
+    this.scene.skipPointerUpPicking = true;
 
     // Update live Graphics Engine API badge in header & Right Dock selector
     const backendPill = document.getElementById('engineBackendBadge');
@@ -537,7 +543,7 @@ class ArchvizStudioProApp {
     this.canvas.addEventListener('pointerdown', (e) => {
       this.orbitGlide = null;
       if (this.scene.activeCamera !== this.orbitCam) return;
-      if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+      if (e.button === 1 || (e.button === 0 && e.shiftKey && !this.surfacePlacer.isPlacing())) {
         e.preventDefault();
         this.customPanning = true;
         this.lastPanPos = { x: e.clientX, y: e.clientY };
@@ -1091,6 +1097,8 @@ class ArchvizStudioProApp {
       this.setSplitView(false);
       this.charSelector.setVisible(false);
       this.scene.skipPointerMovePicking = true;
+    this.scene.skipPointerDownPicking = true;
+    this.scene.skipPointerUpPicking = true;
       document.querySelectorAll('.wf-tab').forEach((b) => {
         b.classList.toggle('active', (b as HTMLElement).dataset.mode === 'game');
       });
@@ -1599,6 +1607,7 @@ class ArchvizStudioProApp {
       if (!ready) return;
     }
     if (this.splitPct > 65) this.setSplitView(false);
+    this.lastHoverPickPos = { x: -999, y: -999 };
     this.updatePlacementHud(`Loading <strong>${name}</strong> preview...`);
     await this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
     this.updatePlacementHud(`Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
@@ -1608,6 +1617,8 @@ class ArchvizStudioProApp {
   }
 
   private updatePlacementHud(html: string | null): void {
+    if (html === this.lastPlacementHudHtml) return;
+    this.lastPlacementHudHtml = html;
     const pill = document.getElementById('placementHudPill');
     if (!pill) return;
     if (!html) {
@@ -1618,9 +1629,54 @@ class ArchvizStudioProApp {
     }
   }
 
+  private scheduleSurfaceHoverPick(x: number, y: number, shift: boolean, mode: 'place' | 'drag'): void {
+    if (Math.hypot(x - this.lastHoverPickPos.x, y - this.lastHoverPickPos.y) < 2) return;
+    this.pendingHoverPick = { x, y, shift, mode };
+    if (this.placementHoverRaf) return;
+    this.placementHoverRaf = requestAnimationFrame(() => {
+      this.placementHoverRaf = 0;
+      const req = this.pendingHoverPick;
+      this.pendingHoverPick = null;
+      if (!req) return;
+      this.lastHoverPickPos.x = req.x;
+      this.lastHoverPickPos.y = req.y;
+
+      if (req.mode === 'place') {
+        if (!this.surfacePlacer.isPlacing()) return;
+        const hit = this.surfacePlacer.updateAtPointer(req.x, req.y, this.snapEnabled, this.snapGridM, req.shift);
+        const act = this.surfacePlacer.active;
+        if (act && hit) {
+          const deg = Math.round(((act.rotationY * 180) / Math.PI + 360) % 360);
+          this.updatePlacementHud(
+            `<strong>${act.name}</strong> → <strong>${hit.surfaceLabel}</strong> (Y: ${hit.point.y.toFixed(2)}m • ${deg}°) • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Done`
+          );
+        }
+      } else {
+        const dropInd = document.getElementById('dropIndicator');
+        const hit = this.surfacePlacer.showDragReticleAt(req.x, req.y, this.snapEnabled, this.snapGridM);
+        if (hit) {
+          dropInd?.classList.add('hidden');
+          this.updatePlacementHud(
+            `Drop <strong>${this.dragActiveName || 'Asset'}</strong> onto <strong>${hit.surfaceLabel}</strong> (X: ${hit.point.x.toFixed(1)}m, Y: ${hit.point.y.toFixed(2)}m, Z: ${hit.point.z.toFixed(1)}m)`
+          );
+        } else {
+          dropInd?.classList.remove('hidden');
+        }
+      }
+    });
+  }
+
   private async commitInteractivePlacement(keepPlacing: boolean): Promise<void> {
     const active = this.surfacePlacer.active;
-    if (!active || !active.lastHitPoint) return;
+    if (!active) return;
+    if (!active.lastHitPoint) {
+      // Fallback pick at current pointer if user clicked before RAF hover fired
+      this.surfacePlacer.updateAtPointer(this.scene.pointerX, this.scene.pointerY, this.snapEnabled, this.snapGridM, false);
+    }
+    if (!active.lastHitPoint) {
+      this.toast('Move cursor over a floor, lawn, wall, or table surface and click to place.');
+      return;
+    }
 
     const pt = active.lastHitPoint.clone();
     const rotY = active.rotationY;
@@ -1942,9 +1998,19 @@ class ArchvizStudioProApp {
   private applyLightBlueOutline(meshes: AbstractMesh[]): void {
     this.highlightLayer.removeAllMeshes();
     const skyBlue = Color3.FromHexString('#38bdf8');
+    // Cap stencil-blur outline vertex budget so selecting ultra-detailed 50k-tri SketchUp models never tanks WebGPU FPS!
+    let added = 0;
+    let totalVerts = 0;
+    const MAX_OUTLINE_MESHES = 18;
+    const MAX_OUTLINE_VERTS = 28000;
     for (const m of meshes) {
-      if (m instanceof Mesh) {
+      if (m instanceof Mesh && m.getTotalVertices() > 0) {
+        const v = m.getTotalVertices();
+        if (added >= MAX_OUTLINE_MESHES || (added > 0 && totalVerts + v > MAX_OUTLINE_VERTS)) continue;
+        if (v > MAX_OUTLINE_VERTS && meshes.length > 1) continue;
         this.highlightLayer.addMesh(m, skyBlue);
+        added++;
+        totalVerts += v;
       }
     }
   }
@@ -2141,7 +2207,7 @@ class ArchvizStudioProApp {
     const sel = document.getElementById('inspMatSwap') as HTMLSelectElement | null;
     if (!sel) return;
     sel.innerHTML = '<option value="">— Swap PBR Material —</option>';
-    for (const m of this.matMgr.materials) {
+    for (const m of this.matMgr.getVisibleMaterials()) {
       const opt = document.createElement('option');
       opt.value = m.id;
       opt.textContent = `${m.name} (${m.category})`;
@@ -2690,7 +2756,7 @@ class ArchvizStudioProApp {
     if (!grid) return;
     grid.innerHTML = '';
 
-    for (const mat of this.matMgr.materials) {
+    for (const mat of this.matMgr.getVisibleMaterials()) {
       const card = document.createElement('div');
       card.className = 'asset-card';
       card.draggable = true;
@@ -2698,9 +2764,22 @@ class ArchvizStudioProApp {
       card.innerHTML = `
         <div class="asset-thumb" style="${bgStyle}">
           <span class="asset-cat">${mat.category}</span>
+          <button type="button" class="asset-del-btn" title="Delete ${mat.name} from Material Library" aria-label="Delete material">✕</button>
         </div>
         <div class="asset-meta"><div class="asset-title">${mat.name}</div></div>
       `;
+      const delBtn = card.querySelector<HTMLButtonElement>('.asset-del-btn');
+      delBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+      delBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!window.confirm(`Remove material "${mat.name}" from the Material Library?`)) return;
+        if (this.matMgr.deleteLibraryMaterial(mat.id)) {
+          this.renderMaterialLibraryUI();
+          this.populateInspectorMaterialDropdown();
+          this.toast(`Removed "${mat.name}" from Material Library.`);
+        }
+      });
       card.addEventListener('dragstart', (e) => {
         const p = { type: 'material' as const, id: mat.id, name: mat.name };
         this.pendingDragPayload = p;
@@ -2728,6 +2807,21 @@ class ArchvizStudioProApp {
       });
       grid.appendChild(card);
     }
+
+    const delMatCount = this.matMgr.getDeletedMaterialCount();
+    if (delMatCount > 0) {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'lib-restore-btn';
+      restoreBtn.textContent = `↺ Restore Deleted Materials (${delMatCount})`;
+      restoreBtn.addEventListener('click', () => {
+        const n = this.matMgr.restoreDeletedMaterials();
+        this.renderMaterialLibraryUI();
+        this.populateInspectorMaterialDropdown();
+        this.toast(`Restored ${n} material${n === 1 ? '' : 's'} to Material Library.`);
+      });
+      grid.appendChild(restoreBtn);
+    }
   }
 
   private renderModelLibraryUI(): void {
@@ -2735,7 +2829,8 @@ class ArchvizStudioProApp {
     if (!grid) return;
     grid.innerHTML = '';
 
-    const filtered = this.matMgr.models.filter(
+    const visibleModels = this.matMgr.getVisibleModels();
+    const filtered = visibleModels.filter(
       (m) => this.activeModelCategory === 'All' || m.category === this.activeModelCategory
     );
 
@@ -2746,9 +2841,25 @@ class ArchvizStudioProApp {
       card.innerHTML = `
         <div class="asset-thumb" style="background-image: url('${m.thumb}'); background-color: #202938;">
           <span class="asset-cat">${m.category}</span>
+          <button type="button" class="asset-del-btn" title="Delete ${m.name} from Model Library" aria-label="Delete model">✕</button>
         </div>
         <div class="asset-meta"><div class="asset-title">${m.name}</div></div>
       `;
+      const delBtn = card.querySelector<HTMLButtonElement>('.asset-del-btn');
+      delBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+      delBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!window.confirm(`Remove "${m.name}" from the Model Library?`)) return;
+        if (this.surfacePlacer.active?.id === m.id) {
+          this.surfacePlacer.cancel();
+          this.updatePlacementHud(null);
+        }
+        if (this.matMgr.deleteLibraryModel(m.id)) {
+          this.renderModelLibraryUI();
+          this.toast(`Removed "${m.name}" from Model Library.`);
+        }
+      });
       card.addEventListener('dragstart', (e) => {
         this.dragActiveName = m.name;
         const p = { type: 'model' as const, id: m.id, name: m.name };
@@ -2776,6 +2887,20 @@ class ArchvizStudioProApp {
       grid.appendChild(card);
     }
 
+    const delModelCount = this.matMgr.getDeletedModelCount();
+    if (delModelCount > 0) {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'lib-restore-btn';
+      restoreBtn.textContent = `↺ Restore Deleted Models (${delModelCount})`;
+      restoreBtn.addEventListener('click', () => {
+        const n = this.matMgr.restoreDeletedModels();
+        this.renderModelLibraryUI();
+        this.toast(`Restored ${n} model${n === 1 ? '' : 's'} to Model Library.`);
+      });
+      grid.appendChild(restoreBtn);
+    }
+
     // Keep the spacious CAD-pane App Model Library tab in sync too!
     this.renderCadModelLibraryUI();
   }
@@ -2788,7 +2913,7 @@ class ArchvizStudioProApp {
 
     const q = (searchEl?.value || '').trim().toLowerCase();
     const cat = this.cadModelCategory;
-    const filtered = this.matMgr.models.filter((m) => {
+    const filtered = this.matMgr.getVisibleModels().filter((m) => {
       const catOk = cat === 'All' || m.category === cat;
       if (!catOk) return false;
       if (!q) return true;
@@ -2811,12 +2936,29 @@ class ArchvizStudioProApp {
       card.innerHTML = `
         <div class="wh-thumb" style="background-image: url('${m.thumb}');">
           <span class="asset-cat">${m.category}</span>
+          <button type="button" class="asset-del-btn" title="Delete ${m.name} from Model Library" aria-label="Delete model">✕</button>
         </div>
         <div class="wh-meta">
           <div class="wh-title" title="${m.name}">${m.name}</div>
           <span class="wh-add-tag">+ Place</span>
         </div>
       `;
+
+      const delBtn = card.querySelector<HTMLButtonElement>('.asset-del-btn');
+      delBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+      delBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!window.confirm(`Remove "${m.name}" from the Model Library?`)) return;
+        if (this.surfacePlacer.active?.id === m.id) {
+          this.surfacePlacer.cancel();
+          this.updatePlacementHud(null);
+        }
+        if (this.matMgr.deleteLibraryModel(m.id)) {
+          this.renderModelLibraryUI();
+          this.toast(`Removed "${m.name}" from Model Library.`);
+        }
+      });
 
       card.addEventListener('dragstart', (e) => {
         this.dragActiveName = m.name;
@@ -2850,6 +2992,20 @@ class ArchvizStudioProApp {
 
     if (filtered.length === 0) {
       grid.innerHTML = `<div class="wh-empty">No models matching "${q}" in ${cat}. Try another search or "+ Import Mesh".</div>`;
+    }
+
+    const delModelCount = this.matMgr.getDeletedModelCount();
+    if (delModelCount > 0) {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'lib-restore-btn';
+      restoreBtn.textContent = `↺ Restore Deleted Models (${delModelCount})`;
+      restoreBtn.addEventListener('click', () => {
+        const n = this.matMgr.restoreDeletedModels();
+        this.renderModelLibraryUI();
+        this.toast(`Restored ${n} model${n === 1 ? '' : 's'} to Model Library.`);
+      });
+      grid.appendChild(restoreBtn);
     }
   }
 
@@ -3341,20 +3497,7 @@ class ArchvizStudioProApp {
       }
 
       const rect = this.canvas.getBoundingClientRect();
-      const hit = this.surfacePlacer.showDragReticleAt(
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-        this.snapEnabled,
-        this.snapGridM
-      );
-      if (hit) {
-        dropInd.classList.add('hidden');
-        this.updatePlacementHud(
-          `Drop <strong>${this.dragActiveName || 'Asset'}</strong> onto <strong>${hit.surfaceLabel}</strong> (X: ${hit.point.x.toFixed(2)}m, Y: ${hit.point.y.toFixed(2)}m, Z: ${hit.point.z.toFixed(2)}m)`
-        );
-      } else {
-        dropInd.classList.remove('hidden');
-      }
+      this.scheduleSurfaceHoverPick(e.clientX - rect.left, e.clientY - rect.top, false, 'drag');
     });
     stage.addEventListener('dragleave', (e) => {
       if (!stage.contains(e.relatedTarget as globalThis.Node | null)) {
@@ -3515,22 +3658,15 @@ class ArchvizStudioProApp {
         }
       }
 
-      // Live 3D Ghost Surface Tracking while in Interactive Placement Mode!
+      // Live 3D Ghost Surface Tracking while in Interactive Placement Mode (RAF-throttled = 0 CPU choke!)
       if (info.type === PointerEventTypes.POINTERMOVE && this.surfacePlacer.isPlacing()) {
-        const hit = this.surfacePlacer.updateAtPointer(
-          this.scene.pointerX,
-          this.scene.pointerY,
-          this.snapEnabled,
-          this.snapGridM,
-          info.event.shiftKey
+        const rect = this.canvas.getBoundingClientRect();
+        this.scheduleSurfaceHoverPick(
+          info.event.clientX - rect.left,
+          info.event.clientY - rect.top,
+          info.event.shiftKey,
+          'place'
         );
-        const act = this.surfacePlacer.active;
-        if (act && hit) {
-          const deg = Math.round(((act.rotationY * 180) / Math.PI + 360) % 360);
-          this.updatePlacementHud(
-            `<strong>${act.name}</strong> → <strong>${hit.surfaceLabel}</strong> (Y: ${hit.point.y.toFixed(2)}m • ${deg}°) • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Done`
-          );
-        }
         return;
       }
 
@@ -3541,27 +3677,37 @@ class ArchvizStudioProApp {
           return;
         }
         if (info.event.button === 0) {
-          this.pointerDownPos = { x: this.scene.pointerX, y: this.scene.pointerY };
+          this.pointerDownPos = { x: info.event.clientX, y: info.event.clientY };
           return;
         }
       }
 
       if (info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
-        this.pointerDownPos = { x: this.scene.pointerX, y: this.scene.pointerY };
+        this.pointerDownPos = { x: info.event.clientX, y: info.event.clientY };
         return;
       }
 
       if (info.type !== PointerEventTypes.POINTERUP || info.event.button !== 0) return;
       if (!this.pointerDownPos) return;
 
-      // Ignore LMB orbit drags (> 5px movement) so orbiting NEVER deselects or loses your framed object!
-      const dx = this.scene.pointerX - this.pointerDownPos.x;
-      const dy = this.scene.pointerY - this.pointerDownPos.y;
+      // Ignore LMB orbit drags using exact clientX/clientY (never stale scene.pointerY!)
+      // Use a generous 14px click tolerance in interactive placement mode so slight hand motion still places reliably.
+      const dx = info.event.clientX - this.pointerDownPos.x;
+      const dy = info.event.clientY - this.pointerDownPos.y;
       this.pointerDownPos = null;
-      if (Math.hypot(dx, dy) > 5 || this.customPanning) return;
+      const clickTol = this.surfacePlacer.isPlacing() ? 14 : 6;
+      if (Math.hypot(dx, dy) > clickTol || this.customPanning) return;
 
       // Commit interactive surface placement on clean left-click!
       if (this.surfacePlacer.isPlacing()) {
+        const rect = this.canvas.getBoundingClientRect();
+        this.surfacePlacer.updateAtPointer(
+          info.event.clientX - rect.left,
+          info.event.clientY - rect.top,
+          this.snapEnabled,
+          this.snapGridM,
+          info.event.shiftKey
+        );
         void this.commitInteractivePlacement(info.event.shiftKey);
         return;
       }

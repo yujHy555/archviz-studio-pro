@@ -128,7 +128,7 @@ export class ExteriorFoliageSystem {
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
 
     mat.albedoTexture = tex;
-    mat.albedoColor = Color3.White();
+    mat.albedoColor = new Color3(1.55, 1.72, 1.32);
 
     // High-frequency tiled normal map only for crisp micro-relief (never shows color blocks!)
     const norm = new Texture('/assets/textures/exterior_lawn/normal.jpg', scene);
@@ -136,13 +136,13 @@ export class ExteriorFoliageSystem {
     norm.vScale = 18;
     norm.anisotropicFilteringLevel = 8;
     mat.bumpTexture = norm;
-    mat.bumpTexture.level = 0.55;
+    mat.bumpTexture.level = 0.36;
 
     mat.metallic = 0.0;
-    mat.roughness = 0.98;
-    mat.metallicF0Factor = 0.02;
-    mat.environmentIntensity = 0.28;
-    mat.directIntensity = 0.92;
+    mat.roughness = 0.86;
+    mat.metallicF0Factor = 0.20;
+    mat.environmentIntensity = 0.96;
+    mat.directIntensity = 1.22;
     return mat;
   }
 

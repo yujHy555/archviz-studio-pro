@@ -527,23 +527,23 @@ export class HdriSunRig {
 
     if (this.cinemaLook === 'ue5_showroom') {
       ip.exposure = this.exposureEv;
-      ip.contrast = 1.16;
+      ip.contrast = 1.12;
       ip.vignetteEnabled = true;
-      ip.vignetteWeight = 1.35;
+      ip.vignetteWeight = 0.55;
       ip.vignetteStretch = 0.45;
       ip.vignetteColor = new Color4(0.03, 0.04, 0.06, 0);
       curves.globalSaturation = 6;
       curves.highlightsHue = 38;
       curves.highlightsDensity = 12;
       curves.shadowsHue = 215;
-      curves.shadowsDensity = 10;
+      curves.shadowsDensity = 6;
       this.pipeline.bloomWeight = 0.08;
       this.pipeline.sharpen.edgeAmount = 0.12;
     } else if (this.cinemaLook === 'magazine_bright') {
       ip.exposure = this.exposureEv;
-      ip.contrast = 1.09;
+      ip.contrast = 1.07;
       ip.vignetteEnabled = true;
-      ip.vignetteWeight = 0.75;
+      ip.vignetteWeight = 0.45;
       ip.vignetteStretch = 0.5;
       ip.vignetteColor = new Color4(0.05, 0.06, 0.08, 0);
       curves.globalSaturation = 3;
@@ -553,9 +553,9 @@ export class HdriSunRig {
       this.pipeline.sharpen.edgeAmount = 0.14;
     } else if (this.cinemaLook === 'golden_luxury') {
       ip.exposure = this.exposureEv;
-      ip.contrast = 1.22;
+      ip.contrast = 1.16;
       ip.vignetteEnabled = true;
-      ip.vignetteWeight = 1.65;
+      ip.vignetteWeight = 0.80;
       ip.vignetteStretch = 0.42;
       ip.vignetteColor = new Color4(0.05, 0.03, 0.02, 0);
       curves.globalSaturation = 12;
@@ -744,9 +744,9 @@ export class HdriSunRig {
   public ensureSceneMaterialsLightLimit(maxLights = 5): void {
     for (const mat of this.scene.materials) {
       if (mat instanceof PBRMaterial) {
-        mat.maxSimultaneousLights = maxLights;
+        if (mat.maxSimultaneousLights !== maxLights) mat.maxSimultaneousLights = maxLights;
       } else if (mat instanceof StandardMaterial) {
-        mat.maxSimultaneousLights = maxLights;
+        if (mat.maxSimultaneousLights !== maxLights) mat.maxSimultaneousLights = maxLights;
       }
     }
   }
@@ -986,21 +986,25 @@ export class HdriSunRig {
   public registerInteriorShadowObject(meshes: AbstractMesh[], storey: number): void {
     this.cachedPlacedGroups.push({ storey, meshes });
     const rig = this.interiorShadowRigs[0];
-    if (!rig) {
-      this.ensureSceneMaterialsLightLimit(5);
-      return;
-    }
-    if (rig.storey === storey) {
-      for (const m of meshes) {
-        if (!m || m.isDisposed()) continue;
+    const seenMats = new Set<Material>();
+    for (const m of meshes) {
+      if (!m || m.isDisposed()) continue;
+      if (m.material && !seenMats.has(m.material)) {
+        seenMats.add(m.material);
+        if (m.material instanceof PBRMaterial || m.material instanceof StandardMaterial) {
+          if (m.material.maxSimultaneousLights !== 5) m.material.maxSimultaneousLights = 5;
+        }
+      }
+      if (rig && rig.storey === storey) {
         m.receiveShadows = true;
         if (!rig.light.includedOnlyMeshes.includes(m)) {
           rig.light.includedOnlyMeshes.push(m);
         }
-        rig.sg.addShadowCaster(m, false);
+        if (m.getTotalVertices() > 0) {
+          rig.sg.addShadowCaster(m, false);
+        }
       }
     }
-    this.ensureSceneMaterialsLightLimit(5);
   }
 
   public applyPreset(preset: LightingPresetId): void {

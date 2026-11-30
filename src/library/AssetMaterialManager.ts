@@ -136,12 +136,113 @@ export class AssetMaterialManager {
   private brushedMetalTex: DynamicTexture | null = null;
   private whiteLinenDiffuseTex: DynamicTexture | null = null;
   private whiteLinenBumpTex: DynamicTexture | null = null;
+  private deletedModelIds = new Set<string>();
+  private deletedMaterialIds = new Set<string>();
+
+  private static readonly LS_DELETED_MODELS = 'archviz_deleted_library_models_v1';
+  private static readonly LS_DELETED_MATERIALS = 'archviz_deleted_library_materials_v1';
 
   constructor(scene: Scene, shadowGen: ShadowGenerator) {
     this.scene = scene;
     this.shadowGen = shadowGen;
     this.furnitureParent = new TransformNode('ArchvizFurnitureRoot', scene);
+    this.loadDeletedLibraryPrefs();
     this.registerBaseMaterials();
+  }
+
+  private loadDeletedLibraryPrefs(): void {
+    try {
+      const mRaw = localStorage.getItem(AssetMaterialManager.LS_DELETED_MODELS);
+      if (mRaw) {
+        const arr = JSON.parse(mRaw);
+        if (Array.isArray(arr)) arr.forEach((id) => typeof id === 'string' && this.deletedModelIds.add(id));
+      }
+      const matRaw = localStorage.getItem(AssetMaterialManager.LS_DELETED_MATERIALS);
+      if (matRaw) {
+        const arr = JSON.parse(matRaw);
+        if (Array.isArray(arr)) arr.forEach((id) => typeof id === 'string' && this.deletedMaterialIds.add(id));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private saveDeletedLibraryPrefs(): void {
+    try {
+      localStorage.setItem(
+        AssetMaterialManager.LS_DELETED_MODELS,
+        JSON.stringify(Array.from(this.deletedModelIds))
+      );
+      localStorage.setItem(
+        AssetMaterialManager.LS_DELETED_MATERIALS,
+        JSON.stringify(Array.from(this.deletedMaterialIds))
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public getVisibleModels(): ModelLibraryItem[] {
+    return this.models.filter((m) => !this.deletedModelIds.has(m.id));
+  }
+
+  public getVisibleMaterials(): MaterialLibraryItem[] {
+    return this.materials.filter((m) => !this.deletedMaterialIds.has(m.id));
+  }
+
+  public deleteLibraryModel(id: string): boolean {
+    const exists = this.models.some((m) => m.id === id);
+    if (!exists) return false;
+    this.deletedModelIds.add(id);
+    const cached = this.containerCache.get(id);
+    if (cached) {
+      try {
+        cached.dispose();
+      } catch {
+        // ignore
+      }
+      this.containerCache.delete(id);
+    }
+    this.saveDeletedLibraryPrefs();
+    return true;
+  }
+
+  public deleteLibraryMaterial(id: string): boolean {
+    const exists = this.materials.some((m) => m.id === id);
+    if (!exists) return false;
+    this.deletedMaterialIds.add(id);
+    this.saveDeletedLibraryPrefs();
+    return true;
+  }
+
+  public getDeletedModelCount(): number {
+    let count = 0;
+    for (const m of this.models) {
+      if (this.deletedModelIds.has(m.id)) count++;
+    }
+    return count;
+  }
+
+  public getDeletedMaterialCount(): number {
+    let count = 0;
+    for (const m of this.materials) {
+      if (this.deletedMaterialIds.has(m.id)) count++;
+    }
+    return count;
+  }
+
+  public restoreDeletedModels(): number {
+    const count = this.getDeletedModelCount();
+    this.deletedModelIds.clear();
+    this.saveDeletedLibraryPrefs();
+    return count;
+  }
+
+  public restoreDeletedMaterials(): number {
+    const count = this.getDeletedMaterialCount();
+    this.deletedMaterialIds.clear();
+    this.saveDeletedLibraryPrefs();
+    return count;
   }
 
   public setShadowGenerator(sg: ShadowGenerator): void {
@@ -791,13 +892,24 @@ export class AssetMaterialManager {
         mat.useMetallnessFromMetallicTextureBlue = false;
       }
 
-      // Strictly matte non-shiny grass on default load!
-      if (spec.id === 'garden_lawn_pbr' || spec.id === 'exterior_lawn' || spec.id === 'exterior_grass_ground') {
+      // Natural sunlit matte architectural lawn — calibrated linear reflectance so grass looks vibrant
+      // by default AND responds vividly to Sun Intensity, Time of Day, Lighting Presets & 2K HDRI skies!
+      if (spec.id === 'garden_lawn_pbr') {
+        mat.albedoColor = new Color3(1.42, 1.56, 1.18);
         mat.metallic = 0.0;
-        mat.roughness = 0.98;
-        mat.metallicF0Factor = 0.02;
-        mat.directIntensity = 0.85;
-        mat.environmentIntensity = 0.28;
+        mat.roughness = 0.86;
+        mat.metallicF0Factor = 0.18;
+        mat.directIntensity = 1.16;
+        mat.environmentIntensity = 0.92;
+        if (mat.bumpTexture) mat.bumpTexture.level = 0.36;
+      } else if (spec.id === 'exterior_lawn' || spec.id === 'exterior_grass_ground') {
+        mat.albedoColor = new Color3(1.34, 1.48, 1.16);
+        mat.metallic = 0.0;
+        mat.roughness = 0.88;
+        mat.metallicF0Factor = 0.16;
+        mat.directIntensity = 1.14;
+        mat.environmentIntensity = 0.90;
+        if (mat.bumpTexture) mat.bumpTexture.level = 0.38;
       } else if (spec.id === 'stucco_plaster') {
         // Matte architectural plaster — ZERO white sheen/blowout!
         mat.metallic = 0.0;
@@ -937,20 +1049,27 @@ export class AssetMaterialManager {
     scaleMultiplier = 1.0,
     storey = 0,
     storeyHeightM = 3.55,
-    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
+    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void,
+    options?: { isPreview?: boolean }
   ): Promise<PlacedFurnitureItem | null> {
     const spec = this.models.find((m) => m.id === modelId);
     if (!spec) return null;
+    const isPreview = !!options?.isPreview;
 
-    const uid = `furn_${modelId}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+    const uid = `${isPreview ? 'ghost' : 'furn'}_${modelId}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
     const container = new TransformNode(uid, this.scene);
     container.parent = this.furnitureParent;
-    container.metadata = { furnitureUid: uid, label: spec.name };
+    container.metadata = { furnitureUid: uid, label: spec.name, isPreview };
 
     let meshes: AbstractMesh[] = [];
 
     if (spec.rootUrl === 'procedural://') {
       meshes = this.buildProceduralAaaModel(spec.id, container, uid, spec.name);
+      if (isPreview) {
+        for (const m of meshes) {
+          this.shadowGen.removeShadowCaster(m, false);
+        }
+      }
       container.scaling.setAll((spec.defaultScale ?? 1.0) * scaleMultiplier);
       onProgress?.(100, 0, 0);
     } else {
@@ -974,10 +1093,13 @@ export class AssetMaterialManager {
       for (const m of childMeshes) {
         m.setEnabled(true);
         m.isVisible = true;
-        m.receiveShadows = true;
-        m.isPickable = true;
+        m.receiveShadows = !isPreview;
+        m.isPickable = !isPreview;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: spec.name };
-        this.shadowGen.addShadowCaster(m, true);
+        // O(N) shadow caster add (false = no redundant recursive descendant walk!)
+        if (!isPreview && m.getTotalVertices() > 0) {
+          this.shadowGen.addShadowCaster(m, false);
+        }
         meshes.push(m);
       }
 
@@ -1004,7 +1126,7 @@ export class AssetMaterialManager {
     container.rotation.y = rotationY;
     container.position.set(0, 0, 0);
 
-    // Compute exact post-scale, post-rotation world bounds and center X/Z + ground minY flush to worldPos!
+    // Compute exact post-scale, post-rotation world bounds ONCE and center X/Z + ground minY flush to worldPos!
     const bounds = AssetMaterialManager.computeAccurateBounds(container);
     const minY = Number.isFinite(bounds.min.y) ? bounds.min.y : 0;
     const centerX =
@@ -1017,7 +1139,7 @@ export class AssetMaterialManager {
         : 0;
     const yOffset = worldPos.y - minY;
     container.position.set(worldPos.x - centerX, yOffset, worldPos.z - centerZ);
-    AssetMaterialManager.computeAccurateBounds(container);
+    container.computeWorldMatrix(true);
 
     const baseFloorY = storey * storeyHeightM;
     const item: PlacedFurnitureItem = {
@@ -1032,7 +1154,9 @@ export class AssetMaterialManager {
       locked: false,
       visible: true,
     };
-    this.placedModels.push(item);
+    if (!isPreview) {
+      this.placedModels.push(item);
+    }
     return item;
   }
 
@@ -1936,6 +2060,9 @@ export class AssetMaterialManager {
     const existing = this.models.find((m) => m.rootUrl === rootUrl && m.fileName === fileName);
     if (existing) {
       existing.skpPath = undefined;
+      if (this.deletedModelIds.delete(existing.id)) {
+        this.saveDeletedLibraryPrefs();
+      }
       return existing;
     }
     const id = `lib_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
