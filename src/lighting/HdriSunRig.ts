@@ -312,7 +312,6 @@ export class HdriSunRig {
       this.applyReflectionsVisuals();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = this.skyboxVisibleByUser;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
-      this.scene.markAllMaterialsAsDirty(Material.AllDirtyFlag);
       this.onShadingModeChanged?.(mode);
       return;
     }

@@ -129,13 +129,13 @@
           + CAD (.DXF/.DWG)
           <input id="dxfUploadInput" type="file" accept=".dxf,.dwg" class="hidden" />
         </label>
-        <label class="chip-btn file-chip" for="buildingGlbUploadInput" title="Import a full Building (.GLB, .GLTF, or SketchUp .SKP) with automatic Triple-AAA PBR materials">
-          + Building (.GLB/.SKP)
-          <input id="buildingGlbUploadInput" type="file" accept=".glb,.gltf,.skp" class="hidden" />
+        <label class="chip-btn file-chip" for="buildingGlbUploadInput" title="Import a full Building (.GLB, .GLTF, SketchUp .SKP, or Collada .DAE) with automatic PBR materials">
+          + Building (.GLB/.SKP/.DAE)
+          <input id="buildingGlbUploadInput" type="file" accept=".glb,.gltf,.skp,.dae" class="hidden" />
         </label>
-        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp (.SKP), Blender, or Chocofur (.GLB/.GLTF/.OBJ)">
+        <label class="chip-btn file-chip" for="customModelUploadInput" title="Import Megascans/Fab, Sketchfab, SketchUp (.SKP/.DAE), Blender, or Chocofur (.GLB/.GLTF/.OBJ/.DAE)">
           + Import Mesh
-          <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj,.skp" class="hidden" />
+          <input id="customModelUploadInput" type="file" accept=".glb,.gltf,.obj,.skp,.dae" class="hidden" />
         </label>
         <a
           id="btnDownloadBlenderAddon"
@@ -1713,7 +1713,15 @@
           <!-- REAL-WORLD MAPNG TERRAIN INPUTS (HIDDEN IN FLAT MODE) -->
           <div id="mapNgPlotFields" class="hidden" style="display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 9px; background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(56, 189, 248, 0.28); margin-bottom: 6px">
             <div style="font-size: 11px; color: #7dd3fc; font-weight: 700; letter-spacing: 0.04em">
-              MAPNG ELEVATION HEIGHTMAP + SATELLITE COLOR IMAGERY
+              MAPNG ELEVATION HEIGHTMAP + SATELLITE COLOR IMAGERY (1:1 REAL-WORLD METERS)
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 5px; align-items: center">
+              <span style="font-size: 10px; color: #94a3b8; font-weight: 700">REAL-WORLD SIZE:</span>
+              <button type="button" class="chip-btn mapng-size-preset" data-msize="160">160m</button>
+              <button type="button" class="chip-btn mapng-size-preset" data-msize="500">500m</button>
+              <button type="button" class="chip-btn mapng-size-preset active" data-msize="1000">1,000m (1km)</button>
+              <button type="button" class="chip-btn mapng-size-preset" data-msize="2000">2,000m (2km)</button>
+              <button type="button" class="chip-btn mapng-size-preset" data-msize="4000">4,000m (4km)</button>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
               <label class="plot-field">
@@ -1778,12 +1786,12 @@
 
           <div class="plot-dims-row">
             <label class="plot-field">
-              <span class="plot-label">Plot Width (X, meters)</span>
-              <input id="inpPlotWidth" type="number" class="plot-input" min="8" max="300" step="1" value="25" />
+              <span class="plot-label">Plot / Terrain Width (X, meters)</span>
+              <input id="inpPlotWidth" type="number" class="plot-input" min="8" max="10000" step="1" value="25" />
             </label>
             <label class="plot-field">
-              <span class="plot-label">Plot Depth (Z, meters)</span>
-              <input id="inpPlotDepth" type="number" class="plot-input" min="8" max="300" step="1" value="40" />
+              <span class="plot-label">Plot / Terrain Depth (Z, meters)</span>
+              <input id="inpPlotDepth" type="number" class="plot-input" min="8" max="10000" step="1" value="40" />
             </label>
             <div class="plot-area-readout">
               <span class="plot-label">Total Land Area</span>
@@ -1859,7 +1867,7 @@
       <span id="terrainBrushHudTitle" style="font-weight: 700; color: #38bdf8">⛰️ Sculpt: Raise</span>
       <label class="terrain-hud-slider">
         <span>Radius</span>
-        <input id="slTerrainBrushRadius" type="range" min="1.5" max="24" step="0.5" value="6.5" />
+        <input id="slTerrainBrushRadius" type="range" min="1.5" max="120" step="0.5" value="6.5" />
         <span id="valTerrainBrushRadius">6.5m</span>
       </label>
       <label class="terrain-hud-slider">

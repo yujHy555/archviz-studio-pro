@@ -721,14 +721,16 @@ ipcMain.handle('archviz:import-skp', async (_ev, opts = {}) => {
         reject(new Error(`Blender could not be started (${blenderExe}): ${err.message}`));
       });
       proc.on('close', (code) => {
-        if (code === 0 && fs.existsSync(outGlbPath)) {
+        // Blender's NVIDIA OpenGL driver (nvoglv64.dll) can occasionally throw an access violation
+        // during headless process teardown AFTER already writing a 100% valid .GLB file!
+        if (fs.existsSync(outGlbPath) && fs.statSync(outGlbPath).size > 256) {
           resolve();
         } else {
-          reject(
-            new Error(
-              `SketchUp conversion failed (exit ${code}). ${stderrTail.slice(-400) || stdoutTail.slice(-400)}`
-            )
-          );
+          const tail = (stderrTail.slice(-360) || stdoutTail.slice(-360)).trim();
+          const tip = tail.includes('nvoglv64') || tail.includes('ACCESS_VIOLATION')
+            ? ' Tip: In SketchUp, export as Collada (.DAE) or .GLB and import directly for 100% crash-free import!'
+            : '';
+          reject(new Error(`SketchUp conversion failed (exit ${code}). ${tail}${tip}`));
         }
       });
     });

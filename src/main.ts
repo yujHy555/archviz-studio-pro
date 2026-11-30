@@ -35,6 +35,7 @@ import {
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
 import { parseCadFloorplanFile } from './blueprint/CadSketchupImporter';
 import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMaterialManager';
+import { importColladaFile } from './library/ColladaImporter';
 import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode, CinemaLookId } from './lighting/HdriSunRig';
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
@@ -1093,8 +1094,8 @@ class ArchvizStudioProApp {
 
   private async createNewCleanPlotScene(): Promise<void> {
     const name = ((document.getElementById('inpPlotName') as HTMLInputElement | null)?.value || 'Custom Estate Plot').trim();
-    const widthM = Math.max(8, Math.min(2000, Number((document.getElementById('inpPlotWidth') as HTMLInputElement | null)?.value) || (this.newPlotMode === 'mapng' ? 160 : 25)));
-    const depthM = Math.max(8, Math.min(2000, Number((document.getElementById('inpPlotDepth') as HTMLInputElement | null)?.value) || (this.newPlotMode === 'mapng' ? 160 : 40)));
+    const widthM = Math.max(8, Math.min(10000, Number((document.getElementById('inpPlotWidth') as HTMLInputElement | null)?.value) || (this.newPlotMode === 'mapng' ? 1000 : 25)));
+    const depthM = Math.max(8, Math.min(10000, Number((document.getElementById('inpPlotDepth') as HTMLInputElement | null)?.value) || (this.newPlotMode === 'mapng' ? 1000 : 40)));
     const groundMaterial =
       (document.getElementById('selPlotGroundMat') as HTMLSelectElement | null)?.value || 'garden_lawn_pbr';
     const showBoundary =
@@ -1156,8 +1157,14 @@ class ArchvizStudioProApp {
     this.orbitCam.setTarget(new Vector3(0, centerY, 0));
     this.orbitCam.alpha = -Math.PI * 0.32;
     this.orbitCam.beta = Math.PI * 0.34;
-    this.orbitCam.radius = Math.max(18, Math.min(260, span * 0.85));
-    this.orbitCam.upperRadiusLimit = Math.max(160, span * 3.0);
+    this.orbitCam.maxZ = Math.max(6000, span * 8);
+    this.orbitCam.radius = Math.max(18, Math.min(span * 1.15, span * 0.85));
+    this.orbitCam.upperRadiusLimit = Math.max(250, span * 2.5);
+    const slRadEl = document.getElementById('slTerrainBrushRadius') as HTMLInputElement | null;
+    if (slRadEl && isMapNg) {
+      slRadEl.max = String(Math.max(24, Math.min(250, Math.round(span * 0.12))));
+      slRadEl.value = String(this.terrainSystem.brushRadiusM);
+    }
 
     this.toast(
       isMapNg
@@ -2336,6 +2343,9 @@ class ArchvizStudioProApp {
     const MAX_OUTLINE_MESHES = 18;
     const MAX_OUTLINE_VERTS = 28000;
     for (const m of meshes) {
+      if (m.name === 'MapNG_RealWorld_Terrain' || (m.metadata as { archType?: string } | undefined)?.archType === 'terrain') {
+        continue;
+      }
       if (m instanceof Mesh && m.getTotalVertices() > 0) {
         const v = m.getTotalVertices();
         if (added >= MAX_OUTLINE_MESHES || (added > 0 && totalVerts + v > MAX_OUTLINE_VERTS)) continue;
@@ -4739,8 +4749,8 @@ class ArchvizStudioProApp {
       mapNgFields?.classList.toggle('hidden', mode !== 'mapng');
       flatPresets?.classList.toggle('hidden', mode === 'mapng');
       if (mode === 'mapng') {
-        if (inpW && Number(inpW.value) < 60) inpW.value = '160';
-        if (inpD && Number(inpD.value) < 60) inpD.value = '160';
+        if (inpW && Number(inpW.value) < 120) inpW.value = '1000';
+        if (inpD && Number(inpD.value) < 120) inpD.value = '1000';
         if (createBtn) createBtn.textContent = '🗺️ Create Real-World MapNG Terrain';
       } else {
         if (inpW && Number(inpW.value) > 100) inpW.value = '25';
@@ -4751,6 +4761,17 @@ class ArchvizStudioProApp {
     };
     btnFlat?.addEventListener('click', () => setNewPlotMode('flat'));
     btnMapNg?.addEventListener('click', () => setNewPlotMode('mapng'));
+
+    document.querySelectorAll<HTMLButtonElement>('.mapng-size-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sz = Number(btn.dataset.msize) || 1000;
+        if (inpW) inpW.value = String(sz);
+        if (inpD) inpD.value = String(sz);
+        document.querySelectorAll('.mapng-size-preset').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.updateNewPlotAreaReadout();
+      });
+    });
 
     // Quick MapNG Terrain button in Right Inspector
     document.getElementById('btnQuickMapNgTerrain')?.addEventListener('click', () => {
@@ -5005,6 +5026,7 @@ class ArchvizStudioProApp {
 
     this.canvas.addEventListener('pointerdown', (ev) => {
       if (this.terrainSystem.activeTool === 'none' || ev.button !== 0) return;
+      this.highlightLayer.removeAllMeshes();
       const pt = pickTerrainHit(ev);
       if (!pt) return;
       this.terrainBrushDragging = true;
@@ -5522,6 +5544,27 @@ class ArchvizStudioProApp {
       const f = buildingGlbInput.files?.[0];
       if (!f) return;
       const lower = f.name.toLowerCase();
+      if (lower.endsWith('.dae')) {
+        try {
+          const dae = await importColladaFile(f, this.scene, this.sunRig.shadowGen);
+          const groundY = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(0, 0) ?? 0) : 0;
+          dae.root.position.y += groundY;
+          if (this.terrainSystem?.isActive) {
+            this.terrainSystem.applyAdaptiveFoundation(dae.root, dae.widthM, dae.depthM);
+          }
+          this.sunRig.applyActiveShadingToMeshes(dae.meshes);
+          this.charController?.refreshArchitectureCache();
+          this.orbitCam.setTarget(new Vector3(0, dae.root.position.y + dae.heightM * 0.4, 0));
+          this.orbitCam.radius = Math.max(18, Math.max(dae.widthM, dae.depthM) * 1.45);
+          this.renderOutlinerTree();
+          this.toast(`🏛️ Imported Collada (.DAE) Building "${f.name}" (${dae.widthM.toFixed(1)}m × ${dae.depthM.toFixed(1)}m × ${dae.heightM.toFixed(1)}m)`);
+        } catch (err: any) {
+          this.toast(`Collada (.DAE) Import Error: ${err?.message || 'Invalid DAE file'}`);
+        }
+        buildingGlbInput.value = '';
+        return;
+      }
+
       if (lower.endsWith('.skp')) {
         const desk = this.getDesktopBridge();
         if (!desk?.importSketchupFile) {
@@ -5568,6 +5611,21 @@ class ArchvizStudioProApp {
     customInput.addEventListener('change', async () => {
       const f = customInput.files?.[0];
       if (!f) return;
+      if (f.name.toLowerCase().endsWith('.dae')) {
+        try {
+          const dae = await importColladaFile(f, this.scene, this.sunRig.shadowGen);
+          const groundY = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(0, 2.5) ?? 0) : 0;
+          dae.root.position.set(dae.root.position.x, dae.root.position.y + groundY, dae.root.position.z + 2.5);
+          this.sunRig.applyActiveShadingToMeshes(dae.meshes);
+          this.renderOutlinerTree();
+          this.toast(`📦 Imported Collada (.DAE) Mesh "${f.name}" (${dae.widthM.toFixed(1)}m × ${dae.depthM.toFixed(1)}m)`);
+        } catch (err: any) {
+          this.toast(`Collada (.DAE) Import Error: ${err?.message || 'Invalid DAE file'}`);
+        }
+        customInput.value = '';
+        return;
+      }
+
       if (f.name.toLowerCase().endsWith('.skp')) {
         await this.addModelFileToLibrary(f, true);
         customInput.value = '';

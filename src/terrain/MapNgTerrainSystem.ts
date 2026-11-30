@@ -180,10 +180,12 @@ export class MapNgTerrainSystem {
   public createTerrain(config: MapNgTerrainConfig): Mesh {
     this.disposeTerrain();
 
-    this.widthM = Math.max(40, Math.min(2000, config.widthM || 160));
-    this.depthM = Math.max(40, Math.min(2000, config.depthM || 160));
+    this.widthM = Math.max(20, Math.min(10000, config.widthM || 160));
+    this.depthM = Math.max(20, Math.min(10000, config.depthM || 160));
     this.minElevationM = Number.isFinite(config.minElevationM) ? config.minElevationM : -3;
     this.maxElevationM = Number.isFinite(config.maxElevationM) ? config.maxElevationM : 14;
+    // Auto-scale default brush radius proportionally for large real-world MapNG estates (1km..4km)!
+    this.brushRadiusM = Math.max(4, Math.min(120, +(Math.max(this.widthM, this.depthM) * 0.04).toFixed(1)));
     this.res = Math.max(64, Math.min(192, config.resolution || 128));
 
     const gridW = this.res + 1;
