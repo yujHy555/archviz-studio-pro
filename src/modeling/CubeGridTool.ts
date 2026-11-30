@@ -601,7 +601,7 @@ export class CubeGridTool {
     if (sel.axis !== 1) return this.pull(4);
 
     this.pushUndoSnapshot();
-    const wallThickQ = Math.max(1, Math.min(2, this.stepQ)); // 0.25m or 0.50m crisp walls
+    const wallThickQ = Math.max(1, Math.min(2, this.wallThicknessQ)); // Respects selected standard Wall Size thickness!
     const wallH_Q = Math.max(4, Math.round(wallHeightM / QUANTUM_M));
     const yStart = sel.sign > 0 ? sel.planeQ : sel.planeQ - wallH_Q;
     const yEnd = yStart + wallH_Q;

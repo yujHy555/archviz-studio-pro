@@ -725,7 +725,8 @@ export class ThirdPersonCharacterController {
       if (Number.isFinite(minY) && Number.isFinite(maxY) && maxY - minY > 0.1) {
         const sc = spec.heightM / (maxY - minY);
         pivot.scaling.setAll(sc);
-        pivot.position.y = -minY * sc + (spec.groundOffsetM || 0);
+        // Seat sneakers 100% flush onto grass/cobbles/floors (compensates for Mixamo T-pose vs Idle sole height!)
+        pivot.position.y = -minY * sc + (spec.groundOffsetM || 0) - 0.028;
       }
       if (spec.facingOffsetRad) {
         pivot.rotation.y = spec.facingOffsetRad;

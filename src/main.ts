@@ -266,6 +266,8 @@ class ArchvizStudioProApp {
   private cadUnderlay!: CadVectorUnderlayStudio;
   private newPlotMode: 'flat' | 'mapng' = 'flat';
   private terrainBrushDragging = false;
+  private white1mGridMesh: LinesMesh | null = null;
+  private white1mGridVisible = false;
 
   private getDesktopBridge(): ArchvizDesktopBridge | undefined {
     return (window as unknown as { archvizDesktop?: ArchvizDesktopBridge }).archvizDesktop;
@@ -1565,7 +1567,8 @@ class ArchvizStudioProApp {
   private async loadBlueprint(
     design: BlueprintDesign,
     stageFurniture: boolean,
-    skipHistory = false
+    skipHistory = false,
+    opts?: { keepCadUnderlay?: boolean; keepTerrain?: boolean }
   ): Promise<void> {
     const myGen = ++this.loadGeneration;
     const showPreloader = !skipHistory;
@@ -1598,6 +1601,19 @@ class ArchvizStudioProApp {
     this.updatePlacementHud(null);
     if (this.cubeGrid.active) this.setCubeGridMode(false);
     this.cubeGrid.clearAll();
+    if (!opts?.keepCadUnderlay) {
+      this.cadUnderlay?.disposeAll();
+      document.getElementById('cadUnderlayPanel')?.classList.add('hidden');
+    }
+    if (!opts?.keepTerrain) {
+      if (this.terrainSystem) {
+        this.terrainSystem.activeTool = 'none';
+        this.terrainSystem.disposeTerrain();
+      }
+      document.getElementById('terrainBrushHud')?.classList.add('hidden');
+      document.getElementById('btnToolSculptPie')?.classList.remove('active');
+      document.getElementById('btnToolPaintPie')?.classList.remove('active');
+    }
     this.matMgr.clearPlacedFurniture();
     this.foliageSystem.clear();
     if (this.measureLine) {
@@ -1728,6 +1744,8 @@ class ArchvizStudioProApp {
     this.updatePlacementHud(null);
     if (this.cubeGrid.active) this.setCubeGridMode(false);
     this.cubeGrid.clearAll();
+    this.cadUnderlay?.disposeAll();
+    document.getElementById('cadUnderlayPanel')?.classList.add('hidden');
     if (this.charController.active) {
       this.charController.deactivate();
       this.usePlayerInTour = false;
@@ -5001,6 +5019,60 @@ class ArchvizStudioProApp {
       this.terrainSystem.brushStrength = Number(slStr.value) || 0.55;
       if (valStr) valStr.textContent = `${Math.round(this.terrainSystem.brushStrength * 100)}%`;
     });
+    const slUv = document.getElementById('slTerrainUvScale') as HTMLInputElement | null;
+    const valUv = document.getElementById('valTerrainUvScale');
+    slUv?.addEventListener('input', () => {
+      const sc = Number(slUv.value) || 1.0;
+      this.terrainSystem.setPaintUvScale(sc);
+      if (valUv) valUv.textContent = `${sc.toFixed(1)}×`;
+    });
+
+    // White 1m × 1m Metric Grid Overlay Toggle (works in ALL 3D views + Sculpt & Paint!)
+    const btn1mGrid = document.getElementById('btnToggle1mGrid');
+    const rebuildWhite1mGrid = () => {
+      if (this.white1mGridMesh) {
+        this.white1mGridMesh.dispose();
+        this.white1mGridMesh = null;
+      }
+      if (!this.white1mGridVisible) return;
+      const halfSpan = this.terrainSystem?.isActive
+        ? Math.min(80, Math.round(Math.max(this.terrainSystem.widthM, this.terrainSystem.depthM) * 0.5))
+        : Math.min(60, Math.max(24, Math.ceil(Math.max(this.activeDesign?.widthM || 30, this.activeDesign?.depthM || 30) * 0.75)));
+      const lines: Vector3[][] = [];
+      const yAt = (x: number, z: number) => {
+        if (this.terrainSystem?.isActive) {
+          const h = this.terrainSystem.getHeightAt(x, z);
+          if (h !== null) return h + 0.045;
+        }
+        return 0.035;
+      };
+      const stepSub = this.terrainSystem?.isActive ? 2 : halfSpan * 2;
+      for (let i = -halfSpan; i <= halfSpan; i += 1) {
+        const rowX: Vector3[] = [];
+        const rowZ: Vector3[] = [];
+        for (let t = -halfSpan; t <= halfSpan; t += stepSub) {
+          rowX.push(new Vector3(t, yAt(t, i), i));
+          rowZ.push(new Vector3(i, yAt(i, t), t));
+        }
+        lines.push(rowX, rowZ);
+      }
+      const grid = MeshBuilder.CreateLineSystem('White_1m_Metric_Grid', { lines }, this.scene);
+      grid.color = new Color3(1, 1, 1);
+      grid.alpha = 0.34;
+      grid.isPickable = false;
+      this.white1mGridMesh = grid;
+    };
+    btn1mGrid?.addEventListener('click', () => {
+      this.white1mGridVisible = !this.white1mGridVisible;
+      btn1mGrid.classList.toggle('active', this.white1mGridVisible);
+      rebuildWhite1mGrid();
+      this.toast(this.white1mGridVisible ? '⊞ White 1m × 1m Grid Overlay: ON' : '⊞ White 1m × 1m Grid Overlay: OFF');
+    });
+    const prevOnTerrChanged = this.terrainSystem.onTerrainChanged;
+    this.terrainSystem.onTerrainChanged = () => {
+      prevOnTerrChanged?.();
+      if (this.white1mGridVisible) rebuildWhite1mGrid();
+    };
 
     // Hotkeys: Shift+S (Sculpt Pie), Shift+P (Paint Pie), Esc (Close Pie / Exit Brush)
     window.addEventListener('keydown', (e) => {
@@ -5191,7 +5263,7 @@ class ArchvizStudioProApp {
       try {
         this.setScenePreloader(25, 'Auto-Generating 3D Shell', 'Extruding walls, doors & windows from CAD...');
         const cadDesign = await this.cadUnderlay.autoExtrudeActiveSelection();
-        await this.loadBlueprint(cadDesign, false);
+        await this.loadBlueprint(cadDesign, false, false, { keepCadUnderlay: true });
         this.cadUnderlay.rebuildUnderlayVisuals();
         this.toast(`⚡ Generated 3D Shell (${cadDesign.widthM}m × ${cadDesign.depthM}m)`);
       } catch (err: any) {
@@ -5304,6 +5376,15 @@ class ArchvizStudioProApp {
       if (gvFpsEl) gvFpsEl.textContent = fpsText;
     }
     const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
+
+    // Dynamic Player Shadow Frustum Tracking on large MapNG Real-World Terrains so shadows NEVER clip!
+    if (this.charController.active && this.terrainSystem?.isActive && this.sunRig?.sunLight) {
+      const p = this.charController.position;
+      const dir = this.sunRig.sunLight.direction;
+      if (dir) {
+        this.sunRig.sunLight.position.set(p.x - dir.x * 42, p.y - dir.y * 42, p.z - dir.z * 42);
+      }
+    }
 
     // Dynamically scale Right-Mouse-Button pan speed to camera distance so RMB drag is ultra-responsive!
     if (this.scene.activeCamera === this.orbitCam) {
@@ -5720,7 +5801,7 @@ class ArchvizStudioProApp {
             groundMaterial: 'garden_lawn_pbr',
             showBoundary: true,
           });
-          await this.loadBlueprint(cleanPlot, false);
+          await this.loadBlueprint(cleanPlot, false, false, { keepCadUnderlay: true });
           this.cadUnderlay.rebuildUnderlayVisuals();
         } else {
           this.hideScenePreloader();

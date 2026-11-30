@@ -87,6 +87,7 @@ export class MapNgTerrainSystem {
   private layerB: TerrainPaintMaterialId = 'soil';
   private satellitePixels: Uint8ClampedArray | null = null;
   private noiseField: Float32Array = new Float32Array(512 * 512);
+  public paintUvScale = 1.0; // Global UV repeat scale for painted PBR texture grain (1x..10x)
 
   // Active Sculpt / Paint tool state
   public activeTool: 'none' | 'sculpt' | 'paint' = 'none';
@@ -500,8 +501,15 @@ export class MapNgTerrainSystem {
     return { layerA: this.layerA, layerB: this.layerB };
   }
 
+  public setPaintUvScale(scale: number): void {
+    this.paintUvScale = Math.max(0.5, Math.min(12.0, scale || 1.0));
+    if (this.isActive && this.albedoTex) {
+      this.redrawSplatRect(0, 0, this.texSize - 1, this.texSize - 1);
+    }
+  }
+
   /**
-   * Ultra-responsive 2-Material PBR Splat Painting with dirty-rect GPU texture upload!
+   * Ultra-responsive 2-Material PBR Splat Painting with exact 1:1 UV alignment & dirty-rect GPU upload!
    */
   public paintAt(worldPos: Vector3): void {
     if (!this.isActive || !this.albedoTex) return;
@@ -509,8 +517,9 @@ export class MapNgTerrainSystem {
     const vz = worldPos.z / this.depthM + 0.5;
     if (ux < 0 || ux > 1 || vz < 0 || vz > 1) return;
 
+    // Match Babylon DynamicTexture V-inversion (vertex UV v = 1 - vz, canvas y=0 is top = v=1)!
     const cx = ux * (this.texSize - 1);
-    const cy = vz * (this.texSize - 1);
+    const cy = (1 - vz) * (this.texSize - 1);
     const radPxX = Math.max(2, (this.brushRadiusM / this.widthM) * this.texSize);
     const radPxY = Math.max(2, (this.brushRadiusM / this.depthM) * this.texSize);
 
@@ -551,10 +560,12 @@ export class MapNgTerrainSystem {
 
     for (let row = 0; row < h; row++) {
       const py = minY + row;
+      const sy = Math.floor(py * this.paintUvScale) % this.texSize;
       for (let col = 0; col < w; col++) {
         const px = minX + col;
+        const sx = Math.floor(px * this.paintUvScale) % this.texSize;
         const idx = py * this.texSize + px;
-        const n = this.noiseField[idx];
+        const n = this.noiseField[sy * this.texSize + sx];
 
         // Layer A color (Satellite imagery if loaded, else rich organic PBR grass/material A)
         let rA: number, gA: number, bA: number;
@@ -570,7 +581,7 @@ export class MapNgTerrainSystem {
         }
 
         // Layer B color (e.g., Ground Soil / Estate Gravel / Sandstone Rock)
-        const nB = this.noiseField[((py * 2) % this.texSize) * this.texSize + ((px * 2) % this.texSize)];
+        const nB = this.noiseField[((sy * 2) % this.texSize) * this.texSize + ((sx * 2) % this.texSize)];
         const rB = palB.accentHex[0] + (palB.baseHex[0] - palB.accentHex[0]) * nB;
         const gB = palB.accentHex[1] + (palB.baseHex[1] - palB.accentHex[1]) * nB;
         const bB = palB.accentHex[2] + (palB.baseHex[2] - palB.accentHex[2]) * nB;
