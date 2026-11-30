@@ -4,6 +4,7 @@ import {
   Mesh,
   PBRMaterial,
   StandardMaterial,
+  ShaderMaterial,
   BaseTexture,
   VertexBuffer,
   Vector3,
@@ -362,16 +363,24 @@ export async function exportSelectedModelAsZip(
   onStatus?: (msg: string) => void
 ): Promise<{ fileName: string; fileCount: number; hasNativeBlend: boolean }> {
   const safeName = (modelLabel || 'Selected_Model').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'Model';
-  const meshSet = new Set<AbstractMesh>(meshes);
+  const cleanMeshes = meshes.filter((m) => m && !m.isDisposed() && !(m.material instanceof ShaderMaterial));
   const allowedNodes = new Set<unknown>();
-  for (const m of meshes) {
+  const savedLightmaps = new Map<PBRMaterial, BaseTexture | null>();
+  for (const m of cleanMeshes) {
     let cur: any = m;
     while (cur) {
       allowedNodes.add(cur);
       cur = cur.parent;
     }
+    if (m.material instanceof PBRMaterial && m.material.lightmapTexture && !savedLightmaps.has(m.material)) {
+      savedLightmaps.set(m.material, m.material.lightmapTexture);
+      m.material.lightmapTexture = null;
+    }
   }
   const shouldExportNode = (node: unknown) => allowedNodes.has(node);
+  const restoreLightmaps = () => {
+    for (const [mat, lm] of savedLightmaps.entries()) mat.lightmapTexture = lm;
+  };
 
   const zipEntries: ZipEntry[] = [];
   onStatus?.(`Extracting PBR textures for "${modelLabel}"...`);
@@ -382,7 +391,7 @@ export async function exportSelectedModelAsZip(
   const needGlb = format === 'glb' || format === 'blend' || format === 'bundle';
   if (needGlb) {
     onStatus?.(`Serializing 1:1 metric .GLB geometry...`);
-    const glbExport = await GLTF2Export.GLBAsync(scene, safeName, { shouldExportNode });
+    const glbExport = await GLTF2Export.GLBAsync(scene, safeName, { shouldExportNode, exportWithoutWaitingForScene: true });
     const glbKey = Object.keys(glbExport.glTFFiles).find((k) => k.endsWith('.glb'));
     if (glbKey) {
       const blob = glbExport.glTFFiles[glbKey] as Blob;
@@ -395,7 +404,7 @@ export async function exportSelectedModelAsZip(
 
   if (format === 'gltf' || format === 'bundle') {
     onStatus?.(`Serializing .GLTF + .BIN...`);
-    const gltfExport = await GLTF2Export.GLTFAsync(scene, safeName, { shouldExportNode });
+    const gltfExport = await GLTF2Export.GLTFAsync(scene, safeName, { shouldExportNode, exportWithoutWaitingForScene: true });
     for (const [fname, content] of Object.entries(gltfExport.glTFFiles)) {
       if (content instanceof Blob) {
         zipEntries.push({ name: fname, data: new Uint8Array(await content.arrayBuffer()) });
@@ -460,9 +469,10 @@ export async function exportSelectedModelAsZip(
     `Archviz Studio Pro — 3D Model Export Package`,
     `Model: ${modelLabel}`,
     `Format: ${format.toUpperCase()}`,
-    `Meshes: ${meshSet.size} | Extracted Textures: ${texEntries.length}`,
+    `Meshes: ${cleanMeshes.length} | Extracted Textures: ${texEntries.length}`,
     `Native .blend included: ${hasNativeBlend ? 'YES (packed PBR materials)' : format === 'blend' || format === 'bundle' ? 'Use open_in_blender.py or Desktop Edition for direct .blend' : 'N/A'}`,
   ].join('\n');
+  restoreLightmaps();
   zipEntries.push({ name: 'README.txt', data: new TextEncoder().encode(readme) });
 
   onStatus?.(`Packaging ${zipEntries.length} files into 1 .ZIP archive...`);

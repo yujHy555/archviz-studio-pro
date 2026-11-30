@@ -39,10 +39,19 @@ import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode, CinemaLo
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
 import { DynamicSkyCloudsSystem, CloudPresetId, SkyVisibilityMode } from './environment/DynamicSkyCloudsSystem';
-import { CloudNineWeatherSystem, WeatherModeId } from './environment/CloudNineWeatherSystem';
+import { CloudNineWeatherSystem, WeatherModeId, RoofExclusionZone } from './environment/CloudNineWeatherSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
 import { exportSelectedModelAsZip, ModelExportFormatId } from './export/ModelExportPieZip';
+import {
+  ExportStudioConfig,
+  ExportWalkthroughPayload,
+  collectScopedSceneMeshes,
+  buildPlayableVercelGameFiles,
+  downloadPlayableGameZip,
+  exportFullScene3D,
+  uint8ToBase64,
+} from './export/ExportStudioBuilder';
 import { BlueprintOverlayRenderer } from './viewport/BlueprintOverlayRenderer';
 import { BlenderNavGizmo, OrthoSnapView } from './viewport/BlenderNavGizmo';
 import { InteractiveSurfacePlacer } from './viewport/InteractiveSurfacePlacer';
@@ -83,6 +92,16 @@ interface ArchvizDesktopBridge {
     filters?: Array<{ name: string; extensions: string[] }>;
   }) => Promise<{ canceled: boolean; filePath?: string }>;
   revealInExplorer?: (filePath: string) => Promise<boolean>;
+  openExternalUrl?: (url: string) => Promise<boolean>;
+  switchRenderBackend?: (backend: GraphicsBackendId) => Promise<{ ok: boolean; relaunching?: boolean }>;
+  exportGithubVercelProject?: (opts: {
+    slug: string;
+    files: Array<{ path: string; base64: string }>;
+    githubRepoUrl?: string;
+    branch?: string;
+    commitMessage?: string;
+    autoPush?: boolean;
+  }) => Promise<{ ok: boolean; exportDir?: string; fileCount?: number; pushed?: boolean; gitStatus?: string; vercelImportUrl?: string; error?: string }>;
   getPathForFile?: (file: File) => string;
   importSketchupFile?: (
     skpPath: string,
@@ -107,6 +126,11 @@ class ArchvizStudioProApp {
   private cloudNineWeather!: CloudNineWeatherSystem;
   private cloudNineSplashShown = false;
   private lastAutoNightLights: boolean | null = null;
+  private lastVercelDeployUrl = 'https://vercel.com/new';
+  private resizeRafId = 0;
+  private resizeCommitTimer: number | null = null;
+  private lastAppliedCanvasW = 0;
+  private lastAppliedCanvasH = 0;
   private matMgr: AssetMaterialManager;
   private bpGen: BlueprintGenerator;
   private bakingEngine: GuidedBakingEngine;
@@ -263,8 +287,21 @@ class ArchvizStudioProApp {
         this.toast(
           `Switching Render Engine to ${next === 'webgpu' ? '⚡ WebGPU (DirectX 12 / Vulkan)' : 'WebGL2 (Compatibility)'}...`
         );
-        // Cleanly shut down active WebGPU/WebGL2 swapchain & GPU resources BEFORE reloading
-        // so Dawn/DX12 never submits to a destroyed swapchain or leaves stale black PBR textures!
+        // In Standalone Desktop Edition, perform a clean 1s GPU-process relaunch so Dawn (WebGPU DX12)
+        // and ANGLE (WebGL2 D3D11) NEVER share stale irradiance/texture state (0% black-building bug!)
+        const deskBridge = this.getDesktopBridge();
+        if (deskBridge?.switchRenderBackend) {
+          setTimeout(() => {
+            try {
+              this.engine.stopRenderLoop();
+              this.scene.dispose();
+              this.engine.dispose();
+            } catch {}
+            void deskBridge.switchRenderBackend!(next);
+          }, 120);
+          return;
+        }
+        // Web browser fallback: cleanly shut down swapchain before cache-busted reload
         setTimeout(() => {
           try {
             this.engine.stopRenderLoop();
@@ -391,6 +428,7 @@ class ArchvizStudioProApp {
       },
       shouldIgnoreKeyboard: () => this.charSelector?.hasKeyboardFocus() ?? false,
       getSolidObstacles: () => this.getSolidFurnitureObstacles(),
+      getDynamicNpcObstacles: () => this.spawnNpcSys?.getNpcCollisionPositions() || [],
       isFloorWheelOpen: () => this.floorPieOpen,
       onToggleFloorWheel: () => this.setFloorPieOpen(!this.floorPieOpen),
       onFloorWheelStep: (dir) => this.stepFloorPieSlice(dir),
@@ -472,6 +510,7 @@ class ArchvizStudioProApp {
     this.cubeGrid.onGeometryRebuilt = (meshes) => {
       this.sunRig.applyActiveShadingToMeshes(meshes, true);
       this.charController?.refreshArchitectureCache();
+      this.syncWeatherRoofExclusionZones();
       this.renderOutlinerTree();
     };
     this.cubeGrid.onCleared = () => {
@@ -612,33 +651,17 @@ class ArchvizStudioProApp {
       this.navGizmo.render();
     });
 
-    window.addEventListener('resize', () => {
-      this.applyAdaptiveResolution();
-      this.syncBlueprintOverlayCanvas();
-      this.charSelector?.resize();
-    });
-    // ResizeObserver guarantees instant adaptive resolution on window drag, monitor DPI switch, or split-pane resize!
+    window.addEventListener('resize', () => this.scheduleResponsiveResize(false));
+    // Single coalesced ResizeObserver guarantees silky-fast 60-120Hz window & panel resizing with ZERO GPU swapchain stalls!
     if (typeof ResizeObserver !== 'undefined') {
       const vpStage = document.getElementById('viewportStage');
       const splitLayer = document.getElementById('blueprintSplitLayer');
-      const ro = new ResizeObserver(() => {
-        this.applyAdaptiveResolution();
-        this.syncBlueprintOverlayCanvas();
-        this.charSelector?.resize();
-        const uvPane = document.getElementById('cadUvEditorPane');
-        if (uvPane && !uvPane.classList.contains('hidden')) {
-          this.uvEditor?.render(this.bakingEngine.settings.resolution);
-        }
-      });
+      const ro = new ResizeObserver(() => this.scheduleResponsiveResize(false));
       if (vpStage) ro.observe(vpStage);
       if (splitLayer) ro.observe(splitLayer);
     }
     window.addEventListener('orientationchange', () => {
-      setTimeout(() => {
-        this.applyAdaptiveResolution();
-        this.syncBlueprintOverlayCanvas();
-        this.charSelector?.resize();
-      }, 180);
+      setTimeout(() => this.scheduleResponsiveResize(true), 140);
     });
   }
 
@@ -675,6 +698,39 @@ class ArchvizStudioProApp {
     this.canvas.addEventListener('pointercancel', endPan);
   }
 
+  /** Registers exact covered building, garage & CubeGrid roof boxes so rain & snow NEVER pass through roofs indoors! */
+  private syncWeatherRoofExclusionZones(): void {
+    const zones: RoofExclusionZone[] = [];
+    if (this.activeDesign && !this.activeDesign.isEmptyPlot) {
+      const hw = this.activeDesign.widthM * 0.5 + 0.35;
+      const hd = this.activeDesign.depthM * 0.5 + 0.35;
+      const roofY = this.activeDesign.storeyCount * this.activeDesign.storeyHeightM + 0.35;
+      zones.push({ minX: -hw, maxX: hw, minZ: -hd, maxZ: hd, roofY });
+      if (this.activeDesign.hasGarage) {
+        // Cover adjacent attached garage wing as well
+        zones.push({
+          minX: -hw - 7.4,
+          maxX: -hw + 0.5,
+          minZ: -hd,
+          maxZ: hd * 0.35,
+          roofY: this.activeDesign.storeyHeightM + 0.35,
+        });
+      }
+    }
+    // Also exclude rain/snow inside any roofed CubeGrid rooms the user builds!
+    const cgBounds = this.cubeGrid?.getStructureWorldBounds();
+    if (cgBounds && cgBounds.max.y - cgBounds.min.y > 2.2) {
+      zones.push({
+        minX: cgBounds.min.x,
+        maxX: cgBounds.max.x,
+        minZ: cgBounds.min.z,
+        maxZ: cgBounds.max.z,
+        roofY: cgBounds.max.y + 0.12,
+      });
+    }
+    this.cloudNineWeather?.setRoofExclusionZones(zones);
+  }
+
   private getSolidFurnitureObstacles(): Array<{
     minX: number;
     maxX: number;
@@ -693,8 +749,8 @@ class ArchvizStudioProApp {
     for (const item of this.matMgr.placedModels) {
       if (!item.visible) continue;
       const lid = item.modelId.toLowerCase();
-      // Skip decorative window curtains & overhead patio umbrellas (umbrella pole sits inside outdoor table!)
-      if (lid.includes('curtain') || lid.includes('umbrella') || lid.includes('rug') || lid.includes('carpet')) continue;
+      // Curtains ARE solid blockers (players cannot walk through curtains); only skip flat rugs & overhead umbrella canopy!
+      if (lid.includes('umbrella') || lid.includes('rug') || lid.includes('carpet')) continue;
       item.root.computeWorldMatrix(true);
       const b = item.root.getHierarchyBoundingVectors(true);
       if (!Number.isFinite(b.min.x) || !Number.isFinite(b.max.x)) continue;
@@ -713,10 +769,59 @@ class ArchvizStudioProApp {
     return out;
   }
 
+  /**
+   * Coalesced, ultra-responsive window & panel resizer:
+   * - Updates lightweight 2D canvases (CAD, UV Editor) smoothly via 1 RAF
+   * - Debounces heavy WebGPU swapchain reallocation (engine.resize) by 60ms during live drag so resizing is 100% butter-smooth!
+   */
+  private scheduleResponsiveResize(immediate = false): void {
+    const syncLightweight = () => {
+      this.syncBlueprintOverlayCanvas();
+      this.charSelector?.resize();
+      const uvPane = document.getElementById('cadUvEditorPane');
+      if (uvPane && !uvPane.classList.contains('hidden')) {
+        this.uvEditor?.render(this.bakingEngine.settings.resolution);
+      }
+    };
+
+    if (immediate) {
+      if (this.resizeCommitTimer !== null) {
+        window.clearTimeout(this.resizeCommitTimer);
+        this.resizeCommitTimer = null;
+      }
+      this.applyAdaptiveResolution();
+      syncLightweight();
+      return;
+    }
+
+    if (!this.resizeRafId) {
+      this.resizeRafId = requestAnimationFrame(() => {
+        this.resizeRafId = 0;
+        syncLightweight();
+      });
+    }
+    if (this.resizeCommitTimer !== null) {
+      window.clearTimeout(this.resizeCommitTimer);
+    }
+    this.resizeCommitTimer = window.setTimeout(() => {
+      this.resizeCommitTimer = null;
+      this.applyAdaptiveResolution();
+      syncLightweight();
+    }, 65);
+  }
+
   private applyAdaptiveResolution(): void {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    if (w < 4 || h < 4) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (targetW === this.lastAppliedCanvasW && targetH === this.lastAppliedCanvasH) return;
+    this.lastAppliedCanvasW = targetW;
+    this.lastAppliedCanvasH = targetH;
     this.engine.setHardwareScalingLevel(1 / dpr);
-    this.engine.resize(true);
+    this.engine.resize(false);
   }
 
   private toast(msg: string): void {
@@ -1428,6 +1533,7 @@ class ArchvizStudioProApp {
     this.renderStoreyControls();
     this.renderRoomQuickButtons();
     this.tourMinimap.setDesign(design);
+    this.syncWeatherRoofExclusionZones();
     this.renderMinimapStoreyTabs();
     this.renderOutlinerTree();
     this.refreshGuidedBakingUI();
@@ -1547,6 +1653,7 @@ class ArchvizStudioProApp {
       this.renderMinimapStoreyTabs();
       this.renderOutlinerTree();
       this.refreshGuidedBakingUI();
+      this.syncWeatherRoofExclusionZones();
       this.syncBlueprintOverlayCanvas();
       this.setSplitView(false);
       this.switchToOrbit();
@@ -2409,6 +2516,10 @@ class ArchvizStudioProApp {
     } else if (this.selectedIesLight) {
       center = this.selectedIesLight.root.position.clone();
       radius = 2.8;
+      hasObject = true;
+    } else if (this.selectedNode instanceof TransformNode && this.selectedNode.metadata?.playerPuppetKind) {
+      center = this.selectedNode.position.add(new Vector3(0, 1.0, 0));
+      radius = 4.2;
       hasObject = true;
     } else if (this.selectedNode instanceof AbstractMesh) {
       this.selectedNode.computeWorldMatrix(true);
@@ -3692,14 +3803,8 @@ class ArchvizStudioProApp {
       // ignore storage errors
     }
 
-    const syncMiddleAdaptive = () => {
-      this.applyAdaptiveResolution();
-      this.syncBlueprintOverlayCanvas();
-      this.charSelector?.resize();
-      const uvPane = document.getElementById('cadUvEditorPane');
-      if (uvPane && !uvPane.classList.contains('hidden')) {
-        this.uvEditor?.render(this.bakingEngine.settings.resolution);
-      }
+    const syncMiddleAdaptive = (immediate = false) => {
+      this.scheduleResponsiveResize(immediate);
     };
 
     const applyDockWidths = (save = false) => {
@@ -3765,7 +3870,7 @@ class ArchvizStudioProApp {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       applyDockWidths(true);
-      requestAnimationFrame(syncMiddleAdaptive);
+      syncMiddleAdaptive(true);
     };
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', endDrag);
@@ -4108,6 +4213,42 @@ class ArchvizStudioProApp {
       if (!pick || !pick.hit || !pick.pickedPoint || !pick.pickedMesh) {
         this.clearSelection();
         return;
+      }
+
+      // Clicking any individual NPC Spline Waypoint sphere in 3D immediately selects that spline & waypoint for editing!
+      const npcSplineId = pick.pickedMesh.metadata?.npcSplineId as string | undefined;
+      if (npcSplineId) {
+        const wpIdx = (pick.pickedMesh.metadata?.npcWpIndex as number) ?? 0;
+        this.spawnNpcSys.selectNpc(npcSplineId, wpIdx);
+        this.setSplitView(true, 42);
+        this.selectCadPaneTab('spawns');
+        this.toast(`🎯 Selected Spline Waypoint #${wpIdx + 1} — toggle Motion ↔ Idle or adjust duration in panel!`);
+        return;
+      }
+
+      // Clicking ANY Player Spawn Character OR Background NPC in 3D selects & makes them transformable with W/E/R Gizmos + opens their properties!
+      const puppetKind = pick.pickedMesh.metadata?.playerPuppetKind as 'spawn' | 'npc' | undefined;
+      if (puppetKind) {
+        const npcId = pick.pickedMesh.metadata?.npcId as string | undefined;
+        const info = puppetKind === 'npc' && npcId
+          ? this.spawnNpcSys.getNpcInfo(npcId)
+          : this.spawnNpcSys.getSpawnPreviewInfo();
+        if (info) {
+          this.selectedFurniture = null;
+          this.selectedIesLight = null;
+          this.selectedNode = info.root;
+          this.applyLightBlueOutline(info.meshes);
+          if (this.gizmoMode === 'select') this.setGizmoMode('move');
+          else this.gizmoMgr.attachToNode(info.root);
+          if (puppetKind === 'npc' && npcId) {
+            this.spawnNpcSys.selectNpc(npcId);
+          }
+          this.setSplitView(true, 42);
+          this.selectCadPaneTab('spawns');
+          this.updateSelectionBar();
+          this.toast(`🎯 Selected ${info.label} — Move [W] / Rotate [E] / Scale [R] or edit properties in panel!`);
+          return;
+        }
       }
 
       // Clicking a door directly in Walk/Tour mode opens/closes it immediately!
@@ -4476,6 +4617,13 @@ class ArchvizStudioProApp {
       this.renderOutlinerTree();
       this.recordUndoState();
       this.toast(`Deleted IES Light "${label}" — Press Ctrl+Z to Undo`);
+    } else if (this.selectedNode instanceof TransformNode && this.selectedNode.metadata?.playerPuppetKind === 'npc') {
+      const npcId = this.selectedNode.metadata?.npcId as string | undefined;
+      if (npcId) {
+        this.spawnNpcSys.removeBackgroundNpc(npcId);
+        this.clearSelection();
+        this.toast('Removed selected Background NPC & spline loop');
+      }
     } else if (this.selectedNode instanceof AbstractMesh) {
       const mesh = this.selectedNode;
       const label = this.getSelectedLabel();
@@ -4561,6 +4709,9 @@ class ArchvizStudioProApp {
     this.cloudNineWeather?.update(dt, this.sunRig.timeHour);
     this.skyClouds.storminess = this.cloudNineWeather?.getStorminess() ?? 0;
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    if (this.selectedNode instanceof TransformNode && this.selectedNode.metadata?.playerPuppetKind) {
+      this.spawnNpcSys?.syncFromGizmoNode(this.selectedNode);
+    }
     this.spawnNpcSys?.update(dt);
     const elevState = this.elevatorCtrl.update(
       dt,
@@ -4820,6 +4971,7 @@ class ArchvizStudioProApp {
           document.getElementById('cadSpawnsPane')?.classList.add('hidden');
           document.getElementById('cadUvEditorPane')?.classList.add('hidden');
           document.getElementById('cadCloudNinePane')?.classList.add('hidden');
+          document.getElementById('cadExportStudioPane')?.classList.add('hidden');
           this.setSplitView(true, 100);
           this.activateLeftTab('outliner');
         } else if (mode === 'baking') {
@@ -4839,6 +4991,10 @@ class ArchvizStudioProApp {
             this.cloudNineSplashShown = true;
             this.showCloudNineSplash(true);
           }
+        } else if (mode === 'export') {
+          // 🚀 EXPORT STUDIO: Automated GitHub/Vercel Playable Game + Full Scene 3D Formats (.BLEND, .GLB, .OBJ, .STL, ZIP)
+          this.setSplitView(true, 42);
+          this.selectCadPaneTab('export');
         } else if (mode === 'split') {
           this.setSplitView(true, 42);
         } else {
@@ -5335,7 +5491,11 @@ class ArchvizStudioProApp {
     };
     document.getElementById('btnRunFullAutoBake')?.addEventListener('click', () => void runFullBake());
     document.getElementById('btnAutoBakeAll')?.addEventListener('click', () => void runFullBake());
-    document.getElementById('btnExportSteynCity')?.addEventListener('click', () => void this.executeBakingStep(5));
+    document.getElementById('btnExportSteynCity')?.addEventListener('click', () => {
+      this.setSplitView(true, 42);
+      this.selectCadPaneTab('export');
+      this.toast('🚀 Opened Export Studio — Dial in Vercel/GitHub Playable Game or Full Scene 3D Model Export!');
+    });
 
     // Selection Quick Bar
     document.getElementById('btnSelFocus')?.addEventListener('click', () => this.frameSelectionOrScene());
@@ -5605,6 +5765,15 @@ class ArchvizStudioProApp {
     (document.getElementById('togShowNpcGuides') as HTMLInputElement | null)?.addEventListener('change', (e) => {
       this.spawnNpcSys.setShowGuidesInEdit((e.target as HTMLInputElement).checked);
     });
+    (document.getElementById('togShowSplinesAllViews') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      const showAll = (e.target as HTMLInputElement).checked;
+      this.spawnNpcSys.setShowSplinesInAllViews(showAll);
+      this.toast(
+        showAll
+          ? '👁 Approved spline paths now visible across all editor views'
+          : '👁 Approved spline paths now show only inside Player & NPC Spawns tab'
+      );
+    });
     document.getElementById('btnClearAllNpcs')?.addEventListener('click', () => {
       this.spawnNpcSys.clearAllNpcs();
       this.toast('Cleared all Background NPCs & spline paths');
@@ -5778,6 +5947,36 @@ class ArchvizStudioProApp {
       this.sunRig.setOptimizationTier(tier);
       this.toast(`⚡ Cloud Nine Optimization Tier → ${tier.toUpperCase()}`);
     });
+    (document.getElementById('togC9PpMaster') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      this.sunRig.setCloudNinePostProcess({
+        masterEnabled: on,
+        bloomEnabled: on && ((document.getElementById('togC9Bloom') as HTMLInputElement | null)?.checked ?? true),
+        sharpenEnabled: on && ((document.getElementById('togC9Sharpen') as HTMLInputElement | null)?.checked ?? true),
+        chromaticAberrationEnabled: on && ((document.getElementById('togC9Chroma') as HTMLInputElement | null)?.checked ?? true),
+      });
+    });
+    (document.getElementById('togC9ToneMap') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ toneMappingEnabled: (e.target as HTMLInputElement).checked });
+    });
+    (document.getElementById('togC9Bloom') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ bloomEnabled: (e.target as HTMLInputElement).checked });
+    });
+    (document.getElementById('togC9Sharpen') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ sharpenEnabled: (e.target as HTMLInputElement).checked });
+    });
+    (document.getElementById('togC9Chroma') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ chromaticAberrationEnabled: (e.target as HTMLInputElement).checked });
+    });
+    (document.getElementById('togC9Vignette') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ vignetteEnabled: (e.target as HTMLInputElement).checked });
+    });
+    (document.getElementById('togC9ColorGrade') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ colorCurvesEnabled: (e.target as HTMLInputElement).checked });
+    });
+    (document.getElementById('togC9Fxaa') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.sunRig.setCloudNinePostProcess({ fxaaEnabled: (e.target as HTMLInputElement).checked });
+    });
     bindRange('slC9Exp', 'valC9Exp', (v) => `${v.toFixed(2)} EV`, (v) => this.sunRig.setCloudNinePostProcess({ exposure: v }));
     bindRange('slC9Contrast', 'valC9Contrast', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ contrast: v }));
     bindRange('slC9Bloom', 'valC9Bloom', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ bloomEnabled: v > 0.005, bloomWeight: v }));
@@ -5786,6 +5985,22 @@ class ArchvizStudioProApp {
     bindRange('slC9Vignette', 'valC9Vignette', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ vignetteWeight: v }));
     bindRange('slC9Sat', 'valC9Sat', (v) => (v >= 0 ? `+${Math.round(v)}` : `${Math.round(v)}`), (v) => this.sunRig.setCloudNinePostProcess({ saturation: v }));
     bindRange('slC9Warmth', 'valC9Warmth', (v) => (v >= 0 ? `+${Math.round(v)}` : `${Math.round(v)}`), (v) => this.sunRig.setCloudNinePostProcess({ warmth: v }));
+
+    // ==================== 🚀 EXPORT STUDIO CONTROLS ====================
+    document.getElementById('btnExpRefreshAudit')?.addEventListener('click', () => this.refreshExportStudioAudit(false));
+    document.getElementById('btnExpDownloadVercelZip')?.addEventListener('click', () => void this.runVercelGameExport('zip'));
+    document.getElementById('btnExpPushGithubVercel')?.addEventListener('click', () => void this.runVercelGameExport('github_push'));
+    document.getElementById('btnExpOpenVercel')?.addEventListener('click', () => {
+      const bridge = this.getDesktopBridge();
+      if (bridge?.openExternalUrl) void bridge.openExternalUrl(this.lastVercelDeployUrl);
+      else window.open(this.lastVercelDeployUrl, '_blank', 'noopener');
+    });
+    document.querySelectorAll<HTMLButtonElement>('.exp-fmt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fmt = (btn.dataset.scenefmt || 'glb') as ModelExportFormatId;
+        void this.runFullScene3DExport(fmt);
+      });
+    });
 
     // UV Editor Interactive Toolbar
     const syncUvChanBtns = () => {
@@ -6328,10 +6543,12 @@ class ArchvizStudioProApp {
     }
 
     const list = document.getElementById('activeNpcList');
+    const editorHost = document.getElementById('selectedNpcEditor');
     if (!list) return;
     if (this.spawnNpcSys.npcs.length === 0) {
       list.innerHTML =
         '<div class="camdir-empty">No background NPCs yet — spawn a predefined spline loop above or plot your own!</div>';
+      editorHost?.classList.add('hidden');
       return;
     }
 
@@ -6339,17 +6556,27 @@ class ArchvizStudioProApp {
     for (const rt of this.spawnNpcSys.npcs) {
       const c = rt.config;
       const spec = CHARACTER_ROSTER.find((x) => x.id === c.characterId) || CHARACTER_ROSTER[0];
+      const isSelected = this.spawnNpcSys.selectedNpcId === c.id;
       const row = document.createElement('div');
       row.className = 'camdir-item';
       row.style.flexDirection = 'column';
       row.style.alignItems = 'stretch';
       row.style.gap = '4px';
+      row.style.cursor = 'pointer';
+      if (isSelected) {
+        row.style.borderColor = '#22d3ee';
+        row.style.background = 'rgba(34, 211, 238, 0.14)';
+      }
+      row.addEventListener('click', () => {
+        this.spawnNpcSys.selectNpc(c.id);
+      });
 
+      const idleCount = (c.waypointSpecs || []).filter((w) => w.kind === 'idle').length;
       const top = document.createElement('div');
       top.style.display = 'flex';
       top.style.justifyContent = 'space-between';
       top.style.alignItems = 'center';
-      top.innerHTML = `<span style="font-weight:700;color:#f8fafc">${spec.badge || '🚶'} ${spec.name} • ${c.name}</span><span style="font-size:10px;color:#7dd3fc">${c.waypoints.length} pts</span>`;
+      top.innerHTML = `<span style="font-weight:700;color:#f8fafc">${isSelected ? '🎯 ' : ''}${spec.badge || '🚶'} ${spec.name} • ${c.name}</span><span style="font-size:10px;color:#7dd3fc">${c.waypoints.length} pts • ${idleCount} idle</span>`;
 
       const ctrls = document.createElement('div');
       ctrls.className = 'npc-row-controls';
@@ -6358,50 +6585,166 @@ class ArchvizStudioProApp {
       loopBtn.type = 'button';
       loopBtn.className = 'npc-mini-pill';
       loopBtn.textContent = c.closedLoop ? '🔄 Closed Loop' : '↔ Open Path';
-      loopBtn.title = 'Toggle between Closed Loop and Open Ping-Pong Spline';
-      loopBtn.addEventListener('click', () => {
+      loopBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         this.spawnNpcSys.updateNpcSettings(c.id, { closedLoop: !c.closedLoop });
       });
 
-      const idleDown = document.createElement('button');
-      idleDown.type = 'button';
-      idleDown.className = 'npc-mini-pill';
-      idleDown.textContent = 'Idle −1s';
-      idleDown.addEventListener('click', () => {
-        this.spawnNpcSys.updateNpcSettings(c.id, { idleDurationSec: Math.max(0, c.idleDurationSec - 1) });
-      });
-
-      const idleLbl = document.createElement('span');
-      idleLbl.style.fontSize = '10px';
-      idleLbl.style.color = '#fbbf24';
-      idleLbl.textContent =
-        c.idleWaypointIndex >= 0 && c.idleDurationSec > 0
-          ? `⭐ WP#${c.idleWaypointIndex + 1}: ${c.idleDurationSec.toFixed(1)}s`
-          : 'No Idle Stop';
-
-      const idleUp = document.createElement('button');
-      idleUp.type = 'button';
-      idleUp.className = 'npc-mini-pill';
-      idleUp.textContent = '+1s';
-      idleUp.addEventListener('click', () => {
-        this.spawnNpcSys.updateNpcSettings(c.id, {
-          idleWaypointIndex: c.idleWaypointIndex < 0 ? 1 : c.idleWaypointIndex,
-          idleDurationSec: Math.min(20, c.idleDurationSec + 1),
-        });
-      });
+      const speedLbl = document.createElement('span');
+      speedLbl.style.fontSize = '10px';
+      speedLbl.style.color = '#94a3b8';
+      speedLbl.textContent = `${c.walkSpeedMps.toFixed(2)} m/s`;
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'npc-mini-pill danger';
       delBtn.textContent = '✕';
       delBtn.title = 'Remove Background NPC';
-      delBtn.addEventListener('click', () => {
+      delBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         this.spawnNpcSys.removeBackgroundNpc(c.id);
       });
 
-      ctrls.append(loopBtn, idleDown, idleLbl, idleUp, delBtn);
+      ctrls.append(loopBtn, speedLbl, delBtn);
       row.append(top, ctrls);
       list.appendChild(row);
+    }
+
+    // Individual Selected Spline & Per-Waypoint Motion / Idle Editor!
+    if (editorHost) {
+      const selRt = this.spawnNpcSys.npcs.find((n) => n.config.id === this.spawnNpcSys.selectedNpcId) || this.spawnNpcSys.npcs[0];
+      if (!selRt) {
+        editorHost.classList.add('hidden');
+        return;
+      }
+      editorHost.classList.remove('hidden');
+      const sc = selRt.config;
+      const wSpecs = sc.waypointSpecs || [];
+      const activeWpIdx = Math.max(0, Math.min(this.spawnNpcSys.selectedWpIndex, wSpecs.length - 1));
+      const activeWp = wSpecs[activeWpIdx];
+
+      editorHost.innerHTML = '';
+      const head = document.createElement('div');
+      head.className = 'camdir-head';
+      head.textContent = `🎯 SELECTED SPLINE: ${sc.name.toUpperCase()} (CLICK ANY POINT TO EDIT)`;
+      editorHost.appendChild(head);
+
+      // Spline-level settings row (Character, Loop Mode, Walk Speed)
+      const splRow = document.createElement('div');
+      splRow.className = 'npc-row-controls';
+      splRow.style.marginBottom = '6px';
+
+      const charToggle = document.createElement('button');
+      charToggle.type = 'button';
+      charToggle.className = 'npc-mini-pill';
+      charToggle.textContent = sc.characterId === 'carla_01' ? '👩 Carla (Swap)' : '🧑 Alex (Swap)';
+      charToggle.addEventListener('click', () => {
+        void this.spawnNpcSys.changeNpcCharacter(sc.id, sc.characterId === 'carla_01' ? 'man_01' : 'carla_01');
+      });
+
+      const spdDn = document.createElement('button');
+      spdDn.type = 'button';
+      spdDn.className = 'npc-mini-pill';
+      spdDn.textContent = 'Speed −';
+      spdDn.addEventListener('click', () => {
+        this.spawnNpcSys.updateNpcSettings(sc.id, { walkSpeedMps: Math.max(0.5, +(sc.walkSpeedMps - 0.15).toFixed(2)) });
+      });
+
+      const spdVal = document.createElement('span');
+      spdVal.style.fontSize = '10px';
+      spdVal.style.color = '#7dd3fc';
+      spdVal.textContent = `${sc.walkSpeedMps.toFixed(2)} m/s`;
+
+      const spdUp = document.createElement('button');
+      spdUp.type = 'button';
+      spdUp.className = 'npc-mini-pill';
+      spdUp.textContent = '+';
+      spdUp.addEventListener('click', () => {
+        this.spawnNpcSys.updateNpcSettings(sc.id, { walkSpeedMps: Math.min(2.4, +(sc.walkSpeedMps + 0.15).toFixed(2)) });
+      });
+
+      splRow.append(charToggle, spdDn, spdVal, spdUp);
+      editorHost.appendChild(splRow);
+
+      // Per-Waypoint Selector Pills (click any waypoint #1..#N)
+      const wpStrip = document.createElement('div');
+      wpStrip.style.display = 'flex';
+      wpStrip.style.flexWrap = 'wrap';
+      wpStrip.style.gap = '4px';
+      wpStrip.style.marginBottom = '6px';
+      wSpecs.forEach((sp, idx) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'npc-mini-pill';
+        pill.textContent = sp.kind === 'idle' ? `⭐ #${idx + 1} (${sp.idleSec.toFixed(1)}s)` : `🚶 #${idx + 1}`;
+        if (idx === activeWpIdx) {
+          pill.style.borderColor = '#22d3ee';
+          pill.style.background = 'rgba(34, 211, 238, 0.28)';
+          pill.style.color = '#ffffff';
+        } else if (sp.kind === 'idle') {
+          pill.style.borderColor = '#fbbf24';
+          pill.style.color = '#fde68a';
+        }
+        pill.addEventListener('click', () => this.spawnNpcSys.selectNpc(sc.id, idx));
+        wpStrip.appendChild(pill);
+      });
+      editorHost.appendChild(wpStrip);
+
+      // Selected Waypoint Mode Toggle (Motion vs Idle) + Idle Duration Controls!
+      if (activeWp) {
+        const wpCtrl = document.createElement('div');
+        wpCtrl.className = 'npc-row-controls';
+
+        const btnMotion = document.createElement('button');
+        btnMotion.type = 'button';
+        btnMotion.className = 'npc-mini-pill';
+        btnMotion.textContent = '🚶 Motion Point';
+        if (activeWp.kind === 'motion') {
+          btnMotion.style.borderColor = '#38bdf8';
+          btnMotion.style.background = 'rgba(56, 189, 248, 0.25)';
+        }
+        btnMotion.addEventListener('click', () => this.spawnNpcSys.setWaypointKind(sc.id, activeWpIdx, 'motion'));
+
+        const btnIdle = document.createElement('button');
+        btnIdle.type = 'button';
+        btnIdle.className = 'npc-mini-pill';
+        btnIdle.textContent = '⭐ Idle Stop';
+        if (activeWp.kind === 'idle') {
+          btnIdle.style.borderColor = '#fbbf24';
+          btnIdle.style.background = 'rgba(251, 191, 36, 0.25)';
+          btnIdle.style.color = '#fef08a';
+        }
+        btnIdle.addEventListener('click', () => this.spawnNpcSys.setWaypointKind(sc.id, activeWpIdx, 'idle'));
+
+        const durDn = document.createElement('button');
+        durDn.type = 'button';
+        durDn.className = 'npc-mini-pill';
+        durDn.textContent = '−0.5s';
+        durDn.addEventListener('click', () => this.spawnNpcSys.setWaypointIdleDuration(sc.id, activeWpIdx, activeWp.idleSec - 0.5));
+
+        const durLbl = document.createElement('span');
+        durLbl.style.fontSize = '10px';
+        durLbl.style.color = '#fbbf24';
+        durLbl.textContent = activeWp.kind === 'idle' ? `${activeWp.idleSec.toFixed(1)}s` : 'Pass-Through';
+
+        const durUp = document.createElement('button');
+        durUp.type = 'button';
+        durUp.className = 'npc-mini-pill';
+        durUp.textContent = '+0.5s';
+        durUp.addEventListener('click', () => this.spawnNpcSys.setWaypointIdleDuration(sc.id, activeWpIdx, activeWp.idleSec + 0.5));
+
+        wpCtrl.append(btnMotion, btnIdle, durDn, durLbl, durUp);
+        if (wSpecs.length > 2) {
+          const rmWp = document.createElement('button');
+          rmWp.type = 'button';
+          rmWp.className = 'npc-mini-pill danger';
+          rmWp.textContent = '🗑 Pt';
+          rmWp.title = 'Delete this waypoint';
+          rmWp.addEventListener('click', () => this.spawnNpcSys.removeWaypoint(sc.id, activeWpIdx));
+          wpCtrl.appendChild(rmWp);
+        }
+        editorHost.appendChild(wpCtrl);
+      }
     }
   }
 
@@ -6415,6 +6758,8 @@ class ArchvizStudioProApp {
     document.getElementById('cadSpawnsPane')?.classList.toggle('hidden', tab !== 'spawns');
     document.getElementById('cadUvEditorPane')?.classList.toggle('hidden', tab !== 'uv');
     document.getElementById('cadCloudNinePane')?.classList.toggle('hidden', tab !== 'cloudnine');
+    document.getElementById('cadExportStudioPane')?.classList.toggle('hidden', tab !== 'export');
+    this.spawnNpcSys?.setSpawnsTabActive(tab === 'spawns');
 
     if (tab === 'models') {
       this.charSelector.setVisible(false);
@@ -6463,9 +6808,279 @@ class ArchvizStudioProApp {
         this.cloudNineSplashShown = true;
         this.showCloudNineSplash(true);
       }
+    } else if (tab === 'export') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 42);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      this.refreshExportStudioAudit(true);
     } else {
       this.charSelector.setVisible(false);
       this.applyAdaptiveSplitLayout(this.splitPct);
+    }
+  }
+
+  // ==================== 🚀 EXPORT STUDIO LOGIC ====================
+  private readExportStudioConfig(): ExportStudioConfig {
+    const val = (id: string, def = '') => ((document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value ?? def).trim();
+    const chk = (id: string, def = true) => (document.getElementById(id) as HTMLInputElement | null)?.checked ?? def;
+    const shRes = parseInt(val('selExpShadows', '2048'), 10);
+    const dpr = parseFloat(val('selExpDpr', '1.5'));
+    return {
+      projectTitle: val('expProjectTitle', this.activeDesign.name),
+      projectSlug: val('expProjectSlug', this.activeDesign.id),
+      steynCityPlotId: val('expPlotId', 'Steyn City Estates'),
+      embedInIframe: chk('togExpIframe', true),
+      showReturnToEstateBtn: chk('togExpBackBtn', true),
+      renderBackend: (val('selExpBackend', 'auto') as ExportStudioConfig['renderBackend']) || 'auto',
+      qualityTier: (val('selExpQuality', 'balanced') as ExportStudioConfig['qualityTier']) || 'balanced',
+      shadowResolution: shRes === 0 ? 0 : shRes === 1024 ? 1024 : 2048,
+      hardwareScalingCap: dpr >= 1.9 ? 2 : dpr <= 1.1 ? 1 : 1.5,
+      autoBakeBeforeExport: chk('togExpAutoBake', true),
+      includeArchitecture: chk('togExpArch', true),
+      includeFurniture: chk('togExpFurn', true),
+      includeCubeGrid: chk('togExpCubeGrid', true),
+      includeFoliage: chk('togExpFoliage', false),
+      includeBakedLightmaps: chk('togExpLightmaps', true),
+      includeFullTextures: chk('togExpTextures', true),
+      includePlayerSpawn: chk('togExpSpawn', true),
+      includeBackgroundNpcs: chk('togExpNpcs', true),
+      includeCameraSplines: chk('togExpCamSplines', true),
+      includeCloudNine: chk('togExpCloudNine', true),
+      includeGamepadControls: chk('togExpGamepad', true),
+      githubRepoUrl: val('expGithubRepo', ''),
+      githubBranch: val('expGithubBranch', 'main') || 'main',
+      commitMessage: val('expCommitMsg', 'Deploy interactive Steyn City 3D walkthrough'),
+    };
+  }
+
+  private buildExportWalkthroughPayload(): ExportWalkthroughPayload {
+    const defSpawn = this.getExteriorPlayerSpawn(this.activeDesign);
+    const spawnPos = this.spawnNpcSys.hasCustomSpawn
+      ? this.spawnNpcSys.spawnPos
+      : new Vector3(defSpawn.pos.x, Math.max(0, defSpawn.pos.y - 1.55), defSpawn.pos.z);
+    const yawDeg = Math.round(((this.spawnNpcSys.spawnYawRad * 180) / Math.PI + 360) % 360);
+
+    return {
+      design: {
+        id: this.activeDesign.id,
+        name: this.activeDesign.name,
+        category: this.activeDesign.category,
+        totalAreaSqm: this.activeDesign.totalAreaSqm,
+        widthM: this.activeDesign.widthM,
+        depthM: this.activeDesign.depthM,
+        storeyHeightM: this.activeDesign.storeyHeightM,
+        tourStops: this.activeDesign.tourStops.map((s) => ({ label: s.name, pos: s.pos, look: s.look })),
+      },
+      playerSpawn: {
+        position: { x: +spawnPos.x.toFixed(3), y: +spawnPos.y.toFixed(3), z: +spawnPos.z.toFixed(3) },
+        yawDeg,
+        characterId: this.charSelector.selectedChar.id,
+        characterName: this.charSelector.selectedChar.name,
+        isCustom: this.spawnNpcSys.hasCustomSpawn,
+      },
+      backgroundNpcs: this.spawnNpcSys.npcs.map((rt) => ({
+        id: rt.config.id,
+        name: rt.config.name,
+        characterId: rt.config.characterId,
+        closedLoop: rt.config.closedLoop,
+        idleWaypointIndex: rt.config.idleWaypointIndex,
+        idleDurationSec: rt.config.idleDurationSec,
+        walkSpeedMps: rt.config.walkSpeedMps,
+        waypoints: rt.config.waypoints.map((w) => ({ x: +w.x.toFixed(3), y: +w.y.toFixed(3), z: +w.z.toFixed(3) })),
+      })),
+      cameraDirector: {
+        waypoints: this.camDirector.waypoints.map((w) => ({
+          label: w.label,
+          position: { x: +w.pos.x.toFixed(3), y: +w.pos.y.toFixed(3), z: +w.pos.z.toFixed(3) },
+          target: { x: +w.look.x.toFixed(3), y: +w.look.y.toFixed(3), z: +w.look.z.toFixed(3) },
+          lensMm: w.lensMm,
+        })),
+        zones: this.camDirector.zones.map((z) => ({
+          label: z.label,
+          center: { x: +z.center.x.toFixed(3), y: +z.center.y.toFixed(3), z: +z.center.z.toFixed(3) },
+          radiusM: z.radiusM,
+          lensMm: z.lensMm,
+          followDistM: z.followDistM,
+        })),
+      },
+      cloudNine: {
+        hdriId: this.sunRig.activeHdriId,
+        timeHour: this.sunRig.timeHour,
+        giMethod: this.sunRig.giMethod,
+        cinemaLook: this.sunRig.cinemaLook,
+        skyVisibilityMode: this.skyClouds.skyVisibilityMode,
+        weatherMode: this.cloudNineWeather.weatherMode,
+        weatherIntensity: this.cloudNineWeather.weatherIntensity,
+        fogDensity: this.cloudNineWeather.fogDensity,
+        dayNightCycleEnabled: this.cloudNineWeather.dayNightCycleEnabled,
+        dayNightSpeedHrsPerMin: this.cloudNineWeather.dayNightSpeedHrsPerMin,
+        cloudCoverage: this.skyClouds.coverage,
+        cloudDensity: this.skyClouds.density,
+        cirrusAmount: this.skyClouds.cirrusAmount,
+      },
+      bakedLightmaps: {
+        isBaked: this.bakingEngine.isBaked,
+        resolution: this.bakingEngine.settings.resolution,
+        wallPngDataUrl: this.bakingEngine.getBakedPreviewDataUrl('wall'),
+        floorPngDataUrl: this.bakingEngine.getBakedPreviewDataUrl('floor'),
+        ceilingPngDataUrl: this.bakingEngine.getBakedPreviewDataUrl('ceiling'),
+      },
+    };
+  }
+
+  private refreshExportStudioAudit(syncTitleIfDefault = false): void {
+    const cfg = this.readExportStudioConfig();
+    if (syncTitleIfDefault) {
+      const titleInp = document.getElementById('expProjectTitle') as HTMLInputElement | null;
+      const slugInp = document.getElementById('expProjectSlug') as HTMLInputElement | null;
+      if (titleInp && (!titleInp.dataset.userEdited || !titleInp.value.trim())) {
+        titleInp.value = `${this.activeDesign.name} — Steyn City`;
+      }
+      if (slugInp && (!slugInp.dataset.userEdited || !slugInp.value.trim())) {
+        slugInp.value = `${this.activeDesign.id.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-steyn-city`;
+      }
+    }
+    const meshes = collectScopedSceneMeshes(
+      {
+        propertyRoot: this.activeResult?.root,
+        furnitureRoot: this.matMgr.furnitureParent,
+        cubeGridRoot: this.cubeGrid.root,
+        foliageRoot: this.foliageSystem.root,
+      },
+      cfg
+    );
+    const totalTris = meshes.reduce((acc, m) => acc + Math.floor(m.getTotalIndices() / 3), 0);
+    const set = (id: string, txt: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+    set('expStatGeo', `${meshes.length} meshes • ${(totalTris / 1000).toFixed(1)}k tris`);
+    set(
+      'expStatBake',
+      this.bakingEngine.isBaked ? `✓ ${this.bakingEngine.settings.resolution}px Baked` : 'Auto-Bake Ready'
+    );
+    set(
+      'expStatSpawn',
+      `${this.spawnNpcSys.hasCustomSpawn ? 'Custom' : 'Default'} • ${this.spawnNpcSys.npcs.length} NPC${this.spawnNpcSys.npcs.length === 1 ? '' : 's'}`
+    );
+    set(
+      'expStatEnv',
+      `${this.skyClouds.skyVisibilityMode.replace(/_/g, ' ')} • ${this.cloudNineWeather.weatherMode}`
+    );
+  }
+
+  private async runVercelGameExport(mode: 'zip' | 'github_push'): Promise<void> {
+    const cfg = this.readExportStudioConfig();
+    const banner = document.getElementById('expStatusBanner');
+    const setBanner = (msg: string) => {
+      if (banner) banner.textContent = msg;
+    };
+
+    try {
+      if (cfg.autoBakeBeforeExport && !this.bakingEngine.isBaked && this.activeResult) {
+        this.showModelDownloadProgress('Auto-Baking 2K Lightmaps', 12, 'Running Steps 1–4 before game export...');
+        await this.executeBakingStep(4);
+      }
+
+      const meshes = collectScopedSceneMeshes(
+        {
+          propertyRoot: this.activeResult?.root,
+          furnitureRoot: this.matMgr.furnitureParent,
+          cubeGridRoot: this.cubeGrid.root,
+          foliageRoot: this.foliageSystem.root,
+        },
+        cfg
+      );
+      if (meshes.length === 0) {
+        this.toast('Enable at least one Scene Scope checkbox before exporting.');
+        return;
+      }
+
+      const payload = this.buildExportWalkthroughPayload();
+      this.showModelDownloadProgress('Building Vercel / GitHub Playable Game', 20, 'Exporting 1:1 metric scene & runtime...');
+      const built = await buildPlayableVercelGameFiles(this.scene, meshes, cfg, payload, (pct, msg) => {
+        this.showModelDownloadProgress('Building Vercel / GitHub Playable Game', pct, msg);
+        setBanner(msg);
+      });
+
+      const mb = (built.glbSizeBytes / (1024 * 1024)).toFixed(2);
+      const bridge = this.getDesktopBridge();
+
+      if (mode === 'github_push' && bridge?.exportGithubVercelProject) {
+        this.showModelDownloadProgress('Exporting to Folder & GitHub', 94, 'Writing project files & pushing to GitHub...');
+        const res = await bridge.exportGithubVercelProject({
+          slug: built.slug,
+          files: built.files.map((f) => ({ path: f.path, base64: uint8ToBase64(f.data) })),
+          githubRepoUrl: cfg.githubRepoUrl,
+          branch: cfg.githubBranch,
+          commitMessage: cfg.commitMessage,
+          autoPush: Boolean(cfg.githubRepoUrl),
+        });
+        this.hideModelDownloadProgress(900);
+        if (res.ok) {
+          this.lastVercelDeployUrl = res.vercelImportUrl || 'https://vercel.com/new';
+          document.getElementById('btnExpOpenVercel')?.classList.remove('hidden');
+          const summary = `✓ Exported ${res.fileCount} files (${mb} MB GLB) → ${res.exportDir} • ${res.gitStatus}`;
+          setBanner(summary);
+          this.toast(res.pushed ? '🚀 Pushed to GitHub — Click "▲ Deploy on Vercel" to go live!' : `📁 Exported Vercel Project to ${res.exportDir}`);
+        } else {
+          setBanner(`Export error: ${res.error || 'Unknown error'}`);
+          this.toast(`Export failed: ${res.error}`);
+        }
+      } else {
+        const zipName = downloadPlayableGameZip(built.slug, built.files);
+        this.lastVercelDeployUrl = cfg.githubRepoUrl
+          ? `https://vercel.com/new/import?s=${encodeURIComponent(cfg.githubRepoUrl)}`
+          : 'https://vercel.com/new';
+        document.getElementById('btnExpOpenVercel')?.classList.remove('hidden');
+        this.showModelDownloadProgress(`Exported ${zipName}`, 100, `${built.files.length} files (${mb} MB scene.glb) ready for GitHub → Vercel!`);
+        this.hideModelDownloadProgress(1400);
+        setBanner(`✓ Downloaded ${zipName} (${built.files.length} files, ${mb} MB GLB) — Push to GitHub & deploy on Vercel!`);
+        this.toast(`🚀 Downloaded ${zipName} — Ready for GitHub → Vercel → Steyn City Estates!`);
+      }
+      this.refreshExportStudioAudit(false);
+    } catch (err: any) {
+      this.hideModelDownloadProgress(0);
+      setBanner(`Export error: ${err?.message || 'Failed'}`);
+      this.toast(`Export error: ${err?.message || 'Failed'}`);
+    }
+  }
+
+  private async runFullScene3DExport(format: ModelExportFormatId): Promise<void> {
+    const cfg = this.readExportStudioConfig();
+    const banner = document.getElementById('expStatusBanner');
+    try {
+      const meshes = collectScopedSceneMeshes(
+        {
+          propertyRoot: this.activeResult?.root,
+          furnitureRoot: this.matMgr.furnitureParent,
+          cubeGridRoot: this.cubeGrid.root,
+          foliageRoot: this.foliageSystem.root,
+        },
+        cfg
+      );
+      if (meshes.length === 0) {
+        this.toast('Enable at least one Scene Scope checkbox to export 3D geometry.');
+        return;
+      }
+      this.showModelDownloadProgress(
+        `Exporting Full Scene (${format.toUpperCase()})`,
+        22,
+        `Packaging ${meshes.length} meshes + full PBR textures...`
+      );
+      const res = await exportFullScene3D(this.scene, meshes, cfg.projectSlug || this.activeDesign.id, format, (msg) => {
+        this.showModelDownloadProgress(`Exporting Full Scene (${format.toUpperCase()})`, 65, msg);
+        if (banner) banner.textContent = msg;
+      });
+      this.showModelDownloadProgress(`Exported ${res.fileName}`, 100, `${res.fileCount} files in 1 .ZIP!`);
+      this.hideModelDownloadProgress(1200);
+      const doneMsg = `✓ Exported Full Scene ${res.fileName} (${res.fileCount} files${res.hasNativeBlend ? ' incl. native .blend' : ''})!`;
+      if (banner) banner.textContent = doneMsg;
+      this.toast(`📦 ${doneMsg}`);
+    } catch (err: any) {
+      this.hideModelDownloadProgress(0);
+      if (banner) banner.textContent = `3D Export error: ${err?.message || 'Failed'}`;
+      this.toast(`3D Export error: ${err?.message || 'Failed'}`);
     }
   }
 

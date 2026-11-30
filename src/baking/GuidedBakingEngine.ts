@@ -505,6 +505,7 @@ export class GuidedBakingEngine {
     const allowedRoots = new Set<TransformNode>([propertyRoot, furnitureRoot, ...extraRoots]);
 
     const glb = await GLTF2Export.GLBAsync(this.scene, `${safeName}_SteynCity`, {
+      exportWithoutWaitingForScene: true,
       shouldExportNode: (node) => {
         let cur: any = node;
         while (cur) {

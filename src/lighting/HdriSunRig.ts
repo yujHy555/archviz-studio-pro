@@ -1131,19 +1131,36 @@ export class HdriSunRig {
 
   /** Cloud Nine Master Triple-AAA Post-Processing Controls (live-tuned on DefaultRenderingPipeline — ZERO rebuild stalls!). */
   public setCloudNinePostProcess(params: {
+    masterEnabled?: boolean;
+    toneMappingEnabled?: boolean;
+    fxaaEnabled?: boolean;
     exposure?: number;
     contrast?: number;
     bloomEnabled?: boolean;
     bloomWeight?: number;
     bloomThreshold?: number;
+    sharpenEnabled?: boolean;
     sharpenAmount?: number;
+    chromaticAberrationEnabled?: boolean;
     chromaticAberration?: number;
+    vignetteEnabled?: boolean;
     vignetteWeight?: number;
+    colorCurvesEnabled?: boolean;
     saturation?: number;
     warmth?: number;
   }): void {
     if (!this.pipeline) return;
     const ip = this.pipeline.imageProcessing;
+    if (params.masterEnabled !== undefined) {
+      this.pipeline.imageProcessingEnabled = params.masterEnabled;
+      if (!params.masterEnabled) {
+        this.pipeline.bloomEnabled = false;
+        this.pipeline.sharpenEnabled = false;
+        this.pipeline.chromaticAberrationEnabled = false;
+      }
+    }
+    if (params.toneMappingEnabled !== undefined) ip.toneMappingEnabled = params.toneMappingEnabled;
+    if (params.fxaaEnabled !== undefined) this.pipeline.fxaaEnabled = params.fxaaEnabled;
     if (params.exposure !== undefined) {
       this.exposureEv = params.exposure;
       ip.exposure = params.exposure;
@@ -1152,18 +1169,24 @@ export class HdriSunRig {
     if (params.bloomEnabled !== undefined) this.pipeline.bloomEnabled = params.bloomEnabled;
     if (params.bloomWeight !== undefined) this.pipeline.bloomWeight = params.bloomWeight;
     if (params.bloomThreshold !== undefined) this.pipeline.bloomThreshold = params.bloomThreshold;
+    if (params.sharpenEnabled !== undefined) this.pipeline.sharpenEnabled = params.sharpenEnabled;
     if (params.sharpenAmount !== undefined) {
       this.pipeline.sharpenEnabled = params.sharpenAmount > 0.01;
       this.pipeline.sharpen.edgeAmount = params.sharpenAmount;
+    }
+    if (params.chromaticAberrationEnabled !== undefined) {
+      this.pipeline.chromaticAberrationEnabled = params.chromaticAberrationEnabled;
     }
     if (params.chromaticAberration !== undefined) {
       this.pipeline.chromaticAberrationEnabled = params.chromaticAberration > 0.05;
       this.pipeline.chromaticAberration.aberrationAmount = params.chromaticAberration;
     }
+    if (params.vignetteEnabled !== undefined) ip.vignetteEnabled = params.vignetteEnabled;
     if (params.vignetteWeight !== undefined) {
       ip.vignetteEnabled = params.vignetteWeight > 0.02;
       ip.vignetteWeight = params.vignetteWeight;
     }
+    if (params.colorCurvesEnabled !== undefined) ip.colorCurvesEnabled = params.colorCurvesEnabled;
     if (params.saturation !== undefined || params.warmth !== undefined) {
       const curves = ip.colorCurves || new ColorCurves();
       if (params.saturation !== undefined) curves.globalSaturation = params.saturation;

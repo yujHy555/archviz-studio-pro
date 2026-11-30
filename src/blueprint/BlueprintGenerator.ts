@@ -1045,14 +1045,14 @@ export class BlueprintGenerator {
       this.bakeableMeshes.push(cabinets);
 
       if (design.storeyCount >= 2 && stairVoid) {
-        // Ergonomic 16-Tread Floating Architectural Oak Staircase (flush nosing envelope = ZERO shin clipping!)
+        // Ergonomic 21-Tread Luxury Architectural Oak Staircase (~16.9cm rise per step — true building-code comfort & ZERO leg/shin clipping!)
         const oakMat = this.matMgr.getMaterial('oak_floor');
         const bronzeMat = this.matMgr.getMaterial('brushed_bronze');
-        const steps = 16;
+        const steps = 21;
         const stairX = (stairVoid.x1 + stairVoid.x2) * 0.5;
         const stairW = stairVoid.x2 - stairVoid.x1 - 0.14;
-        const zStart = stairVoid.z1 + 0.14;
-        const zEnd = stairVoid.z2 - 0.14;
+        const zStart = stairVoid.z1 + 0.10;
+        const zEnd = stairVoid.z2 - 0.10;
         const stepDz = (zEnd - zStart) / Math.max(1, steps - 1);
         const l0Top = 0.08;
         const l1Top = design.storeyHeightM + 0.08;
@@ -1060,14 +1060,14 @@ export class BlueprintGenerator {
 
         for (let step = 0; step < steps; step++) {
           const isTopTread = step === steps - 1;
-          const treadD = isTopTread ? 0.34 : Math.max(0.28, stepDz + 0.02);
+          const treadD = isTopTread ? 0.34 : Math.max(0.27, stepDz + 0.035);
           const treadTopY = l0Top + (step + 1) * stepDy;
           const tread = MeshBuilder.CreateBox(
             `Floating_Stair_${step}`,
-            { width: stairW, height: 0.056, depth: treadD },
+            { width: stairW, height: 0.048, depth: treadD },
             this.scene
           );
-          tread.position.set(stairX, treadTopY - 0.028, zStart + step * stepDz);
+          tread.position.set(stairX, treadTopY - 0.024, zStart + step * stepDz);
           tread.material = oakMat;
           tread.parent = s0;
           tread.receiveShadows = true;
@@ -1658,9 +1658,9 @@ export class BlueprintGenerator {
       if (stairVoid) {
         const stairX = (stairVoid.x1 + stairVoid.x2) * 0.5;
         const stairW = stairVoid.x2 - stairVoid.x1 - 0.16;
-        const zStart = stairVoid.z1 + 0.16;
-        const zEnd = stairVoid.z2 - 0.16;
-        const stepsPerFlight = 18;
+        const zStart = stairVoid.z1 + 0.12;
+        const zEnd = stairVoid.z2 - 0.12;
+        const stepsPerFlight = 21;
         const stepDz = (zEnd - zStart) / Math.max(1, stepsPerFlight - 1);
         const flightRise = design.storeyHeightM;
         const stepDy = flightRise / stepsPerFlight;

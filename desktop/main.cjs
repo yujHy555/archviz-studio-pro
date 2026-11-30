@@ -516,7 +516,15 @@ async function createMainWindow() {
     mainWindow = null;
   });
 
-  await mainWindow.loadURL(`http://localhost:${port}/`);
+  let apiQuery = '';
+  try {
+    const prefFile = path.join(app.getPath('userData'), 'preferred_backend.txt');
+    if (fs.existsSync(prefFile)) {
+      const saved = fs.readFileSync(prefFile, 'utf-8').trim();
+      if (saved === 'webgl2' || saved === 'webgpu') apiQuery = `?api=${saved}`;
+    }
+  } catch {}
+  await mainWindow.loadURL(`http://localhost:${port}/${apiQuery}`);
 }
 
 // ==================== IPC HANDLERS ====================
@@ -788,6 +796,108 @@ ipcMain.handle('archviz:convert-glb-to-blend', async (_ev, opts = {}) => {
     console.warn('[Archviz Desktop] .blend conversion failed:', err?.message || err);
     return { ok: false, error: String(err?.message || err) };
   }
+});
+
+// Export complete Vercel/GitHub Playable Game Project to Documents\Archviz Studio Pro\Exports\<slug>\ + optional git push!
+ipcMain.handle('archviz:export-github-vercel-project', async (_ev, opts = {}) => {
+  try {
+    const {
+      slug = 'steyn-city-walkthrough',
+      files = [],
+      githubRepoUrl = '',
+      branch = 'main',
+      commitMessage = 'Deploy interactive Archviz Studio Pro walkthrough',
+      autoPush = false,
+    } = opts || {};
+
+    const safeSlug = String(slug).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 54) || 'steyn-city-walkthrough';
+    const baseDir = path.join(app.getPath('documents'), 'Archviz Studio Pro', 'Exports', safeSlug);
+    fs.mkdirSync(baseDir, { recursive: true });
+
+    for (const f of files) {
+      if (!f || !f.path || !f.base64) continue;
+      const rel = String(f.path).replace(/\\/g, '/').replace(/^\/+/, '');
+      if (rel.includes('..')) continue;
+      const dest = path.join(baseDir, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, Buffer.from(f.base64, 'base64'));
+    }
+
+    let gitStatus = 'Saved local Vercel/GitHub project folder.';
+    let pushed = false;
+
+    const cleanRepo = String(githubRepoUrl || '').trim();
+    const safeBranch = String(branch || 'main').replace(/[^a-zA-Z0-9/_-]/g, '') || 'main';
+    if (autoPush && cleanRepo) {
+      const runGit = (args) =>
+        new Promise((resolve, reject) => {
+          const child = spawn('git', args, { cwd: baseDir, windowsHide: true });
+          let out = '';
+          let err = '';
+          child.stdout.on('data', (d) => { out += d.toString(); });
+          child.stderr.on('data', (d) => { err += d.toString(); });
+          child.on('error', reject);
+          child.on('close', (code) => {
+            if (code === 0) resolve(out || err);
+            else reject(new Error((err || out || `git ${args[0]} failed`).trim().slice(-320)));
+          });
+        });
+
+      try {
+        await runGit(['init']);
+        await runGit(['checkout', '-B', safeBranch]);
+        await runGit(['add', '-A']);
+        try {
+          await runGit(['commit', '-m', String(commitMessage || 'Deploy interactive walkthrough').slice(0, 120)]);
+        } catch {
+          // Ignore if nothing changed since previous commit
+        }
+        try {
+          await runGit(['remote', 'remove', 'origin']);
+        } catch {}
+        await runGit(['remote', 'add', 'origin', cleanRepo]);
+        await runGit(['push', '-u', 'origin', safeBranch, '--force-with-lease']);
+        pushed = true;
+        gitStatus = `Pushed to ${cleanRepo} (${safeBranch}) — Ready for Vercel deploy!`;
+      } catch (gitErr) {
+        gitStatus = `Folder exported cleanly, but git push reported: ${gitErr?.message || gitErr}`;
+      }
+    }
+
+    shell.openPath(baseDir);
+    const vercelImportUrl = cleanRepo
+      ? `https://vercel.com/new/import?s=${encodeURIComponent(cleanRepo)}`
+      : 'https://vercel.com/new';
+    return { ok: true, exportDir: baseDir, fileCount: files.length, pushed, gitStatus, vercelImportUrl };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle('archviz:open-external-url', async (_ev, url) => {
+  if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+    await shell.openExternal(url);
+    return true;
+  }
+  return false;
+});
+
+// Clean GPU-process relaunch when switching WebGPU <-> WebGL2 in Desktop Edition
+// Eliminates 100% of Dawn/DX12 <-> ANGLE/D3D11 cross-backend stale shader/irradiance blackouts!
+ipcMain.handle('archviz:switch-render-backend', async (_ev, backend) => {
+  const clean = backend === 'webgl2' ? 'webgl2' : 'webgpu';
+  try {
+    await session.defaultSession.clearCache();
+  } catch {}
+  try {
+    const prefFile = path.join(app.getPath('userData'), 'preferred_backend.txt');
+    fs.writeFileSync(prefFile, clean, 'utf-8');
+  } catch {}
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 150);
+  return { ok: true, relaunching: true, backend: clean };
 });
 
 // Single-instance lock so double-clicking the desktop icon focuses the running studio

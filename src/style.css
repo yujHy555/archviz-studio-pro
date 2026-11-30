@@ -3373,3 +3373,112 @@ body.game-view-mode #cubeGridHud {
   background: linear-gradient(135deg, #0ea5e9, #3b82f6, #6366f1) !important;
   box-shadow: 0 10px 30px rgba(14, 165, 233, 0.45) !important;
 }
+
+/* ==================== 🚀 EXPORT STUDIO TAB ==================== */
+.exp-audit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+.exp-audit-card {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.exp-audit-card .exp-k {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #7dd3fc;
+}
+.exp-audit-card strong {
+  font-size: 11px;
+  color: #f8fafc;
+}
+.exp-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.exp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+.exp-input {
+  background: rgba(9, 14, 26, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 6px;
+  color: #f8fafc;
+  font-size: 11px;
+  padding: 5px 7px;
+  outline: none;
+  width: 100%;
+}
+.exp-input:focus {
+  border-color: #38bdf8;
+}
+.exp-select-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.exp-sel-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+.exp-check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 8px;
+}
+.exp-check-grid .toggle-item {
+  margin: 0;
+  font-size: 10.5px;
+}
+.exp-format-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.exp-fmt-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.exp-fmt-btn span {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: #cbd5e1;
+}
+.exp-fmt-btn:hover {
+  transform: translateY(-1px);
+  border-color: #38bdf8;
+  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.25);
+}
+.exp-fmt-btn.blend { border-color: rgba(234, 118, 0, 0.65); background: rgba(234, 118, 0, 0.16); }
+.exp-fmt-btn.glb   { border-color: rgba(2, 132, 199, 0.65); background: rgba(2, 132, 199, 0.16); }
+.exp-fmt-btn.gltf  { border-color: rgba(13, 148, 136, 0.65); background: rgba(13, 148, 136, 0.16); }
+.exp-fmt-btn.obj   { border-color: rgba(124, 58, 237, 0.65); background: rgba(124, 58, 237, 0.16); }
+.exp-fmt-btn.stl   { border-color: rgba(100, 116, 139, 0.65); background: rgba(100, 116, 139, 0.18); }
+.exp-fmt-btn.bundle { border-color: rgba(16, 185, 129, 0.72); background: rgba(16, 185, 129, 0.20); }

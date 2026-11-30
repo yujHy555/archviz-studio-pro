@@ -24,11 +24,20 @@ export type NpcSplinePresetId =
   | 'front_garden_open'
   | 'estate_perimeter_loop';
 
+export type WaypointKind = 'motion' | 'idle';
+
+export interface NpcWaypointSpec {
+  pos: Vector3;
+  kind: WaypointKind;
+  idleSec: number;
+}
+
 export interface BackgroundNpcConfig {
   id: string;
   name: string;
   characterId: string;
   waypoints: Vector3[];
+  waypointSpecs?: NpcWaypointSpec[];
   closedLoop: boolean;
   idleWaypointIndex: number;
   idleDurationSec: number;
@@ -53,6 +62,8 @@ interface BackgroundNpcRuntime {
   cumDist: number[];
   totalLen: number;
   idleArcDist: number;
+  idleStops: Array<{ wpIdx: number; arcDist: number; idleSec: number }>;
+  lastTriggeredIdleWp: number;
   arcDist: number;
   direction: 1 | -1;
   state: 'walk' | 'idle';
@@ -61,7 +72,7 @@ interface BackgroundNpcRuntime {
   yaw: number;
   guideLine: LinesMesh | null;
   nodeMeshes: Mesh[];
-  idleRing: Mesh | null;
+  idleRings: Mesh[];
 }
 
 /**
@@ -94,18 +105,25 @@ export class PlayerSpawnAndNpcSystem {
 
   // Background NPC Agents & Custom Draft Waypoints
   public npcs: BackgroundNpcRuntime[] = [];
+  public selectedNpcId: string | null = null;
+  public selectedWpIndex = 0;
   public draftWaypoints: Vector3[] = [];
   private draftGuideLine: LinesMesh | null = null;
   private draftNodes: Mesh[] = [];
 
   public npcsPlaying = true;
   public showGuidesInEdit = true;
+  public showSplinesInAllViews = false;
+  private spawnsTabActive = false;
   private inGameOrPlayerMode = false;
 
-  // Shared materials for guides
+  // Shared materials for guides & slick approved spline ribbons
   private spawnMat: StandardMaterial;
   private wpMat: PBRMaterial;
   private idleMat: PBRMaterial;
+  private ribbonClosedMat: StandardMaterial;
+  private ribbonOpenMat: StandardMaterial;
+  private ribbonSelectedMat: StandardMaterial;
 
   public sampleGroundY?: (x: number, y: number, z: number) => number | null;
   public onChanged?: () => void;
@@ -135,6 +153,21 @@ export class PlayerSpawnAndNpcSystem {
     this.idleMat.emissiveColor = Color3.FromHexString('#f59e0b');
     this.idleMat.emissiveIntensity = 1.9;
     this.idleMat.roughness = 0.25;
+
+    this.ribbonClosedMat = new StandardMaterial('npcRibbonClosedMat', scene);
+    this.ribbonClosedMat.emissiveColor = Color3.FromHexString('#38bdf8');
+    this.ribbonClosedMat.disableLighting = true;
+    this.ribbonClosedMat.alpha = 0.7;
+
+    this.ribbonOpenMat = new StandardMaterial('npcRibbonOpenMat', scene);
+    this.ribbonOpenMat.emissiveColor = Color3.FromHexString('#a78bfa');
+    this.ribbonOpenMat.disableLighting = true;
+    this.ribbonOpenMat.alpha = 0.7;
+
+    this.ribbonSelectedMat = new StandardMaterial('npcRibbonSelectedMat', scene);
+    this.ribbonSelectedMat.emissiveColor = Color3.FromHexString('#22d3ee');
+    this.ribbonSelectedMat.disableLighting = true;
+    this.ribbonSelectedMat.alpha = 0.9;
 
     this.buildSpawnMarkerVisuals();
   }
@@ -170,7 +203,13 @@ export class PlayerSpawnAndNpcSystem {
     return p;
   }
 
-  private async spawnCharacterPuppet(spec: CharacterSpec, namePrefix: string, castShadow: boolean): Promise<SpawnedPuppet | null> {
+  private async spawnCharacterPuppet(
+    spec: CharacterSpec,
+    namePrefix: string,
+    castShadow: boolean,
+    puppetKind: 'spawn' | 'npc' = 'spawn',
+    npcId?: string
+  ): Promise<SpawnedPuppet | null> {
     const container = await this.getCharacterContainer(spec);
     if (!container) return null;
 
@@ -178,6 +217,8 @@ export class PlayerSpawnAndNpcSystem {
     const inst = container.instantiateModelsToScene((n) => `${uid}_${n}`, false, { doNotInstantiate: true });
     const root = new TransformNode(`${uid}_root`, this.scene);
     root.parent = this.root;
+    const label = puppetKind === 'npc' ? `NPC: ${spec.name}` : `Player Spawn: ${spec.name}`;
+    root.metadata = { isPlayerCharacter: true, playerPuppetKind: puppetKind, npcId, label };
     const pivot = new TransformNode(`${uid}_pivot`, this.scene);
     pivot.parent = root;
 
@@ -199,10 +240,24 @@ export class PlayerSpawnAndNpcSystem {
           cm.material.environmentIntensity = 0.32;
           cm.material.clearCoat.isEnabled = false;
         }
-        cm.metadata = { ...(cm.metadata || {}), isPlayerCharacter: true, label: spec.name };
+        cm.metadata = { ...(cm.metadata || {}), isPlayerCharacter: true, playerPuppetKind: puppetKind, npcId, label };
         meshes.push(cm);
       }
     }
+
+    // Invisible 1-click pickable hit-capsule so every player & NPC is 100% selectable & gizmo-transformable in 3D view!
+    const pickHit = MeshBuilder.CreateCylinder(
+      `${uid}_pickHit`,
+      { height: spec.heightM, diameter: 0.72, tessellation: 10 },
+      this.scene
+    );
+    pickHit.position.y = spec.heightM * 0.5;
+    pickHit.visibility = 0;
+    pickHit.isPickable = true;
+    pickHit.receiveShadows = false;
+    pickHit.parent = root;
+    pickHit.metadata = { isPlayerCharacter: true, playerPuppetKind: puppetKind, npcId, label };
+    meshes.push(pickHit);
 
     // Normalize exact real-world height & ground feet cleanly at local Y = 0!
     pivot.computeWorldMatrix(true);
@@ -383,15 +438,33 @@ export class PlayerSpawnAndNpcSystem {
     this.syncGuideVisibility();
   }
 
+  public setShowSplinesInAllViews(show: boolean): void {
+    this.showSplinesInAllViews = show;
+    this.syncGuideVisibility();
+  }
+
+  public setSpawnsTabActive(active: boolean): void {
+    this.spawnsTabActive = active;
+    this.syncGuideVisibility();
+  }
+
+  private isSplineVisualVisible(): boolean {
+    if (this.inGameOrPlayerMode || !this.showGuidesInEdit) return false;
+    return this.spawnsTabActive || this.showSplinesInAllViews;
+  }
+
   private syncGuideVisibility(): void {
-    const show = this.showGuidesInEdit && !this.inGameOrPlayerMode;
+    const show = this.isSplineVisualVisible();
     for (const npc of this.npcs) {
       if (npc.guideLine) npc.guideLine.isVisible = show;
-      for (const m of npc.nodeMeshes) m.isVisible = show;
-      if (npc.idleRing) npc.idleRing.isVisible = show;
+      for (const m of npc.nodeMeshes) {
+        m.isVisible = show;
+        m.isPickable = show && m.name.startsWith('npcWp_');
+      }
+      for (const r of npc.idleRings) r.isVisible = show;
     }
-    if (this.draftGuideLine) this.draftGuideLine.isVisible = show;
-    for (const m of this.draftNodes) m.isVisible = show;
+    if (this.draftGuideLine) this.draftGuideLine.isVisible = !this.inGameOrPlayerMode && this.showGuidesInEdit;
+    for (const m of this.draftNodes) m.isVisible = !this.inGameOrPlayerMode && this.showGuidesInEdit;
   }
 
   // ==================== PREDEFINED SPLINE PATH PRESETS (OPEN & CLOSED LOOPS!) ====================
@@ -521,18 +594,33 @@ export class PlayerSpawnAndNpcSystem {
 
   // ==================== BACKGROUND NPC SPAWNING, SPLINES & IDLE LOOP STATE MACHINE ====================
 
+  private ensureWaypointSpecs(cfg: BackgroundNpcConfig): NpcWaypointSpec[] {
+    if (!cfg.waypointSpecs || cfg.waypointSpecs.length !== cfg.waypoints.length) {
+      cfg.waypointSpecs = cfg.waypoints.map((pt, idx) => ({
+        pos: pt.clone(),
+        kind: idx === cfg.idleWaypointIndex && cfg.idleDurationSec > 0 ? 'idle' : 'motion',
+        idleSec: idx === cfg.idleWaypointIndex ? Math.max(0.5, cfg.idleDurationSec) : Math.max(1.0, cfg.idleDurationSec || 4.0),
+      }));
+    }
+    return cfg.waypointSpecs;
+  }
+
   private buildNpcCurveAndGuides(rt: BackgroundNpcRuntime): void {
     if (rt.guideLine) { rt.guideLine.dispose(); rt.guideLine = null; }
     for (const m of rt.nodeMeshes) m.dispose();
     rt.nodeMeshes = [];
-    if (rt.idleRing) { rt.idleRing.dispose(); rt.idleRing = null; }
+    for (const r of rt.idleRings) r.dispose();
+    rt.idleRings = [];
 
-    const wps = rt.config.waypoints;
+    const specs = this.ensureWaypointSpecs(rt.config);
+    const wps = specs.map((s) => s.pos);
+    rt.config.waypoints = wps;
     if (wps.length < 2) {
       rt.sampledPts = wps.slice();
       rt.cumDist = [0];
       rt.totalLen = 0;
-      rt.idleArcDist = 0;
+      rt.idleArcDist = -1;
+      rt.idleStops = [];
       return;
     }
 
@@ -549,63 +637,107 @@ export class PlayerSpawnAndNpcSystem {
     rt.cumDist = cum;
     rt.totalLen = Math.max(0.01, total);
 
-    // Locate exact arc-length position of the configured Idle Waypoint along the sampled curve
-    const clampedIdleIdx =
-      rt.config.idleWaypointIndex >= 0 && rt.config.idleWaypointIndex < wps.length
-        ? rt.config.idleWaypointIndex
-        : -1;
-    if (clampedIdleIdx >= 0) {
-      const targetWp = wps[clampedIdleIdx];
+    // Map EVERY 'idle' waypoint to its exact arc-length position along the sampled Catmull-Rom curve!
+    rt.idleStops = [];
+    specs.forEach((sp, idx) => {
+      if (sp.kind !== 'idle' || sp.idleSec <= 0.05) return;
       let bestDist = Infinity;
       let bestArc = 0;
       for (let i = 0; i < pts.length; i++) {
-        const d = Vector3.DistanceSquared(pts[i], targetWp);
+        const d = Vector3.DistanceSquared(pts[i], sp.pos);
         if (d < bestDist) {
           bestDist = d;
           bestArc = cum[i];
         }
       }
-      rt.idleArcDist = bestArc;
-    } else {
-      rt.idleArcDist = -1;
+      rt.idleStops.push({ wpIdx: idx, arcDist: bestArc, idleSec: sp.idleSec });
+    });
+    rt.idleArcDist = rt.idleStops.length > 0 ? rt.idleStops[0].arcDist : -1;
+
+    // Slick approved visual spline representation: glowing translucent neon tube ribbon + directional flow chevrons + clickable pins!
+    const show = this.isSplineVisualVisible();
+    const isSelectedNpc = this.selectedNpcId === rt.config.id;
+    const liftedPts = pts.map((p) => new Vector3(p.x, p.y + 0.10, p.z));
+    const ribbon = MeshBuilder.CreateTube(
+      `npcRibbon_${rt.config.id}`,
+      { path: liftedPts, radius: isSelectedNpc ? 0.042 : 0.028, tessellation: 8 },
+      this.scene
+    );
+    ribbon.material = isSelectedNpc
+      ? this.ribbonSelectedMat
+      : rt.config.closedLoop
+      ? this.ribbonClosedMat
+      : this.ribbonOpenMat;
+    ribbon.isPickable = false;
+    ribbon.parent = this.guidesRoot;
+    ribbon.isVisible = show;
+    rt.idleRings.push(ribbon);
+
+    // Directional flow chevron cones spaced cleanly along the approved loop!
+    const chevronStep = Math.max(4, Math.floor(liftedPts.length / 8));
+    for (let i = 2; i < liftedPts.length - 2; i += chevronStep) {
+      const pA = liftedPts[i];
+      const pB = liftedPts[Math.min(liftedPts.length - 1, i + 1)];
+      const dir = pB.subtract(pA);
+      dir.y = 0;
+      if (dir.lengthSquared() < 0.0001) continue;
+      dir.normalize();
+      const cone = MeshBuilder.CreateCylinder(
+        `npcChev_${rt.config.id}_${i}`,
+        { diameterTop: 0, diameterBottom: 0.16, height: 0.24, tessellation: 6 },
+        this.scene
+      );
+      cone.position.set(pA.x, pA.y + 0.03, pA.z);
+      cone.rotation.x = Math.PI * 0.5;
+      cone.rotation.y = Math.atan2(dir.x, dir.z);
+      cone.material = ribbon.material;
+      cone.isPickable = false;
+      cone.parent = this.guidesRoot;
+      cone.isVisible = show;
+      rt.nodeMeshes.push(cone);
     }
 
-    // Visual 3D spline guide + waypoint markers + pulsing golden Idle Stop ring!
-    const show = this.showGuidesInEdit && !this.inGameOrPlayerMode;
-    const liftedPts = pts.map((p) => new Vector3(p.x, p.y + 0.14, p.z));
     const line = MeshBuilder.CreateLines(`npcSpline_${rt.config.id}`, { points: liftedPts }, this.scene);
-    line.color = rt.config.closedLoop ? Color3.FromHexString('#38bdf8') : Color3.FromHexString('#a78bfa');
+    line.color = isSelectedNpc
+      ? Color3.FromHexString('#67e8f9')
+      : rt.config.closedLoop
+      ? Color3.FromHexString('#38bdf8')
+      : Color3.FromHexString('#c4b5fd');
     line.isPickable = false;
     line.parent = this.guidesRoot;
     line.isVisible = show;
     rt.guideLine = line;
 
-    wps.forEach((wp, idx) => {
-      const isIdle = idx === clampedIdleIdx;
+    specs.forEach((sp, idx) => {
+      const isIdle = sp.kind === 'idle';
+      const isSelectedWp = isSelectedNpc && this.selectedWpIndex === idx;
+      const diam = isSelectedWp ? 0.46 : isIdle ? 0.36 : 0.28;
       const sphere = MeshBuilder.CreateSphere(
         `npcWp_${rt.config.id}_${idx}`,
-        { diameter: isIdle ? 0.36 : 0.24, segments: 10 },
+        { diameter: diam, segments: 12 },
         this.scene
       );
-      sphere.position.set(wp.x, wp.y + 0.18, wp.z);
+      sphere.position.set(sp.pos.x, sp.pos.y + 0.22, sp.pos.z);
       sphere.material = isIdle ? this.idleMat : this.wpMat;
-      sphere.isPickable = false;
+      // Pickable in editor so clicking ANY spline point in 3D selects that individual spline & waypoint!
+      sphere.isPickable = show;
+      sphere.metadata = { npcSplineId: rt.config.id, npcWpIndex: idx, label: `${rt.config.name} WP#${idx + 1}` };
       sphere.parent = this.guidesRoot;
       sphere.isVisible = show;
       rt.nodeMeshes.push(sphere);
 
-      if (isIdle) {
+      if (isIdle || isSelectedWp) {
         const ring = MeshBuilder.CreateTorus(
-          `npcIdleRing_${rt.config.id}`,
-          { diameter: 1.05, thickness: 0.05, tessellation: 28 },
+          `npcIdleRing_${rt.config.id}_${idx}`,
+          { diameter: isSelectedWp ? 1.25 : 1.0, thickness: isSelectedWp ? 0.065 : 0.048, tessellation: 28 },
           this.scene
         );
-        ring.position.set(wp.x, wp.y + 0.05, wp.z);
-        ring.material = this.idleMat;
+        ring.position.set(sp.pos.x, sp.pos.y + 0.05, sp.pos.z);
+        ring.material = isIdle ? this.idleMat : this.spawnMat;
         ring.isPickable = false;
         ring.parent = this.guidesRoot;
         ring.isVisible = show;
-        rt.idleRing = ring;
+        rt.idleRings.push(ring);
       }
     });
   }
@@ -644,7 +776,7 @@ export class PlayerSpawnAndNpcSystem {
       waypoints: config.waypoints.map((w) => w.clone()),
     };
 
-    const puppet = await this.spawnCharacterPuppet(spec, `BgNpc_${id}`, true);
+    const puppet = await this.spawnCharacterPuppet(spec, `BgNpc_${id}`, true, 'npc', id);
     if (!puppet) return null;
 
     const rt: BackgroundNpcRuntime = {
@@ -654,6 +786,8 @@ export class PlayerSpawnAndNpcSystem {
       cumDist: [],
       totalLen: 0,
       idleArcDist: -1,
+      idleStops: [],
+      lastTriggeredIdleWp: -1,
       arcDist: 0,
       direction: 1,
       state: 'walk',
@@ -662,8 +796,11 @@ export class PlayerSpawnAndNpcSystem {
       yaw: 0,
       guideLine: null,
       nodeMeshes: [],
-      idleRing: null,
+      idleRings: [],
     };
+    this.ensureWaypointSpecs(fullCfg);
+    this.selectedNpcId = id;
+    this.selectedWpIndex = Math.max(0, Math.min(fullCfg.idleWaypointIndex >= 0 ? fullCfg.idleWaypointIndex : 0, fullCfg.waypoints.length - 1));
     this.buildNpcCurveAndGuides(rt);
     const startSample = this.sampleArcPoint(rt, 0);
     const groundY = this.sampleGroundY?.(startSample.pos.x, startSample.pos.y + 0.8, startSample.pos.z);
@@ -673,8 +810,153 @@ export class PlayerSpawnAndNpcSystem {
     this.switchPuppetClip(puppet, this.npcsPlaying ? 'Walk' : 'Idle', Math.max(0.7, fullCfg.walkSpeedMps / 1.45));
 
     this.npcs.push(rt);
+    // Refresh previously selected spline visuals so highlight shifts cleanly
+    for (const other of this.npcs) {
+      if (other !== rt) this.buildNpcCurveAndGuides(other);
+    }
     this.onChanged?.();
     return rt;
+  }
+
+  public selectNpc(id: string | null, wpIdx?: number): void {
+    this.selectedNpcId = id;
+    const rt = this.npcs.find((n) => n.config.id === id);
+    if (rt) {
+      const maxIdx = Math.max(0, rt.config.waypoints.length - 1);
+      this.selectedWpIndex = wpIdx !== undefined ? Math.max(0, Math.min(maxIdx, wpIdx)) : Math.min(this.selectedWpIndex, maxIdx);
+    }
+    for (const n of this.npcs) {
+      this.buildNpcCurveAndGuides(n);
+    }
+    this.onChanged?.();
+  }
+
+  public setWaypointKind(npcId: string, wpIdx: number, kind: WaypointKind): void {
+    const rt = this.npcs.find((n) => n.config.id === npcId);
+    if (!rt) return;
+    const specs = this.ensureWaypointSpecs(rt.config);
+    if (wpIdx < 0 || wpIdx >= specs.length) return;
+    specs[wpIdx].kind = kind;
+    if (kind === 'idle' && specs[wpIdx].idleSec < 0.5) {
+      specs[wpIdx].idleSec = 3.5;
+    }
+    this.buildNpcCurveAndGuides(rt);
+    this.onChanged?.();
+  }
+
+  public setWaypointIdleDuration(npcId: string, wpIdx: number, idleSec: number): void {
+    const rt = this.npcs.find((n) => n.config.id === npcId);
+    if (!rt) return;
+    const specs = this.ensureWaypointSpecs(rt.config);
+    if (wpIdx < 0 || wpIdx >= specs.length) return;
+    const clamped = Math.max(0, Math.min(20, idleSec));
+    specs[wpIdx].idleSec = clamped;
+    if (clamped > 0.05) specs[wpIdx].kind = 'idle';
+    else specs[wpIdx].kind = 'motion';
+    this.buildNpcCurveAndGuides(rt);
+    this.onChanged?.();
+  }
+
+  public removeWaypoint(npcId: string, wpIdx: number): void {
+    const rt = this.npcs.find((n) => n.config.id === npcId);
+    if (!rt) return;
+    const specs = this.ensureWaypointSpecs(rt.config);
+    if (specs.length <= 2 || wpIdx < 0 || wpIdx >= specs.length) return;
+    specs.splice(wpIdx, 1);
+    rt.config.waypoints = specs.map((s) => s.pos);
+    this.selectedWpIndex = Math.max(0, Math.min(this.selectedWpIndex, specs.length - 1));
+    this.buildNpcCurveAndGuides(rt);
+    this.onChanged?.();
+  }
+
+  public async changeNpcCharacter(npcId: string, characterId: string): Promise<void> {
+    const rt = this.npcs.find((n) => n.config.id === npcId);
+    if (!rt || rt.config.characterId === characterId) return;
+    const spec = CHARACTER_ROSTER.find((c) => c.id === characterId) || CHARACTER_ROSTER[0];
+    rt.config.characterId = spec.id;
+    const oldPos = rt.puppet?.root.position.clone() || rt.config.waypoints[0].clone();
+    const oldYaw = rt.yaw;
+    this.disposePuppet(rt.puppet);
+    rt.puppet = await this.spawnCharacterPuppet(spec, `BgNpc_${npcId}`, true, 'npc', npcId);
+    if (rt.puppet) {
+      rt.puppet.root.position.copyFrom(oldPos);
+      rt.puppet.root.rotation.y = oldYaw;
+      this.switchPuppetClip(rt.puppet, rt.state === 'idle' || !this.npcsPlaying ? 'Idle' : 'Walk', Math.max(0.7, rt.config.walkSpeedMps / 1.45));
+    }
+    this.onChanged?.();
+  }
+
+  public getSpawnPreviewInfo(): { root: TransformNode; meshes: AbstractMesh[]; label: string } | null {
+    if (!this.spawnPreviewPuppet) return null;
+    return {
+      root: this.spawnPreviewPuppet.root,
+      meshes: this.spawnPreviewPuppet.meshes.filter((m) => !m.name.endsWith('_pickHit')),
+      label: `🧑 Player Spawn: ${this.spawnPreviewPuppet.spec.name}`,
+    };
+  }
+
+  public getNpcInfo(id: string): { root: TransformNode; meshes: AbstractMesh[]; label: string } | null {
+    const rt = this.npcs.find((n) => n.config.id === id);
+    if (!rt || !rt.puppet) return null;
+    return {
+      root: rt.puppet.root,
+      meshes: rt.puppet.meshes.filter((m) => !m.name.endsWith('_pickHit')),
+      label: `🚶 NPC: ${rt.puppet.spec.name} (${rt.config.name})`,
+    };
+  }
+
+  /** Syncs Spawn Point / NPC Spline when the user moves or rotates a selected player character with the 3D Gizmo! */
+  public syncFromGizmoNode(node: TransformNode | null): void {
+    if (!node) return;
+    if (this.spawnPreviewPuppet && node === this.spawnPreviewPuppet.root) {
+      const p = node.position;
+      const yaw = node.rotationQuaternion ? node.rotationQuaternion.toEulerAngles().y : node.rotation.y;
+      if (Vector3.DistanceSquared(p, this.spawnPos) > 0.0004 || Math.abs(yaw - this.spawnYawRad) > 0.005) {
+        this.spawnPos.copyFrom(p);
+        this.spawnYawRad = yaw;
+        this.hasCustomSpawn = true;
+        this.syncSpawnTransformVisuals();
+        this.onChanged?.();
+      }
+      return;
+    }
+    const npcId = node.metadata?.npcId as string | undefined;
+    if (npcId) {
+      const rt = this.npcs.find((n) => n.config.id === npcId);
+      if (rt && rt.puppet && node === rt.puppet.root) {
+        const expected = this.sampleArcPoint(rt, rt.arcDist).pos;
+        const dx = node.position.x - expected.x;
+        const dz = node.position.z - expected.z;
+        if (dx * dx + dz * dz > 0.025) {
+          // Shift the entire spline cleanly along with the gizmo drag!
+          const specs = this.ensureWaypointSpecs(rt.config);
+          for (const sp of specs) {
+            sp.pos.x += dx;
+            sp.pos.z += dz;
+          }
+          rt.config.waypoints = specs.map((s) => s.pos);
+          this.buildNpcCurveAndGuides(rt);
+        }
+      }
+    }
+  }
+
+  /** Returns live world positions & forward vectors of all active Background NPCs for smooth Active-Player nudge collision! */
+  public getNpcCollisionPositions(): Array<{ x: number; y: number; z: number; radius: number; fwdX: number; fwdZ: number }> {
+    const out: Array<{ x: number; y: number; z: number; radius: number; fwdX: number; fwdZ: number }> = [];
+    for (const rt of this.npcs) {
+      if (!rt.puppet) continue;
+      const p = rt.puppet.root.position;
+      out.push({
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        radius: 0.42,
+        fwdX: Math.sin(rt.yaw),
+        fwdZ: Math.cos(rt.yaw),
+      });
+    }
+    return out;
   }
 
   public updateNpcSettings(
@@ -684,6 +966,12 @@ export class PlayerSpawnAndNpcSystem {
     const rt = this.npcs.find((n) => n.config.id === id);
     if (!rt) return;
     Object.assign(rt.config, patch);
+    if (patch.idleDurationSec !== undefined) {
+      const specs = this.ensureWaypointSpecs(rt.config);
+      for (const sp of specs) {
+        if (sp.kind === 'idle') sp.idleSec = patch.idleDurationSec;
+      }
+    }
     this.buildNpcCurveAndGuides(rt);
     this.onChanged?.();
   }
@@ -695,7 +983,11 @@ export class PlayerSpawnAndNpcSystem {
     this.disposePuppet(rt.puppet);
     if (rt.guideLine) rt.guideLine.dispose();
     for (const m of rt.nodeMeshes) m.dispose();
-    if (rt.idleRing) rt.idleRing.dispose();
+    for (const r of rt.idleRings) r.dispose();
+    if (this.selectedNpcId === id) {
+      this.selectedNpcId = this.npcs[0]?.config.id || null;
+      this.selectedWpIndex = 0;
+    }
     this.onChanged?.();
   }
 
@@ -761,16 +1053,22 @@ export class PlayerSpawnAndNpcSystem {
         }
       }
 
-      // Check if NPC arrived at the configured Idle Waypoint!
-      if (rt.idleArcDist >= 0 && rt.config.idleDurationSec > 0.05 && rt.idleCooldown <= 0) {
-        const distToIdle = Math.abs(nextArc - rt.idleArcDist);
-        const crossed =
-          (rt.direction > 0 && prevArc <= rt.idleArcDist && nextArc >= rt.idleArcDist) ||
-          (rt.direction < 0 && prevArc >= rt.idleArcDist && nextArc <= rt.idleArcDist) ||
-          distToIdle < step * 1.1;
-        if (crossed) {
-          nextArc = rt.idleArcDist;
-          hitIdleStop = true;
+      // Check if NPC arrived at ANY configured Idle Stop Waypoint on this spline!
+      let hitIdleDur = 0;
+      if (rt.idleStops.length > 0 && rt.idleCooldown <= 0) {
+        for (const stop of rt.idleStops) {
+          const distToIdle = Math.abs(nextArc - stop.arcDist);
+          const crossed =
+            (rt.direction > 0 && prevArc <= stop.arcDist && nextArc >= stop.arcDist) ||
+            (rt.direction < 0 && prevArc >= stop.arcDist && nextArc <= stop.arcDist) ||
+            distToIdle < step * 1.1;
+          if (crossed) {
+            nextArc = stop.arcDist;
+            hitIdleStop = true;
+            hitIdleDur = stop.idleSec;
+            rt.lastTriggeredIdleWp = stop.wpIdx;
+            break;
+          }
         }
       }
 
@@ -790,7 +1088,7 @@ export class PlayerSpawnAndNpcSystem {
 
       if (hitIdleStop) {
         rt.state = 'idle';
-        rt.idleTimer = rt.config.idleDurationSec;
+        rt.idleTimer = hitIdleDur > 0 ? hitIdleDur : rt.config.idleDurationSec;
         this.switchPuppetClip(p, 'Idle', 1.0);
       }
     }

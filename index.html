@@ -85,6 +85,7 @@
         <button class="wf-tab" data-mode="materials">Materials</button>
         <button class="wf-tab" data-mode="baking">🍞 Baking Room</button>
         <button class="wf-tab" data-mode="cloudnine">☁️ Cloud Nine</button>
+        <button class="wf-tab" data-mode="export">🚀 Export Studio</button>
         <button class="wf-tab" data-mode="walkthrough">3D View</button>
         <button class="wf-tab active" data-mode="split">[Split View]</button>
         <button class="wf-tab wf-tab-game" data-mode="game">🎮 Game View</button>
@@ -337,6 +338,7 @@
             <button class="cad-pane-tab" data-cadtab="spawns">📍 Player &amp; NPC Spawns</button>
             <button class="cad-pane-tab" data-cadtab="uv">🍞 UV &amp; Baking Room</button>
             <button class="cad-pane-tab" data-cadtab="cloudnine">☁️ Cloud Nine</button>
+            <button class="cad-pane-tab" data-cadtab="export">🚀 Export Studio</button>
           </div>
 
           <canvas id="blueprintCanvas"></canvas>
@@ -621,15 +623,20 @@
                 <div class="camdir-btn-row" style="margin-top: 6px">
                   <button id="btnToggleNpcsPlay" type="button" class="chip-btn active">⏸ Pause NPCs</button>
                   <label class="toggle-item" style="flex: 1; margin: 0">
-                    <span>Show Spline Guides</span>
+                    <span>Show Splines</span>
                     <input id="togShowNpcGuides" type="checkbox" checked />
                   </label>
-                  <button id="btnClearAllNpcs" type="button" class="chip-btn">🗑 Clear</button>
+                  <label class="toggle-item" style="flex: 1; margin: 0" title="Show approved splines in all other editor views too (off by default to keep 3D view clean!)">
+                    <span>All Views</span>
+                    <input id="togShowSplinesAllViews" type="checkbox" />
+                  </label>
+                  <button id="btnClearAllNpcs" type="button" class="chip-btn">🗑</button>
                 </div>
 
                 <div id="activeNpcList" class="camdir-list" style="margin-top: 6px">
                   <div class="camdir-empty">No background characters yet — pick a Predefined Spline Path or click-plot a custom Open/Closed loop!</div>
                 </div>
+                <div id="selectedNpcEditor" class="camdir-section hidden" style="margin-top: 8px; border-color: rgba(34, 211, 238, 0.45)"></div>
               </div>
             </div>
           </div>
@@ -791,6 +798,16 @@
                     <option value="fast">Online Fast (FXAA Only)</option>
                   </select>
                 </div>
+                <div class="exp-check-grid" style="margin-bottom:7px">
+                  <label class="toggle-item"><span>Master Post-Process</span><input id="togC9PpMaster" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>ACES Filmic ToneMap</span><input id="togC9ToneMap" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>HDR Bloom</span><input id="togC9Bloom" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>UE5 Sharpen / Clarity</span><input id="togC9Sharpen" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Chromatic Aberration</span><input id="togC9Chroma" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Cinema Vignette</span><input id="togC9Vignette" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Color Grading</span><input id="togC9ColorGrade" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>FXAA Anti-Aliasing</span><input id="togC9Fxaa" type="checkbox" checked /></label>
+                </div>
                 <div class="slider-group">
                   <div class="slider-row">
                     <span>ACES Filmic Exposure</span>
@@ -839,6 +856,141 @@
                     <span id="valC9Warmth" class="slider-val">0</span>
                   </div>
                   <input id="slC9Warmth" type="range" min="-35" max="35" step="1" value="0" class="studio-range" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 8TH TAB: 🚀 EXPORT STUDIO — AUTOMATED GITHUB/VERCEL PLAYABLE GAME + FULL SCENE 3D FORMAT EXPORTER -->
+          <div id="cadExportStudioPane" class="warehouse-pane cam-director-pane hidden">
+            <div class="camdir-scroll">
+              <!-- LIVE AUTOMATED SCENE READINESS AUDIT -->
+              <div class="camdir-section">
+                <div class="camdir-head" style="display:flex;justify-content:space-between;align-items:center">
+                  <span>📊 AUTOMATED PRE-EXPORT SCENE AUDIT</span>
+                  <button id="btnExpRefreshAudit" type="button" class="chip-btn" style="padding:2px 7px;font-size:10px">↻ Refresh</button>
+                </div>
+                <div id="expAuditGrid" class="exp-audit-grid">
+                  <div class="exp-audit-card"><span class="exp-k">GEOMETRY</span><strong id="expStatGeo">—</strong></div>
+                  <div class="exp-audit-card"><span class="exp-k">BAKED GI</span><strong id="expStatBake">—</strong></div>
+                  <div class="exp-audit-card"><span class="exp-k">SPAWN &amp; NPCS</span><strong id="expStatSpawn">—</strong></div>
+                  <div class="exp-audit-card"><span class="exp-k">CLOUD NINE</span><strong id="expStatEnv">—</strong></div>
+                </div>
+                <div id="expStatusBanner" class="spawn-status-pill" style="margin-top:6px">
+                  Ready — dial in your Vercel/GitHub Game or 3D Scene export settings below
+                </div>
+              </div>
+
+              <!-- SECTION 1: PLAYABLE STANDALONE APP / GAME -> GITHUB & VERCEL -> STEYN CITY ESTATES -->
+              <div class="camdir-section">
+                <div class="camdir-head">🚀 PLAYABLE WEB / GAME EXPORT (GITHUB → VERCEL → STEYN CITY)</div>
+                <div class="exp-field-grid">
+                  <label class="exp-field">
+                    <span>Game / Property Title</span>
+                    <input id="expProjectTitle" type="text" class="exp-input" value="The Horizon — Steyn City Walkthrough" />
+                  </label>
+                  <label class="exp-field">
+                    <span>Project Slug (Vercel URL)</span>
+                    <input id="expProjectSlug" type="text" class="exp-input" value="the-horizon-steyn-city" />
+                  </label>
+                  <label class="exp-field">
+                    <span>Steyn City Plot ID / Zone</span>
+                    <input id="expPlotId" type="text" class="exp-input" value="Plot #42 — Steyn City Estates" />
+                  </label>
+                  <label class="exp-field">
+                    <span>GitHub Repo URL (Optional Auto-Push)</span>
+                    <input id="expGithubRepo" type="text" class="exp-input" placeholder="https://github.com/your-user/my-property-game.git" />
+                  </label>
+                  <label class="exp-field">
+                    <span>Git Branch</span>
+                    <input id="expGithubBranch" type="text" class="exp-input" value="main" />
+                  </label>
+                  <label class="exp-field">
+                    <span>Commit Message</span>
+                    <input id="expCommitMsg" type="text" class="exp-input" value="Deploy Steyn City interactive 3D walkthrough" />
+                  </label>
+                </div>
+
+                <div class="exp-select-row" style="margin-top:6px">
+                  <label class="exp-sel-item">
+                    <span>GPU Engine</span>
+                    <select id="selExpBackend" class="mini-select">
+                      <option value="auto" selected>Auto (WebGPU + WebGL2)</option>
+                      <option value="webgpu">WebGPU Priority</option>
+                      <option value="webgl2">WebGL2 Universal</option>
+                    </select>
+                  </label>
+                  <label class="exp-sel-item">
+                    <span>Quality Tier</span>
+                    <select id="selExpQuality" class="mini-select">
+                      <option value="ultra">Ultra AAA (4× MSAA)</option>
+                      <option value="balanced" selected>Balanced AAA (2×)</option>
+                      <option value="fast">Online Fast (FXAA)</option>
+                    </select>
+                  </label>
+                  <label class="exp-sel-item">
+                    <span>Shadows</span>
+                    <select id="selExpShadows" class="mini-select">
+                      <option value="2048" selected>2048px AAA</option>
+                      <option value="1024">1024px Fast</option>
+                      <option value="0">Off (Baked Only)</option>
+                    </select>
+                  </label>
+                  <label class="exp-sel-item">
+                    <span>DPI Cap</span>
+                    <select id="selExpDpr" class="mini-select">
+                      <option value="2">2.0× (4K Retina)</option>
+                      <option value="1.5" selected>1.5× (Balanced)</option>
+                      <option value="1">1.0× (Max FPS)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="exp-check-grid" style="margin-top:7px">
+                  <label class="toggle-item"><span>Auto-Bake GI Before Export</span><input id="togExpAutoBake" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Steyn City Iframe Embed Headers</span><input id="togExpIframe" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>"← Back to Estate" HUD Button</span><input id="togExpBackBtn" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Include Player Spawn &amp; Avatar</span><input id="togExpSpawn" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Include Background NPC Splines</span><input id="togExpNpcs" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Include Camera Director Splines</span><input id="togExpCamSplines" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Include Cloud Nine Sky &amp; Weather</span><input id="togExpCloudNine" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Enable Xbox / PS5 Gamepad</span><input id="togExpGamepad" type="checkbox" checked /></label>
+                </div>
+
+                <div class="camdir-btn-row" style="margin-top:8px">
+                  <button id="btnExpDownloadVercelZip" type="button" class="btn-primary-blue" style="flex:1">
+                    📦 Download Vercel / GitHub Game (.ZIP)
+                  </button>
+                </div>
+                <div class="camdir-btn-row" style="margin-top:5px">
+                  <button id="btnExpPushGithubVercel" type="button" class="chip-btn accent-gold" style="flex:1">
+                    🚀 Export to Folder &amp; Push to GitHub → Vercel
+                  </button>
+                  <button id="btnExpOpenVercel" type="button" class="chip-btn accent-cyan hidden">
+                    ▲ Deploy on Vercel ↗
+                  </button>
+                </div>
+              </div>
+
+              <!-- SECTION 2: FULL SCENE 3D MODEL EXPORT (.BLEND & ALL APP 3D FORMATS + FULL PBR TEXTURES!) -->
+              <div class="camdir-section">
+                <div class="camdir-head">📦 FULL SCENE 3D MODEL EXPORT (.BLEND &amp; ALL FORMATS)</div>
+                <div class="exp-check-grid">
+                  <label class="toggle-item"><span>Architecture Shell</span><input id="togExpArch" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Placed Furniture &amp; Models</span><input id="togExpFurn" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>CubeGrid Structures</span><input id="togExpCubeGrid" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Exterior Trees &amp; Foliage</span><input id="togExpFoliage" type="checkbox" /></label>
+                  <label class="toggle-item"><span>Include Baked Lightmaps</span><input id="togExpLightmaps" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Extract Full PBR Textures</span><input id="togExpTextures" type="checkbox" checked /></label>
+                </div>
+
+                <div class="exp-format-grid" style="margin-top:8px">
+                  <button type="button" class="exp-fmt-btn blend" data-scenefmt="blend">🟠 .BLEND<span>Blender + Maps</span></button>
+                  <button type="button" class="exp-fmt-btn glb" data-scenefmt="glb">🔵 .GLB<span>1:1 Metric Binary</span></button>
+                  <button type="button" class="exp-fmt-btn gltf" data-scenefmt="gltf">🟢 .GLTF<span>JSON + Textures</span></button>
+                  <button type="button" class="exp-fmt-btn obj" data-scenefmt="obj">🟣 .OBJ<span>+ .MTL + Maps</span></button>
+                  <button type="button" class="exp-fmt-btn stl" data-scenefmt="stl">⚪ .STL<span>CAD / 3D Print</span></button>
+                  <button type="button" class="exp-fmt-btn bundle" data-scenefmt="bundle">✨ ALL ZIP<span>Every Format</span></button>
                 </div>
               </div>
             </div>

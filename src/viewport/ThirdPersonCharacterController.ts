@@ -43,6 +43,7 @@ export interface CharacterControllerCallbacks {
   onViewPerspectiveChanged?: (isFirstPerson: boolean) => void;
   shouldIgnoreKeyboard?: () => boolean;
   getSolidObstacles?: () => SolidObstacleBox[];
+  getDynamicNpcObstacles?: () => Array<{ x: number; y: number; z: number; radius: number; fwdX: number; fwdZ: number }>;
   isFloorWheelOpen?: () => boolean;
   onToggleFloorWheel?: () => void;
   onFloorWheelStep?: (dir: -1 | 1) => void;
@@ -234,7 +235,6 @@ export class ThirdPersonCharacterController {
         lname.includes('skybox') ||
         lname.includes('cloud') ||
         lname.includes('gizmo') ||
-        lname.includes('curtain') ||
         lname.includes('iesbeam') ||
         lname.includes('iesbulb') ||
         lname.includes('peg') ||
@@ -319,10 +319,9 @@ export class ThirdPersonCharacterController {
   }
 
   /**
-   * Real-Time Next-Gen Procedural Mixamo Stair Foot-Lift & Torso-Lean IK:
-   * - Lifts the swing leg's thigh & flexes the knee cleanly over every stair nosing synchronized to stride phase
-   * - Adds subtle natural forward lean when ascending (+7 deg) / upright balance when descending (-4 deg)
-   * - Completely eliminates shin-through-tread clipping on ALL residential & corporate staircases!
+   * Triple-AAA Natural Mixamo Stair Foot-Lift & Torso-Balance IK:
+   * - Clean gentle stride-synchronized knee flex + subtle upright/forward torso lean
+   * - Calibrated strictly to realistic 16.9cm architectural risers so feet stay grounded on treads with ZERO odd distortion!
    */
   private applyStairFootIK(): void {
     const b = this.stairIkBlend;
@@ -341,22 +340,49 @@ export class ThirdPersonCharacterController {
       node.rotationQuaternion.multiplyInPlace(delta);
     };
 
-    // Subtle natural torso lean into the climb
-    applyLocalRotX(this.ikBones.spine, b * (up > 0 ? 0.13 : -0.07));
+    // Subtle natural athletic lean into climb (+6°) or controlled descent (-3°)
+    applyLocalRotX(this.ikBones.spine, b * (up > 0 ? 0.10 : -0.05));
 
-    // Elevated step-up knee clearance for leading/swinging leg (prevents shins intersecting stair risers!)
+    // Subtle, anatomically clean knee-lift on the swing leg (avoids exaggerated odd posture while clearing nosings!)
     if (up > 0) {
-      applyLocalRotX(this.ikBones.leftUpLeg, -b * (0.12 + swingL * 0.34));
-      applyLocalRotX(this.ikBones.leftLeg, b * (0.14 + swingL * 0.42));
-      applyLocalRotX(this.ikBones.rightUpLeg, -b * (0.12 + swingR * 0.34));
-      applyLocalRotX(this.ikBones.rightLeg, b * (0.14 + swingR * 0.42));
+      applyLocalRotX(this.ikBones.leftUpLeg, -b * (0.08 + swingL * 0.22));
+      applyLocalRotX(this.ikBones.leftLeg, b * (0.10 + swingL * 0.28));
+      applyLocalRotX(this.ikBones.rightUpLeg, -b * (0.08 + swingR * 0.22));
+      applyLocalRotX(this.ikBones.rightLeg, b * (0.10 + swingR * 0.28));
     } else {
-      applyLocalRotX(this.ikBones.leftLeg, b * (0.12 + swingL * 0.24));
-      applyLocalRotX(this.ikBones.rightLeg, b * (0.12 + swingR * 0.24));
+      applyLocalRotX(this.ikBones.leftLeg, b * (0.08 + swingL * 0.16));
+      applyLocalRotX(this.ikBones.rightLeg, b * (0.08 + swingR * 0.16));
     }
   }
 
-  /** O(1) Pure-Math Analytic Stair Surface Sampler with Forward-Foot Lookahead (0.0005ms, ZERO raycasting lag!) */
+  /**
+   * Checks whether walking at (x, y, z) collides with the low underside/soffit of any staircase!
+   * - If the stair tread above (x, z) is >= 1.90m higher than the player's feet -> FREE WALKABLE PASSAGE underneath!
+   * - If the stair tread above (x, z) is between +0.58m and +1.90m -> TIGHT SOLID COLLISION (blocks head/shoulders clipping underside!)
+   */
+  private isBlockedByStairUnderside(x: number, feetY: number, z: number): boolean {
+    const padX = 0.24;
+    for (const sz of this.stairZones) {
+      if (x < sz.xMin - padX || x > sz.xMax + padX) continue;
+      if (z < sz.zStart - 0.18 || z > sz.zEnd + 0.18) continue;
+      const spanZ = Math.max(0.1, sz.zEnd - sz.zStart);
+      const t = Math.max(0, Math.min(1, (z - sz.zStart) / spanZ));
+      const treadTopY = sz.yBottom + t * (sz.yTop - sz.yBottom);
+      const soffitClearance = treadTopY - 0.10 - feetY;
+      // Only block when player is clearly BELOW the stair flight AND lacks 1.88m standing headroom!
+      if (soffitClearance > 0.56 && soffitClearance < 1.88) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Triple-AAA Height-Aware O(1) Analytic Stair Surface Sampler:
+   * - ONLY engages the staircase when the player's feet are actually at the tread height (|treadY - refY| <= 0.56m),
+   *   so walking underneath the upper half of the staircase stays 100% on the ground floor!
+   * - Computes exact 21-tread nosing envelope + forward-foot clearance so feet ride cleanly ON TOP of treads (ZERO shin clip)!
+   */
   private sampleAnalyticStair(
     x: number,
     refY: number,
@@ -366,25 +392,28 @@ export class ThirdPersonCharacterController {
   ): { y: number; surface: FootstepSurface; climbDir: number } | null {
     for (const sz of this.stairZones) {
       if (x < sz.xMin || x > sz.xMax) continue;
-      if (z < sz.zStart - 0.12 || z > sz.zEnd + 0.12) continue;
-      // Match only the flight near our current storey elevation!
-      if (refY < sz.yBottom - 0.85 || refY > sz.yTop + 0.85) continue;
+      if (z < sz.zStart - 0.14 || z > sz.zEnd + 0.14) continue;
 
       const spanZ = Math.max(0.1, sz.zEnd - sz.zStart);
       const tCenter = Math.max(0, Math.min(1, (z - sz.zStart) / spanZ));
       const yCenter = sz.yBottom + tCenter * (sz.yTop - sz.yBottom);
 
-      // Forward-Foot Lookahead (+0.25m ahead along movement direction) so front foot rides ON TOP of upper tread nosing!
+      // CRITICAL: Only snap onto the staircase if player feet are within real step reach of the tread at THIS exact Z!
+      // Walking underneath the upper treads (yCenter - refY > 0.58m) will NEVER snap/teleport up onto the stairs!
+      if (yCenter - refY > 0.58 || refY - yCenter > 0.68) continue;
+
+      // Exact nosing-plane elevation with tight forward-foot clearance so shoes & shins NEVER clip into risers!
+      const stepCount = Math.max(12, sz.steps || 21);
+      const stepRise = (sz.yTop - sz.yBottom) / stepCount;
       const climbDir = fwdZ * Math.sign(sz.zEnd - sz.zStart);
       let yOut = yCenter;
-      if (climbDir > 0.15) {
-        const zLead = z + fwdZ * 0.25;
+      if (climbDir > 0.12) {
+        const zLead = z + fwdZ * 0.22;
         const tLead = Math.max(0, Math.min(1, (zLead - sz.zStart) / spanZ));
         const yLead = sz.yBottom + tLead * (sz.yTop - sz.yBottom);
-        // Elevate support cleanly onto the nosing plane so shins NEVER clip into the rising step!
-        yOut = Math.min(sz.yTop, Math.max(yCenter + 0.04, yCenter * 0.32 + yLead * 0.68));
+        yOut = Math.min(sz.yTop, Math.max(yCenter + stepRise * 0.35, yCenter * 0.35 + yLead * 0.65 + 0.025));
       } else {
-        yOut = Math.min(sz.yTop, yCenter + 0.035);
+        yOut = Math.min(sz.yTop, yCenter + stepRise * 0.28);
       }
 
       const surface: FootstepSurface = sz.id.includes('corp') ? 'stone' : 'wood';
@@ -883,6 +912,12 @@ export class ThirdPersonCharacterController {
     const candX = fromPos.x + moveDir.x * stepDist;
     const candZ = fromPos.z + moveDir.z * stepDist;
 
+    // Tight Under-Stair Headroom Soffit Collision:
+    // Allows walking freely underneath high stairs (>= 1.88m headroom) while solidly blocking low stair undersides!
+    if (!currentlyOnStair && this.isBlockedByStairUnderside(candX, fromPos.y, candZ)) {
+      return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
+    }
+
     // Strict Pool Water Exclusion AABB with full 0.38m shoe/capsule margin so player NEVER walks onto or overhangs water!
     if (this.poolWaterBounds && fromPos.y < 1.2) {
       const m = 0.38;
@@ -1192,7 +1227,9 @@ export class ThirdPersonCharacterController {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.charYaw += diff * (1 - Math.exp(-18 * clampedDt));
 
-      const stepDist = this.smoothSpeedMps * clampedDt;
+      // Natural human stair-climbing cadence (slightly measured horizontal speed on stairs so walk animation matches steps!)
+      const stairSpeedScale = this.currentlyOnStair ? (this.stairClimbDir >= 0 ? 0.68 : 0.76) : 1.0;
+      const stepDist = this.smoothSpeedMps * stairSpeedScale * clampedDt;
       const prevX = this.position.x;
       const prevZ = this.position.z;
 
@@ -1236,6 +1273,49 @@ export class ThirdPersonCharacterController {
       this.position.z = Math.max(this.siteBounds.minZ, Math.min(this.siteBounds.maxZ, this.position.z));
 
       actualMovedDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
+    }
+
+    // Active Player <-> Background Looped NPC Capsule Collision:
+    // Gently nudges the active player aside while respecting all walls/curtains/furniture,
+    // allowing looped background NPCs to continue walking smoothly without stopping!
+    const npcs = this.callbacks.getDynamicNpcObstacles?.();
+    if (npcs && npcs.length > 0 && externalLockY === null) {
+      const playerR = 0.36;
+      for (const npc of npcs) {
+        if (Math.abs(this.position.y - npc.y) > 1.55) continue;
+        let dx = this.position.x - npc.x;
+        let dz = this.position.z - npc.z;
+        const minDist = playerR + (npc.radius || 0.42);
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          if (dist < 0.02) {
+            // Dead-center collision: sidestep cleanly perpendicular to NPC's forward walk vector
+            dx = -npc.fwdZ || 1;
+            dz = npc.fwdX || 0;
+          } else {
+            dx /= dist;
+            dz /= dist;
+          }
+          const pushDist = Math.min(0.42, (minDist - dist) + 0.04);
+          const nudgeDir = new Vector3(dx, 0, dz).normalize();
+          const nudged = this.tryStepMove(this.position, nudgeDir, pushDist, this.currentlyOnStair);
+          if (nudged.ok) {
+            this.position.x = nudged.targetX;
+            this.position.z = nudged.targetZ;
+            desiredFloorY = nudged.targetY;
+          } else {
+            // Try perpendicular sidestep if straight push hits a wall/curtain
+            const sideDir = new Vector3(-dz, 0, dx).normalize();
+            const sideTry = this.tryStepMove(this.position, sideDir, pushDist, this.currentlyOnStair);
+            if (sideTry.ok) {
+              this.position.x = sideTry.targetX;
+              this.position.z = sideTry.targetZ;
+              desiredFloorY = sideTry.targetY;
+            }
+          }
+        }
+      }
     }
 
     // Lock vertical position seamlessly when riding inside the Interactive Luxury Elevator!
