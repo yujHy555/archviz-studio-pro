@@ -5297,8 +5297,11 @@ class ArchvizStudioProApp {
     const now = performance.now();
     if (now - this.lastFpsDomUpdate > 250) {
       this.lastFpsDomUpdate = now;
+      const fpsText = `${Math.round(this.engine.getFps())} FPS`;
       const fpsEl = document.getElementById('fpsReadout');
-      if (fpsEl) fpsEl.textContent = `${Math.round(this.engine.getFps())} FPS`;
+      if (fpsEl) fpsEl.textContent = fpsText;
+      const gvFpsEl = document.getElementById('gameViewFpsReadout');
+      if (gvFpsEl) gvFpsEl.textContent = fpsText;
     }
     const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
 
