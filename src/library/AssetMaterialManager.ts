@@ -16,6 +16,7 @@ import {
 import '@babylonjs/loaders/glTF';
 import '@babylonjs/loaders/OBJ';
 import { sanitizeLeafMaterial } from '../environment/FoliageMaterialHelper';
+import { createUE5ArchitecturalGlassMaterial } from '../materials/UE5ThinGlassPlugin';
 
 export interface MaterialLibraryItem {
   id: string;
@@ -303,6 +304,28 @@ export class AssetMaterialManager {
         metallic: 0.08,
         roughnessVal: 0.56,
       },
+      {
+        id: 'ue5_arch_glass',
+        name: 'UE5 Architectural Glass (Clear Low-E PBR)',
+        category: 'Glass',
+        diffuse: null,
+        normal: null,
+        roughness: null,
+        swatchColor: '#5da6be',
+        metallic: 0.0,
+        roughnessVal: 0.015,
+      },
+      {
+        id: 'ue5_smoked_glass',
+        name: 'UE5 Smoked Privacy Glass (Dark Tint PBR)',
+        category: 'Glass',
+        diffuse: null,
+        normal: null,
+        roughness: null,
+        swatchColor: '#283640',
+        metallic: 0.0,
+        roughnessVal: 0.015,
+      },
     ];
   }
 
@@ -318,8 +341,17 @@ export class AssetMaterialManager {
     } catch (err) {
       console.warn('[AssetMaterialManager] Could not load library_manifest.json:', err);
     }
-    // Ensure flagship Executive Office Workspace Suite & Low-Poly Smart Appliances are always in the App Model Library!
+    // Ensure flagship Tropical Palm Tree, Executive Office Workspace Suite & Smart Appliances are always in the App Model Library!
     const builtins: ModelLibraryItem[] = [
+      {
+        id: 'tropical_palm_tree',
+        name: 'Tropical Twin Coconut Palm Tree (7.5m)',
+        category: 'Trees',
+        rootUrl: '/assets/models/trees/',
+        fileName: 'tropical_palm_tree.glb',
+        thumb: '/assets/models/trees/tropical_palm_tree.png',
+        defaultScale: 1.0,
+      },
       {
         id: 'modern_smart_fridge',
         name: 'Modern Smart Fridge (Black Steel + Family Hub)',
@@ -528,6 +560,16 @@ export class AssetMaterialManager {
     if (existing) return existing;
 
     const spec = this.materials.find((m) => m.id === matId) || this.materials[2];
+    if (spec.id === 'ue5_arch_glass' || spec.id === 'ue5_smoked_glass') {
+      const { material } = createUE5ArchitecturalGlassMaterial(
+        this.scene,
+        `pbr_${spec.id}`,
+        spec.id === 'ue5_smoked_glass' ? 'smoked' : 'clear'
+      );
+      this.matCache.set(spec.id, material);
+      return material;
+    }
+
     const mat = new PBRMaterial(`pbr_${spec.id}`, this.scene);
     mat.maxSimultaneousLights = 5;
     mat.metallic = spec.metallic ?? 0.02;

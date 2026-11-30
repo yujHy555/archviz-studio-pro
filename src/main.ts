@@ -784,7 +784,7 @@ class ArchvizStudioProApp {
 
     this.closeNewPlotDialog();
     this.activeProjectFilePath = null;
-    ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4', 'btnLoadApartment', 'btnLoadDemoHouse'].forEach((id) =>
+    ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) =>
       document.getElementById(id)?.classList.remove('active')
     );
 
@@ -1368,9 +1368,9 @@ class ArchvizStudioProApp {
       // Hero framing centered right on the building core (avoids distant roads zooming camera way out!)
       const coreSpan = Math.max(res.blueprint.widthM, res.blueprint.depthM);
       this.orbitCam.setTarget(new Vector3(0, Math.min(2.4, res.blueprint.storeyHeightM * 0.55), 0));
-      this.orbitCam.alpha = presetId === 'skp-demo-house-01' ? -Math.PI * 0.78 : -Math.PI * 0.34;
-      this.orbitCam.beta = presetId === 'skp-demo-house-01' ? Math.PI * 0.42 : presetId === 'skp-apartment-01' ? Math.PI * 0.31 : Math.PI * 0.37;
-      this.orbitCam.radius = presetId === 'skp-demo-house-01' ? 28 : Math.max(12, Math.min(34, coreSpan * 0.92));
+      this.orbitCam.alpha = -Math.PI * 0.34;
+      this.orbitCam.beta = Math.PI * 0.37;
+      this.orbitCam.radius = Math.max(12, Math.min(34, coreSpan * 0.92));
       this.orbitCam.upperRadiusLimit = Math.max(120, coreSpan * 3.5);
 
       this.setScenePreloader(85, `Finalizing "${displayName}"`, 'Compiling Triple-AAA PBR materials & real-time shadows on GPU...');
@@ -3915,9 +3915,9 @@ class ArchvizStudioProApp {
       });
     });
 
-    // 5 Architectural Project Presets (3-Bed, 4-Bed Double-Storey, Corporate 4-Storey, Apartment, Demo House)
+    // 3 Architectural Project Presets (3-Bed, 4-Bed Double-Storey, Corporate 4-Storey)
     const setProjChip = (activeId: string) => {
-      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4', 'btnLoadApartment', 'btnLoadDemoHouse'].forEach((id) => {
+      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) => {
         document.getElementById(id)?.classList.toggle('active', id === activeId);
       });
     };
@@ -3932,22 +3932,6 @@ class ArchvizStudioProApp {
     document.getElementById('btnLoadCorp4')?.addEventListener('click', () => {
       setProjChip('btnLoadCorp4');
       void this.loadBlueprint(CORPORATE_4STOREY_TOWER_BLUEPRINT, true);
-    });
-    document.getElementById('btnLoadApartment')?.addEventListener('click', () => {
-      setProjChip('btnLoadApartment');
-      void this.loadBlenderBuildingFromUrl(
-        '/assets/buildings/apartment/apartment.glb',
-        'Apartment — SketchUp AAA Interior',
-        'skp-apartment-01'
-      );
-    });
-    document.getElementById('btnLoadDemoHouse')?.addEventListener('click', () => {
-      setProjChip('btnLoadDemoHouse');
-      void this.loadBlenderBuildingFromUrl(
-        '/assets/buildings/demo_house/demo_house.glb',
-        'Demo House — SketchUp AAA Villa',
-        'skp-demo-house-01'
-      );
     });
 
     // Exploded Axonometric Storey Button

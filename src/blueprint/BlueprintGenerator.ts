@@ -20,6 +20,7 @@ import '@babylonjs/loaders/glTF';
 import { BlueprintDesign, WallSegmentSpec } from './BlueprintSchema';
 import { AssetMaterialManager } from '../library/AssetMaterialManager';
 import { sanitizeLeafMaterial } from '../environment/FoliageMaterialHelper';
+import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from '../materials/UE5ThinGlassPlugin';
 
 export interface InteractiveDoorHandle {
   id: string;
@@ -117,6 +118,7 @@ export class BlueprintGenerator {
   private activeDesign: BlueprintDesign | null = null;
 
   private glassMat: PBRMaterial;
+  private glassPlugin: UE5ThinGlassPlugin;
   private mullionMat: PBRMaterial;
   private elevMetalDoorMat: PBRMaterial;
   private poolWaterMat: ShaderMaterial;
@@ -136,28 +138,12 @@ export class BlueprintGenerator {
     this.shadowGen = shadowGen;
     this.matMgr = matMgr;
 
-    // SUPER-OPTIMIZED HIGH-REFLECTANCE FAKE-HDRI ARCHITECTURAL GLASS:
-    // Visibly reflective from BOTH inside & outside by default + crystal-clear transparency + live exposed UI controls!
-    this.glassMat = new PBRMaterial('archStudioUE5Glass', scene);
-    this.glassMat.albedoColor = new Color3(0.54, 0.74, 0.90);
-    this.glassMat.metallic = 0.30;
-    this.glassMat.roughness = 0.025;
-    this.glassMat.alpha = 0.34;
-    this.glassMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    this.glassMat.indexOfRefraction = 1.85;
-    this.glassMat.metallicF0Factor = 1.0;
-    this.glassMat.useRadianceOverAlpha = true;
-    this.glassMat.useSpecularOverAlpha = true;
-    this.glassMat.environmentIntensity = 4.2;
-    this.glassMat.directIntensity = 1.65;
-    this.glassMat.clearCoat.isEnabled = true;
-    this.glassMat.clearCoat.intensity = 1.0;
-    this.glassMat.clearCoat.roughness = 0.012;
-    this.glassMat.clearCoat.indexOfRefraction = 1.85;
-    this.glassMat.backFaceCulling = false;
-    this.glassMat.twoSidedLighting = true;
-    this.glassMat.disableDepthWrite = true;
-    this.glassMat.maxSimultaneousLights = 4;
+    // REAL-TIME UE5 THIN-TRANSLUCENT + BLENDER EEVEE NEXT THIN-WALLED ARCHITECTURAL GLASS PBR:
+    // Crystal clear looking straight through (inside <-> outside), rich true-color Schlick Fresnel HDRI sky reflections
+    // at oblique/exterior angles, subtle low-E emerald edge depth, and Filmic anti-bloom clamp (ZERO white blowout!)
+    const ue5Glass = createUE5ArchitecturalGlassMaterial(scene, 'archStudioUE5Glass', 'clear');
+    this.glassMat = ue5Glass.material;
+    this.glassPlugin = ue5Glass.plugin;
 
     this.mullionMat = new PBRMaterial('archStudioMullion', scene);
     this.mullionMat.albedoColor = new Color3(0.08, 0.085, 0.095);
@@ -425,16 +411,19 @@ export class BlueprintGenerator {
     this.animatedElevators = [];
   }
 
-  /** Exposes real-time Glass HDRI Fake Reflection & Transparency tuning cleanly (0ms GPU overhead!). */
+  /** Exposes real-time UE5 Thin-Glass HDRI Reflection & Fresnel Opacity tuning cleanly (0ms GPU overhead!). */
   public setGlassSettings(opts: { reflectivity?: number; opacity?: number; metallic?: number }): void {
     if (typeof opts.reflectivity === 'number') {
-      this.glassMat.environmentIntensity = Math.max(0.5, Math.min(7.5, opts.reflectivity));
+      this.glassMat.environmentIntensity = Math.max(0.3, Math.min(3.8, opts.reflectivity));
     }
     if (typeof opts.opacity === 'number') {
-      this.glassMat.alpha = Math.max(0.08, Math.min(0.75, opts.opacity));
+      const base = Math.max(0.04, Math.min(0.65, opts.opacity));
+      this.glassMat.alpha = base;
+      this.glassPlugin.baseOpacity = base;
+      this.glassPlugin.edgeOpacity = Math.min(0.86, base + 0.45);
     }
     if (typeof opts.metallic === 'number') {
-      this.glassMat.metallic = Math.max(0.02, Math.min(0.85, opts.metallic));
+      this.glassMat.metallic = Math.max(0.0, Math.min(0.65, opts.metallic));
     }
   }
 
@@ -2198,20 +2187,27 @@ export class BlueprintGenerator {
         mat.twoSidedLighting = true;
 
         if (mname.includes('glass') || mname.includes('window') || mname.includes('glaz') || mname.includes('kinh') || mat.alpha < 0.85) {
-          // Adaptive Reflective Architectural Glass (transparent + crisp sky/HDRI reflections!)
-          mat.metallic = Math.max(mat.metallic ?? 0, 0.24);
-          mat.roughness = Math.min(mat.roughness ?? 0.05, 0.04);
-          mat.alpha = Math.max(0.22, Math.min(0.45, mat.alpha < 0.98 ? mat.alpha : 0.30));
+          // UE5 Thin-Translucent + EEVEE Next Architectural Glass (crystal clear head-on, true-color Fresnel reflection at angles!)
+          mat.albedoColor = new Color3(0.022, 0.044, 0.056);
+          mat.metallic = 0.0;
+          mat.roughness = 0.015;
+          mat.alpha = 0.11;
           mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-          mat.indexOfRefraction = 1.75;
-          mat.environmentIntensity = 3.4;
+          mat.indexOfRefraction = 1.52;
+          mat.metallicF0Factor = 0.92;
+          mat.environmentIntensity = 1.35;
+          mat.directIntensity = 0.55;
           mat.useRadianceOverAlpha = true;
           mat.useSpecularOverAlpha = true;
           mat.clearCoat.isEnabled = true;
           mat.clearCoat.intensity = 1.0;
-          mat.clearCoat.roughness = 0.02;
+          mat.clearCoat.roughness = 0.01;
+          mat.clearCoat.indexOfRefraction = 1.52;
           mat.backFaceCulling = false;
           mat.disableDepthWrite = true;
+          if (!mat.pluginManager?.getPlugin('UE5ThinGlass')) {
+            new UE5ThinGlassPlugin(mat);
+          }
         } else if (mname.includes('mirror') || mname.includes('guong')) {
           mat.metallic = 0.98;
           mat.roughness = 0.03;
@@ -2418,28 +2414,12 @@ export class BlueprintGenerator {
     safetyFloor.isPickable = false;
     safetyFloor.metadata = { archType: 'floor', storey: 0, label: 'Walkable Base Floor' };
 
-    const isDemoHouse = presetId === 'skp-demo-house-01';
-    const isApartment = presetId === 'skp-apartment-01';
-    const tourStops: BlueprintDesign['tourStops'] = isDemoHouse
-      ? [
-          { name: 'Front Hero Elevation', storey: 0, pos: [-wM * 0.52, 2.4, dM * 0.62], look: [0, 2.4, 0] },
-          { name: 'Courtyard & Terrace', storey: 0, pos: [wM * 0.38, 1.85, dM * 0.48], look: [-wM * 0.12, 2.0, -dM * 0.1] },
-          { name: 'Rear Garden View', storey: 0, pos: [wM * 0.55, 2.6, -dM * 0.58], look: [0, 2.2, 0] },
-          { name: 'Estate Aerial View', storey: 0, pos: [-wM * 0.68, 9.5, dM * 0.72], look: [0, 1.5, 0] },
-        ]
-      : isApartment
-      ? [
-          { name: 'Kitchen & Living Hero', storey: 0, pos: [wM * 0.16, 1.62, dM * 0.08], look: [wM * 0.34, 1.35, -dM * 0.25] },
-          { name: 'Apartment Center', storey: 0, pos: [0, 1.62, dM * 0.22], look: [0, 1.35, -dM * 0.22] },
-          { name: 'West Rooms View', storey: 0, pos: [-wM * 0.26, 1.62, 0.4], look: [wM * 0.18, 1.35, -0.3] },
-          { name: 'Cutaway Plan View', storey: 0, pos: [wM * 0.52, 8.2, dM * 0.68], look: [0, 0.8, 0] },
-        ]
-      : [
-          { name: 'Hero Exterior View', storey: 0, pos: [wM * 0.65, 2.6, dM * 0.72], look: [0, hM * 0.38, 0] },
-          { name: 'Interior Center', storey: 0, pos: [0, 1.62, dM * 0.22], look: [0, 1.35, -dM * 0.22] },
-          { name: 'West Angle', storey: 0, pos: [-wM * 0.45, 2.1, dM * 0.42], look: [0, 1.5, 0] },
-          { name: 'Aerial Overview', storey: 0, pos: [wM * 0.7, Math.max(7.5, hM * 1.4), dM * 0.75], look: [0, 1.2, 0] },
-        ];
+    const tourStops: BlueprintDesign['tourStops'] = [
+      { name: 'Hero Exterior View', storey: 0, pos: [wM * 0.65, 2.6, dM * 0.72], look: [0, hM * 0.38, 0] },
+      { name: 'Interior Center', storey: 0, pos: [0, 1.62, dM * 0.22], look: [0, 1.35, -dM * 0.22] },
+      { name: 'West Angle', storey: 0, pos: [-wM * 0.45, 2.1, dM * 0.42], look: [0, 1.5, 0] },
+      { name: 'Aerial Overview', storey: 0, pos: [wM * 0.7, Math.max(7.5, hM * 1.4), dM * 0.75], look: [0, 1.2, 0] },
+    ];
 
     const syntheticDesign: BlueprintDesign = {
       id: presetId || `external-${Date.now()}`,

@@ -121,8 +121,6 @@
         <button id="btnLoad3Bed" class="chip-btn">3-Bed Villa</button>
         <button id="btnLoad4BedDouble" class="chip-btn active">4-Bed 2-Storey</button>
         <button id="btnLoadCorp4" class="chip-btn">Corporate 4-Storey</button>
-        <button id="btnLoadApartment" class="chip-btn" title="Triple-AAA SketchUp Apartment Interior Example">Apartment</button>
-        <button id="btnLoadDemoHouse" class="chip-btn" title="Triple-AAA SketchUp Exterior &amp; Interior Demo House">Demo House</button>
         <label class="chip-btn file-chip" for="dxfUploadInput">
           + CAD (.DXF)
           <input id="dxfUploadInput" type="file" accept=".dxf" class="hidden" />
@@ -793,26 +791,26 @@
 
         <div class="divider"></div>
 
-        <!-- ARCHITECTURAL GLASS FAKE HDRI REFLECTIONS (ZERO-COST PBR ENVIRONMENT MIRROR) -->
-        <div class="section-heading">ARCHITECTURAL GLASS REFLECTIONS</div>
+        <!-- UE5 / EEVEE NEXT THIN-WALLED ARCHITECTURAL GLASS PBR CONTROLS -->
+        <div class="section-heading">UE5 ARCHITECTURAL GLASS</div>
         <div class="slider-group">
           <div class="slider-row">
             <span>Glass HDRI Reflectivity</span>
-            <span id="valGlassReflect" class="slider-val">4.2×</span>
+            <span id="valGlassReflect" class="slider-val">1.4×</span>
           </div>
-          <input id="slGlassReflect" type="range" min="0.5" max="7.5" step="0.1" value="4.2" class="studio-range" />
+          <input id="slGlassReflect" type="range" min="0.4" max="3.5" step="0.1" value="1.4" class="studio-range" />
 
           <div class="slider-row">
-            <span>Glass Tint Opacity</span>
-            <span id="valGlassOpacity" class="slider-val">34%</span>
+            <span>Glass Base Tint Opacity</span>
+            <span id="valGlassOpacity" class="slider-val">9%</span>
           </div>
-          <input id="slGlassOpacity" type="range" min="0.08" max="0.70" step="0.02" value="0.34" class="studio-range" />
+          <input id="slGlassOpacity" type="range" min="0.04" max="0.60" step="0.01" value="0.09" class="studio-range" />
 
           <div class="slider-row">
             <span>Glass Mirror Metallic</span>
-            <span id="valGlassMetallic" class="slider-val">30%</span>
+            <span id="valGlassMetallic" class="slider-val">0%</span>
           </div>
-          <input id="slGlassMetallic" type="range" min="0.05" max="0.80" step="0.02" value="0.30" class="studio-range" />
+          <input id="slGlassMetallic" type="range" min="0.0" max="0.60" step="0.02" value="0.0" class="studio-range" />
         </div>
 
         <div class="divider"></div>
