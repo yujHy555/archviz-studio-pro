@@ -3,6 +3,7 @@ import {
   Engine,
   Scene,
   ArcRotateCamera,
+  ArcRotateCameraPointersInput,
   FreeCamera,
   Vector3,
   PointerEventTypes,
@@ -45,6 +46,7 @@ import { ThirdPersonCharacterController } from './viewport/ThirdPersonCharacterC
 import { CameraDirectorSystem } from './viewport/CameraDirectorSystem';
 import { InteractiveElevatorController, ElevatorHudSnapshot } from './viewport/InteractiveElevatorController';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
+import { CubeGridTool, CubeGridHudState } from './modeling/CubeGridTool';
 
 type GizmoMode = 'select' | 'move' | 'rotate' | 'scale';
 
@@ -93,6 +95,7 @@ class ArchvizStudioProApp {
   private bpOverlay: BlueprintOverlayRenderer;
   private navGizmo: BlenderNavGizmo;
   private surfacePlacer: InteractiveSurfacePlacer;
+  private cubeGrid: CubeGridTool;
   private tourMinimap: TourMinimap;
   private charSelector!: CharacterSelectorPanel;
   private charController!: ThirdPersonCharacterController;
@@ -361,6 +364,12 @@ class ArchvizStudioProApp {
       this.orbitCam
     );
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
+    this.cubeGrid = new CubeGridTool(this.scene, this.matMgr, this.sunRig.shadowGen);
+    this.cubeGrid.onStateChanged = (st) => this.syncCubeGridHud(st);
+    this.cubeGrid.onGeometryRebuilt = (meshes) => {
+      this.sunRig.applyActiveShadingToMeshes(meshes, true);
+      this.renderOutlinerTree();
+    };
     this.tourMinimap = new TourMinimap(document.getElementById('tourMinimapCanvas') as HTMLCanvasElement);
     this.tourMinimap.onNavigate = (hit) => {
       if (hit.kind === 'stop' && hit.stopIdx !== undefined) {
@@ -2217,6 +2226,55 @@ class ArchvizStudioProApp {
     return this.activeDesign.name;
   }
 
+  private setCubeGridMode(active: boolean): void {
+    if (active) {
+      this.clearSelection();
+      this.surfacePlacer.cancel();
+      this.updatePlacementHud(null);
+      this.measureMode = false;
+      this.setGizmoMode('select');
+      if (this.scene.activeCamera !== this.orbitCam) {
+        this.switchToOrbit();
+      }
+      this.setSplitView(false);
+    }
+
+    this.cubeGrid.setActive(active);
+    this.scene.skipPointerMovePicking = !active && this.gizmoMode === 'select';
+
+    // While CubeGrid is active: LMB selects/drags cells, RMB/MMB orbits & pans (just like UE5 Viewport!)
+    const ptrInput = this.orbitCam.inputs.attached.pointers as ArcRotateCameraPointersInput | undefined;
+    if (ptrInput) {
+      ptrInput.buttons = active ? [1, 2] : [0, 1, 2];
+    }
+
+    document.getElementById('btnToolCubeGrid')?.classList.toggle('active', active);
+    document.getElementById('cubeGridHud')?.classList.toggle('hidden', !active);
+
+    if (active) {
+      this.toast('🧱 UE5 CubeGrid Active — LMB Drag to select cells • [E] Pull • [Q] Push/Carve • RMB Drag to Orbit!');
+    }
+  }
+
+  private syncCubeGridHud(st: CubeGridHudState): void {
+    const lbl = document.getElementById('cgSelectionLabel');
+    if (lbl) lbl.textContent = st.selectionLabel;
+
+    const undoBtn = document.getElementById('btnCgUndo') as HTMLButtonElement | null;
+    if (undoBtn) undoBtn.disabled = !st.canUndo;
+    const redoBtn = document.getElementById('btnCgRedo') as HTMLButtonElement | null;
+    if (redoBtn) redoBtn.disabled = !st.canRedo;
+
+    document.querySelectorAll<HTMLButtonElement>('.cg-grid-chip').forEach((btn) => {
+      const v = parseFloat(btn.dataset.cgstep || '0.5');
+      btn.classList.toggle('active', Math.abs(v - st.gridSizeM) < 0.01);
+    });
+    const selMat = document.getElementById('selCgMaterial') as HTMLSelectElement | null;
+    if (selMat && selMat.value !== st.materialId) {
+      selMat.value = st.materialId;
+    }
+  }
+
   private setGizmoMode(mode: GizmoMode): void {
     this.gizmoMode = mode;
     this.measureMode = false;
@@ -3224,6 +3282,23 @@ class ArchvizStudioProApp {
       // Dedicated Game View: completely bypass editor selection & gizmos for pure AAA game responsiveness!
       if (this.gameViewActive) return;
 
+      // UE5 CubeGrid Push/Pull Blockout Mode (LMB Click/Drag selects grid cells; RMB orbits!)
+      if (this.cubeGrid.active) {
+        if (info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
+          this.cubeGrid.handlePointerDown(this.scene.pointerX, this.scene.pointerY, info.event.shiftKey);
+          return;
+        }
+        if (info.type === PointerEventTypes.POINTERMOVE) {
+          this.cubeGrid.handlePointerMove(this.scene.pointerX, this.scene.pointerY);
+          return;
+        }
+        if (info.type === PointerEventTypes.POINTERUP && info.event.button === 0) {
+          this.cubeGrid.handlePointerUp();
+          return;
+        }
+        return;
+      }
+
       // Camera Director Click-to-Plot Waypoint or Camera Zone directly on 3D floor/surfaces!
       if (this.camDirPlotMode !== 'none' && info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
         const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isVisible && m.isPickable);
@@ -3444,6 +3519,11 @@ class ArchvizStudioProApp {
         }
       }
       if (key === 'escape') {
+        if (this.cubeGrid.active) {
+          this.setCubeGridMode(false);
+          this.toast('Exited UE5 CubeGrid Mode — all blocks kept in scene!');
+          return;
+        }
         if (this.floorPieOpen) {
           this.setFloorPieOpen(false);
           return;
@@ -3528,6 +3608,44 @@ class ArchvizStudioProApp {
         e.preventDefault();
         this.setMinimapVisible(!this.minimapVisible);
         return;
+      }
+      if (key === 'b' && !e.ctrlKey && !e.metaKey && !e.altKey && !this.charController.active && !this.gameViewActive) {
+        e.preventDefault();
+        this.setCubeGridMode(!this.cubeGrid.active);
+        return;
+      }
+      if (this.cubeGrid.active) {
+        if ((e.ctrlKey || e.metaKey) && key === 'z') {
+          e.preventDefault();
+          if (this.cubeGrid.undo()) this.toast('CubeGrid Undo (Ctrl+Z)');
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && key === 'y') {
+          e.preventDefault();
+          if (this.cubeGrid.redo()) this.toast('CubeGrid Redo (Ctrl+Y)');
+          return;
+        }
+        if (key === 'e' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          const n = this.cubeGrid.pull(1);
+          if (n === 0) this.toast('Click or Drag on a floor/wall face first, then press [E] to Pull!');
+          return;
+        }
+        if (key === 'q' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          this.cubeGrid.push(1);
+          return;
+        }
+        if (key === '[' && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          this.cubeGrid.stepGridSize(-1);
+          return;
+        }
+        if (key === ']' && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          this.cubeGrid.stepGridSize(1);
+          return;
+        }
       }
       if (key === 'f' && !this.charController.active) {
         e.preventDefault();
@@ -4056,6 +4174,53 @@ class ArchvizStudioProApp {
     document.getElementById('btnGizmoMove')?.addEventListener('click', () => this.setGizmoMode('move'));
     document.getElementById('btnGizmoRotate')?.addEventListener('click', () => this.setGizmoMode('rotate'));
     document.getElementById('btnGizmoScale')?.addEventListener('click', () => this.setGizmoMode('scale'));
+    document.getElementById('btnToolCubeGrid')?.addEventListener('click', () => {
+      this.setCubeGridMode(!this.cubeGrid.active);
+    });
+    document.getElementById('btnCgDone')?.addEventListener('click', () => this.setCubeGridMode(false));
+    document.getElementById('btnCgPull')?.addEventListener('click', () => {
+      if (this.cubeGrid.pull(1) === 0) this.toast('Drag on any floor or wall face first, then click Pull [E]!');
+    });
+    document.getElementById('btnCgPush')?.addEventListener('click', () => {
+      if (this.cubeGrid.push(1) === 0) this.toast('Select a face on a CubeGrid block, then click Push / Carve [Q]!');
+    });
+    document.getElementById('btnCgHollowRoom')?.addEventListener('click', () => {
+      if (this.cubeGrid.stampHollowRoom(3.0) === 0) {
+        this.toast('Drag a floor rectangle (e.g. 5m × 4m) first, then click Hollow Room!');
+      } else {
+        this.toast('🏠 Stamped 3.0m Hollow Room — drag on any wall face & press [Q] to carve doors/windows!');
+      }
+    });
+    document.getElementById('btnCgStairs')?.addEventListener('click', () => {
+      if (this.cubeGrid.stampStairs() === 0) {
+        this.toast('Drag a floor rectangle first, then click Stairs!');
+      } else {
+        this.toast('🪜 Stamped walkable CubeGrid Staircase!');
+      }
+    });
+    document.getElementById('btnCgPaint')?.addEventListener('click', () => {
+      const n = this.cubeGrid.paintSelection();
+      this.toast(n > 0 ? `🎨 Painted ${n} CubeGrid cell(s)!` : 'Select an existing CubeGrid face first to paint it.');
+    });
+    document.getElementById('btnCgUndo')?.addEventListener('click', () => {
+      if (this.cubeGrid.undo()) this.toast('CubeGrid Undo');
+    });
+    document.getElementById('btnCgRedo')?.addEventListener('click', () => {
+      if (this.cubeGrid.redo()) this.toast('CubeGrid Redo');
+    });
+    document.getElementById('btnCgClear')?.addEventListener('click', () => {
+      this.cubeGrid.clearAll();
+      this.toast('Cleared all CubeGrid blocks');
+    });
+    document.querySelectorAll<HTMLButtonElement>('.cg-grid-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = parseFloat(btn.dataset.cgstep || '0.5');
+        this.cubeGrid.setGridSize(val);
+      });
+    });
+    (document.getElementById('selCgMaterial') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      this.cubeGrid.setMaterialId((e.target as HTMLSelectElement).value);
+    });
     document.getElementById('btnSnapToggle')?.addEventListener('click', () => {
       this.snapEnabled = !this.snapEnabled;
       const btn = document.getElementById('btnSnapToggle');

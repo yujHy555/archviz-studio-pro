@@ -150,6 +150,7 @@
         <button id="btnGizmoMove" class="chip-btn" title="Move Gizmo (W)">Move [W]</button>
         <button id="btnGizmoRotate" class="chip-btn" title="Rotate Gizmo (E)">Rotate [E]</button>
         <button id="btnGizmoScale" class="chip-btn" title="Scale Gizmo (R)">Scale [R]</button>
+        <button id="btnToolCubeGrid" class="chip-btn accent-cyan" title="UE5 CubeGrid Push/Pull Architectural Blockout Tool [B]">🧱 CubeGrid [B]</button>
         <button id="btnToolMeasure" class="chip-btn" title="3D Metric Measure">Measure</button>
       </div>
 
@@ -567,6 +568,47 @@
             <span>♫ Corporate Lounge Elevator Muzak</span>
           </div>
           <div class="elev-hud-hint">Click a level or press <strong>[1]–[4]</strong> • Doors open &amp; close automatically</div>
+        </div>
+
+        <!-- UE5 CUBEGRID PUSH/PULL ARCHITECTURAL BLOCKOUT HUD -->
+        <div id="cubeGridHud" class="cubegrid-hud hidden">
+          <div class="cg-row cg-top">
+            <span class="cg-badge">🧱 UE5 CUBEGRID BLOCKOUT</span>
+            <span id="cgSelectionLabel" class="cg-status">Click or Drag on any floor/wall face to select cells</span>
+            <button id="btnCgDone" type="button" class="cg-btn cg-btn-done" title="Exit CubeGrid Mode (Esc)">✓ Done [Esc]</button>
+          </div>
+          <div class="cg-row cg-controls">
+            <button id="btnCgPull" type="button" class="cg-btn cg-btn-pull" title="Pull / Extrude Selected Cells Outward [E]">⬆ Pull [E]</button>
+            <button id="btnCgPush" type="button" class="cg-btn cg-btn-push" title="Push / Carve Selected Cells Inward [Q]">⬇ Push / Carve [Q]</button>
+            <span class="cg-sep"></span>
+            <button id="btnCgHollowRoom" type="button" class="cg-btn" title="Extrude Selection Perimeter into a 3m Hollow Room">🏠 Hollow Room</button>
+            <button id="btnCgStairs" type="button" class="cg-btn" title="Stamp Walkable Stepped Staircase Across Selection">🪜 Stairs</button>
+            <button id="btnCgPaint" type="button" class="cg-btn" title="Repaint Selected Surface Cells with Active Material">🎨 Paint</button>
+            <span class="cg-sep"></span>
+            <span class="cg-mini-lbl">Grid:</span>
+            <button class="cg-grid-chip" data-cgstep="0.25" type="button">0.25m</button>
+            <button class="cg-grid-chip active" data-cgstep="0.5" type="button">0.5m</button>
+            <button class="cg-grid-chip" data-cgstep="1" type="button">1m</button>
+            <button class="cg-grid-chip" data-cgstep="2" type="button">2m</button>
+            <span class="cg-sep"></span>
+            <select id="selCgMaterial" class="mini-select" title="Active CubeGrid PBR Material">
+              <option value="arch_concrete" selected>Fair-Faced Concrete</option>
+              <option value="stucco_plaster">Architectural Plaster</option>
+              <option value="stone_sandstone">Honed Sandstone</option>
+              <option value="wood_slats">Warm Timber Slats</option>
+              <option value="oak_floor">Natural Oak Parquet</option>
+              <option value="white_porcelain_tile">Calacatta White Tile</option>
+              <option value="charcoal_slate">Charcoal Slate</option>
+              <option value="ue5_arch_glass">UE5 Clear Glass</option>
+              <option value="ue5_smoked_glass">UE5 Smoked Glass</option>
+            </select>
+            <button id="btnCgUndo" type="button" class="cg-btn" title="Undo CubeGrid Step (Ctrl+Z)" disabled>↶</button>
+            <button id="btnCgRedo" type="button" class="cg-btn" title="Redo CubeGrid Step (Ctrl+Y)" disabled>↷</button>
+            <button id="btnCgClear" type="button" class="cg-btn cg-btn-danger" title="Clear All CubeGrid Blocks">🗑</button>
+          </div>
+          <div class="cg-hint">
+            <strong>LMB Drag:</strong> Select Cells • <strong>Shift+Click:</strong> Expand • <strong>RMB Drag:</strong> Orbit • <strong>[E]</strong> Pull • <strong>[Q]</strong> Carve • <strong>[ / ]</strong> Grid Size
+          </div>
         </div>
 
         <!-- LIVE 3D SURFACE PLACEMENT HUD -->

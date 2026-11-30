@@ -2834,3 +2834,133 @@ body.game-view-mode #renderCanvas {
 .char-nav-gizmo {
   top: 44px !important;
 }
+
+
+/* ==================== UE5 CUBEGRID PUSH/PULL BLOCKOUT HUD ==================== */
+.cubegrid-hud {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 38;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(9, 14, 24, 0.90);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(12px);
+  max-width: calc(100% - 24px);
+}
+.cubegrid-hud.hidden {
+  display: none;
+}
+.cg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cg-top {
+  justify-content: space-between;
+}
+.cg-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.cg-status {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+  flex: 1;
+  text-align: center;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.cg-btn {
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  color: #e2e8f0;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.cg-btn:hover:not(:disabled) {
+  border-color: #38bdf8;
+  color: #fff;
+  background: rgba(14, 165, 233, 0.24);
+}
+.cg-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.cg-btn-pull {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.32), rgba(14, 165, 233, 0.28));
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #d1fae5;
+  font-weight: 700;
+}
+.cg-btn-push {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(239, 68, 68, 0.26));
+  border-color: rgba(251, 191, 36, 0.60);
+  color: #fef3c7;
+  font-weight: 700;
+}
+.cg-btn-done {
+  background: rgba(16, 185, 129, 0.26);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+  font-weight: 700;
+}
+.cg-btn-danger:hover:not(:disabled) {
+  border-color: #f87171;
+  background: rgba(239, 68, 68, 0.32);
+}
+.cg-grid-chip {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  color: #94a3b8;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cg-grid-chip.active,
+.cg-grid-chip:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.24);
+  color: #fff;
+}
+.cg-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.24);
+}
+.cg-mini-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+.cg-hint {
+  font-size: 10px;
+  color: #94a3b8;
+  text-align: center;
+}
+.cg-hint strong {
+  color: #bae6fd;
+}
+body.game-view-mode #cubeGridHud {
+  display: none !important;
+}
