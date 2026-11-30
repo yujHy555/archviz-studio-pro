@@ -1879,6 +1879,79 @@
       <button id="btnTerrainHudExit" type="button" class="chip-btn">✕ Done</button>
     </div>
 
+    <!-- INTERACTIVE 1:1 CAD VECTOR UNDERLAY + LAYER PICKER + WALL/DOOR/WINDOW TRACER -->
+    <div id="cadUnderlayPanel" class="cad-underlay-panel hidden">
+      <div class="cad-underlay-head">
+        <div>
+          <strong style="color: #38bdf8; font-size: 12px">📐 CAD VECTOR UNDERLAY STUDIO</strong>
+          <div id="cadUnderlayFileLabel" style="font-size: 10.5px; color: #94a3b8">1:1 Metric Ground Underlay</div>
+        </div>
+        <button id="btnCadUnderlayClose" type="button" class="chip-btn" title="Close CAD Underlay Panel">✕</button>
+      </div>
+
+      <div class="cad-underlay-section">
+        <label class="ctrl-label">Floor Plan Sheet</label>
+        <select id="selCadSheet" class="studio-select"></select>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px">
+          <div>
+            <label class="ctrl-label">CAD Units</label>
+            <select id="selCadUnits" class="studio-select">
+              <option value="auto" selected>Auto Detect</option>
+              <option value="cm">Centimeters (cm)</option>
+              <option value="mm">Millimeters (mm)</option>
+              <option value="m">Meters (m)</option>
+              <option value="in">Inches (in)</option>
+              <option value="ft">Feet (ft)</option>
+            </select>
+          </div>
+          <div>
+            <label class="ctrl-label">Footprint (1:1)</label>
+            <div id="valCadFootprint" style="font-size: 11.5px; font-weight: 700; color: #6ee7b7; padding: 5px 6px; background: rgba(15, 23, 42, 0.8); border-radius: 6px; border: 1px solid rgba(52, 211, 153, 0.3)">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cad-underlay-section">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px">
+          <span class="ctrl-label" style="margin: 0">CAD LAYERS (TOGGLE ON/OFF)</span>
+          <div style="display: flex; gap: 4px">
+            <button id="btnCadLayersAll" type="button" class="chip-btn" style="padding: 2px 6px; font-size: 10px">All</button>
+            <button id="btnCadLayersNone" type="button" class="chip-btn" style="padding: 2px 6px; font-size: 10px">None</button>
+          </div>
+        </div>
+        <div id="cadLayerChecklist" class="cad-layer-list"></div>
+      </div>
+
+      <div class="cad-underlay-section">
+        <div class="ctrl-label">PRECISION 3D TRACE TOOLS (MAGNETIC CAD SNAP)</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin-bottom: 6px">
+          <button id="btnCadTraceWall" type="button" class="chip-btn" title="Click CAD corners to extrude exact PBR walls">🧱 Wall</button>
+          <button id="btnCadTraceDoor" type="button" class="chip-btn" title="Click any traced wall to cut a walkable doorway">🚪 Door</button>
+          <button id="btnCadTraceWindow" type="button" class="chip-btn" title="Click any traced wall to fit a UE5 glass window">🪟 Window</button>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px">
+          <select id="selCadWallHeight" class="studio-select" title="Traced Wall Height">
+            <option value="2.5">Wall H: 2.5m</option>
+            <option value="2.75">Wall H: 2.75m</option>
+            <option value="3.1" selected>Wall H: 3.1m</option>
+            <option value="3.5">Wall H: 3.5m</option>
+          </select>
+          <select id="selCadWallThick" class="studio-select" title="Traced Wall Thickness">
+            <option value="0.24" selected>Ext Wall (24cm)</option>
+            <option value="0.15">Int Wall (15cm)</option>
+            <option value="0.32">Thick Wall (32cm)</option>
+          </select>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px">
+          <button id="btnCadToggleUnderlay" type="button" class="chip-btn active">👁️ Underlay</button>
+          <button id="btnCadClearWalls" type="button" class="chip-btn">🗑 Clear Walls</button>
+        </div>
+        <button id="btnCadAutoExtrude" type="button" class="btn-primary-blue" style="width: 100%; margin-top: 6px; font-size: 11px">
+          ⚡ Auto-Generate 3D Shell (Experimental)
+        </button>
+      </div>
+    </div>
+
     <!-- NEXT-GEN MODERN KEYBOARD & GAMEPAD CONTROLS DIAGRAM MODAL -->
     <div id="controlsModal" class="plot-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="controlsModalTitle">
       <div class="plot-modal-card controls-modal-card">

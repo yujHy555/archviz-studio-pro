@@ -34,6 +34,11 @@ import {
 } from './blueprint/BlueprintSchema';
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
 import { parseCadFloorplanFile } from './blueprint/CadSketchupImporter';
+import {
+  CadVectorUnderlayStudio,
+  CadUnitOverride,
+  CadTraceToolMode,
+} from './blueprint/CadVectorUnderlayStudio';
 import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMaterialManager';
 import { importColladaFile } from './library/ColladaImporter';
 import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode, CinemaLookId } from './lighting/HdriSunRig';
@@ -258,6 +263,7 @@ class ArchvizStudioProApp {
   private solidObstacleCache: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
   private solidObstacleCacheTime = 0;
   private terrainSystem!: MapNgTerrainSystem;
+  private cadUnderlay!: CadVectorUnderlayStudio;
   private newPlotMode: 'flat' | 'mapng' = 'flat';
   private terrainBrushDragging = false;
 
@@ -519,6 +525,11 @@ class ArchvizStudioProApp {
     );
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
     this.terrainSystem = new MapNgTerrainSystem(this.scene, this.sunRig.shadowGen);
+    this.cadUnderlay = new CadVectorUnderlayStudio(this.scene, this.matMgr, this.sunRig.shadowGen);
+    this.cadUnderlay.onGeometryChanged = () => {
+      this.charController?.refreshArchitectureCache();
+      this.renderOutlinerTree();
+    };
     this.terrainSystem.onTerrainChanged = () => {
       this.charController?.refreshArchitectureCache();
       this.spawnNpcSys?.refreshAllSplinesToGround();
@@ -640,6 +651,7 @@ class ArchvizStudioProApp {
 
     this.initWebPasswordGate();
     this.bindTerrainAndFoundationUI();
+    this.bindCadUnderlayStudioUI();
 
     this.gizmoMgr = new GizmoManager(this.scene);
     this.gizmoMgr.usePointerToAttachGizmos = false;
@@ -5056,6 +5068,179 @@ class ArchvizStudioProApp {
     });
   }
 
+  private renderCadUnderlayPanel(): void {
+    const d = this.cadUnderlay?.data;
+    if (!d) return;
+    const lbl = document.getElementById('cadUnderlayFileLabel');
+    if (lbl) lbl.textContent = d.fileName;
+
+    const selSheet = document.getElementById('selCadSheet') as HTMLSelectElement | null;
+    if (selSheet) {
+      selSheet.innerHTML = d.sheets
+        .map((s) => `<option value="${s.id}" ${s.id === d.activeSheetId ? 'selected' : ''}>${s.label}</option>`)
+        .join('');
+    }
+    const selUnits = document.getElementById('selCadUnits') as HTMLSelectElement | null;
+    if (selUnits) selUnits.value = d.unitOverride;
+
+    const fp = this.cadUnderlay.getActiveFootprintMeters();
+    const valFp = document.getElementById('valCadFootprint');
+    if (valFp) valFp.textContent = `${fp.widthM}m × ${fp.depthM}m`;
+
+    const listEl = document.getElementById('cadLayerChecklist');
+    if (listEl) {
+      const sortedLayers = Array.from(d.layerCounts.entries()).sort((a, b) => b[1] - a[1]);
+      listEl.innerHTML = '';
+      for (const [layer, count] of sortedLayers) {
+        const row = document.createElement('label');
+        row.className = 'cad-layer-row';
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = d.enabledLayers.has(layer);
+        chk.addEventListener('change', () => this.cadUnderlay.toggleLayer(layer, chk.checked));
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = layer;
+        nameSpan.style.flex = '1';
+        const cntSpan = document.createElement('span');
+        cntSpan.className = 'cnt';
+        cntSpan.textContent = String(count);
+        row.append(chk, nameSpan, cntSpan);
+        listEl.appendChild(row);
+      }
+    }
+  }
+
+  private bindCadUnderlayStudioUI(): void {
+    const panel = document.getElementById('cadUnderlayPanel');
+    const selSheet = document.getElementById('selCadSheet') as HTMLSelectElement | null;
+    const selUnits = document.getElementById('selCadUnits') as HTMLSelectElement | null;
+    const selH = document.getElementById('selCadWallHeight') as HTMLSelectElement | null;
+    const selT = document.getElementById('selCadWallThick') as HTMLSelectElement | null;
+    const btnWall = document.getElementById('btnCadTraceWall');
+    const btnDoor = document.getElementById('btnCadTraceDoor');
+    const btnWin = document.getElementById('btnCadTraceWindow');
+    const btnUnderlay = document.getElementById('btnCadToggleUnderlay');
+
+    const setTraceMode = (mode: CadTraceToolMode) => {
+      this.cadUnderlay.traceMode = this.cadUnderlay.traceMode === mode ? 'off' : mode;
+      this.cadUnderlay.cancelTraceChain();
+      btnWall?.classList.toggle('active', this.cadUnderlay.traceMode === 'wall');
+      btnDoor?.classList.toggle('active', this.cadUnderlay.traceMode === 'door');
+      btnWin?.classList.toggle('active', this.cadUnderlay.traceMode === 'window');
+      if (this.cadUnderlay.traceMode === 'off') {
+        this.cadUnderlay.updateTraceHover(null);
+      } else {
+        const tips: Record<string, string> = {
+          wall: '🧱 CAD Wall Trace active — click corner A, then corner B (Right-click / Esc stops chain)',
+          door: '🚪 CAD Door Snap active — click any traced wall to cut a walkable doorway',
+          window: '🪟 CAD Window Snap active — click any traced wall to fit a UE5 architectural glass window',
+        };
+        this.toast(tips[this.cadUnderlay.traceMode] || '');
+      }
+    };
+
+    selSheet?.addEventListener('change', () => {
+      this.cadUnderlay.setActiveSheet(Number(selSheet.value));
+      this.renderCadUnderlayPanel();
+    });
+    selUnits?.addEventListener('change', () => {
+      this.cadUnderlay.setUnitOverride((selUnits.value as CadUnitOverride) || 'auto');
+      this.renderCadUnderlayPanel();
+    });
+    selH?.addEventListener('change', () => {
+      this.cadUnderlay.wallHeightM = parseFloat(selH.value) || 3.1;
+    });
+    selT?.addEventListener('change', () => {
+      this.cadUnderlay.wallThicknessM = parseFloat(selT.value) || 0.24;
+    });
+
+    document.getElementById('btnCadLayersAll')?.addEventListener('click', () => {
+      this.cadUnderlay.setAllLayers(true);
+      this.renderCadUnderlayPanel();
+    });
+    document.getElementById('btnCadLayersNone')?.addEventListener('click', () => {
+      this.cadUnderlay.setAllLayers(false);
+      this.renderCadUnderlayPanel();
+    });
+
+    btnWall?.addEventListener('click', () => setTraceMode('wall'));
+    btnDoor?.addEventListener('click', () => setTraceMode('door'));
+    btnWin?.addEventListener('click', () => setTraceMode('window'));
+
+    btnUnderlay?.addEventListener('click', () => {
+      const next = !this.cadUnderlay.underlayVisible;
+      this.cadUnderlay.setUnderlayVisible(next);
+      btnUnderlay.classList.toggle('active', next);
+    });
+    document.getElementById('btnCadClearWalls')?.addEventListener('click', () => {
+      this.cadUnderlay.clearTracedWalls();
+      this.toast('Cleared traced CAD walls.');
+    });
+    document.getElementById('btnCadUnderlayClose')?.addEventListener('click', () => {
+      this.cadUnderlay.traceMode = 'off';
+      this.cadUnderlay.cancelTraceChain();
+      this.cadUnderlay.updateTraceHover(null);
+      btnWall?.classList.remove('active');
+      btnDoor?.classList.remove('active');
+      btnWin?.classList.remove('active');
+      panel?.classList.add('hidden');
+    });
+
+    document.getElementById('btnCadAutoExtrude')?.addEventListener('click', async () => {
+      if (!this.cadUnderlay.data) return;
+      try {
+        this.setScenePreloader(25, 'Auto-Generating 3D Shell', 'Extruding walls, doors & windows from CAD...');
+        const cadDesign = await this.cadUnderlay.autoExtrudeActiveSelection();
+        await this.loadBlueprint(cadDesign, false);
+        this.cadUnderlay.rebuildUnderlayVisuals();
+        this.toast(`⚡ Generated 3D Shell (${cadDesign.widthM}m × ${cadDesign.depthM}m)`);
+      } catch (err: any) {
+        this.hideScenePreloader();
+        this.toast(`Auto-Extrude Error: ${err?.message || 'Failed'}`);
+      }
+    });
+
+    // Ground-plane ray intersection for ultra-responsive magnetic CAD vertex snapping!
+    const pickCadPlane = (ev: PointerEvent): Vector3 | null => {
+      const rect = this.canvas.getBoundingClientRect();
+      const ray = this.scene.createPickingRay(
+        ev.clientX - rect.left,
+        ev.clientY - rect.top,
+        null,
+        this.scene.activeCamera
+      );
+      if (Math.abs(ray.direction.y) < 1e-4) return null;
+      const t = (this.cadUnderlay.baseElevationY - ray.origin.y) / ray.direction.y;
+      if (t <= 0.1 || t > 1000) return null;
+      return ray.origin.add(ray.direction.scale(t));
+    };
+
+    this.canvas.addEventListener('pointermove', (ev) => {
+      if (this.cadUnderlay.traceMode === 'off') return;
+      this.cadUnderlay.updateTraceHover(pickCadPlane(ev));
+    });
+
+    this.canvas.addEventListener('pointerdown', (ev) => {
+      if (this.cadUnderlay.traceMode === 'off') return;
+      if (ev.button === 2) {
+        this.cadUnderlay.cancelTraceChain();
+        return;
+      }
+      if (ev.button !== 0) return;
+      const pt = pickCadPlane(ev);
+      if (!pt) return;
+      const msg = this.cadUnderlay.handleTraceClick(pt);
+      if (msg) this.toast(msg);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.cadUnderlay.traceMode !== 'off') {
+        this.cadUnderlay.cancelTraceChain();
+        setTraceMode('off');
+      }
+    });
+  }
+
   private deleteSelected(): void {
     if (this.selectedFurniture) {
       const label = this.selectedFurniture.name;
@@ -5505,7 +5690,7 @@ class ArchvizStudioProApp {
       this.toast(this.explodedStoreys ? 'Exploded Multi-Storey Axonometric View ON' : 'Exploded View OFF');
     });
 
-    // CAD .DXF & Native Binary .DWG Floorplan Import -> Pristine 1:1 Metric Triple-AAA 3D Shell (ZERO props!)
+    // CAD .DXF & Native Binary .DWG -> Interactive 1:1 Metric 3D Vector Underlay Studio + Layer Picker + Precision Tracer!
     const dxfInput = document.getElementById('dxfUploadInput') as HTMLInputElement;
     dxfInput.addEventListener('change', async () => {
       const f = dxfInput.files?.[0];
@@ -5513,23 +5698,41 @@ class ArchvizStudioProApp {
       try {
         this.setScenePreloader(
           25,
-          `Importing CAD Floorplan "${f.name}"`,
+          `Loading CAD Vector Underlay "${f.name}"`,
           f.name.toLowerCase().endsWith('.dwg')
-            ? 'Decoding native AutoCAD .DWG vectors, doors, windows & plot size...'
-            : 'Parsing .DXF vectors, interactive doors, window fittings & plot size...'
+            ? 'Decoding native AutoCAD .DWG sheets, layers & 1:1 metric vectors...'
+            : 'Parsing .DXF sheets, layers & 1:1 metric vectors...'
         );
-        const cadDesign = await parseCadFloorplanFile(f);
-        // stageFurniture = false -> strictly pristine architectural shell with PBR materials, interactive doors & window fittings!
-        await this.loadBlueprint(cadDesign, false);
-        this.setSplitView(true, 40);
-        this.selectCadPaneTab('cad');
+        const baseY = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(0, 0) ?? 0) + 0.04 : 0.025;
+        await this.cadUnderlay.loadCadFile(f, baseY);
+        const fp = this.cadUnderlay.getActiveFootprintMeters();
+
+        if (!this.terrainSystem?.isActive) {
+          const plotW = Math.max(26, Math.ceil((fp.widthM + 16) / 2) * 2);
+          const plotD = Math.max(26, Math.ceil((fp.depthM + 16) / 2) * 2);
+          const cleanPlot = createEmptyPlotBlueprint({
+            name: `${f.name.replace(/\.(dxf|dwg)$/i, '')} — CAD Plot`,
+            widthM: plotW,
+            depthM: plotD,
+            groundMaterial: 'garden_lawn_pbr',
+            showBoundary: true,
+          });
+          await this.loadBlueprint(cleanPlot, false);
+          this.cadUnderlay.rebuildUnderlayVisuals();
+        } else {
+          this.hideScenePreloader();
+        }
+
+        this.setSplitView(false);
         this.switchToOrbit();
-        const span = Math.max(cadDesign.widthM, cadDesign.depthM);
-        this.orbitCam.target.set(0, 1.8, 0);
-        this.orbitCam.radius = Math.max(18, span * 1.45);
-        this.orbitCam.beta = 1.12;
+        const span = Math.max(14, fp.widthM, fp.depthM);
+        this.orbitCam.target.set(0, baseY, 0);
+        this.orbitCam.radius = Math.max(18, span * 1.35);
+        this.orbitCam.beta = 0.65;
+        this.renderCadUnderlayPanel();
+        document.getElementById('cadUnderlayPanel')?.classList.remove('hidden');
         this.toast(
-          `📐 Imported "${f.name}" → ${cadDesign.widthM.toFixed(1)}m × ${cadDesign.depthM.toFixed(1)}m 3D Shell on ${cadDesign.plotWidthM}m × ${cadDesign.plotDepthM}m Plot (Doors & Windows Ready!)`
+          `📐 Loaded 1:1 CAD Underlay "${f.name}" (${fp.widthM}m × ${fp.depthM}m) — toggle layers & click 🧱 Wall / 🚪 Door / 🪟 Window to trace!`
         );
       } catch (err: any) {
         this.hideScenePreloader();

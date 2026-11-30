@@ -767,7 +767,7 @@ export class ThirdPersonCharacterController {
     maxDrop = 2.6,
     fwdX = 0,
     fwdZ = 0
-  ): { y: number; isPoolWater: boolean; isStair: boolean; surface: FootstepSurface; climbDir: number } | null {
+  ): { y: number; isPoolWater: boolean; isStair: boolean; isTerrain?: boolean; surface: FootstepSurface; climbDir: number } | null {
     // 1. O(1) Pure-Math Analytic Stair Flight Check (0.0005ms, ZERO raycast lag, forward-foot lookahead for ZERO shin clipping!)
     const analyticStair = this.sampleAnalyticStair(x, fromY - 0.65, z, fwdX, fwdZ);
     if (analyticStair) {
@@ -816,13 +816,13 @@ export class ThirdPersonCharacterController {
       ) {
         surface = 'wood';
       }
-      return { y: hit.pickedPoint.y, isPoolWater, isStair, surface, climbDir: 0 };
+      return { y: hit.pickedPoint.y, isPoolWater, isStair, isTerrain: archType === 'terrain', surface, climbDir: 0 };
     }
 
     // 3. O(1) MapNG Real-World Terrain Bilinear Elevation Fallback (state-of-the-art slope tracking!)
     const terrainY = this.callbacks.getTerrainHeightAt?.(x, z);
     if (terrainY !== null && terrainY !== undefined && terrainY <= fromY + 0.85 && terrainY >= fromY - maxDrop) {
-      return { y: terrainY, isPoolWater: false, isStair: false, surface: 'grass', climbDir: 0 };
+      return { y: terrainY, isPoolWater: false, isStair: false, isTerrain: true, surface: 'grass', climbDir: 0 };
     }
     return null;
   }
@@ -953,11 +953,11 @@ export class ThirdPersonCharacterController {
       if (rise > MAX_STEP_UP) {
         return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
       }
-      // State-of-the-art slope angle enforcement (block climbing steep terrain cliffs > 44 deg unless on stairs!)
-      if (!nextIsStair && rise > 0.03) {
+      // State-of-the-art slope angle enforcement STRICTLY on MapNG sloped terrain cliffs (> 44 deg)!
+      // Never block architectural curbs, raised patio decks, door thresholds, or stairs (handled by MAX_STEP_UP).
+      if (surf.isTerrain && rise > 0.02) {
         const slopeDeg = this.callbacks.getTerrainSlopeDegreesAt?.(candX, candZ) ?? 0;
-        const stepSlopeDeg = (Math.atan2(rise, Math.max(0.05, stepDist)) * 180) / Math.PI;
-        if (Math.max(slopeDeg, stepSlopeDeg) > 44) {
+        if (slopeDeg > 44) {
           return { ok: false, targetX: fromPos.x, targetZ: fromPos.z, targetY: fromPos.y, isStair: false, climbDir: 0 };
         }
       }
