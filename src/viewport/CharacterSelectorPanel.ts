@@ -121,6 +121,7 @@ export class CharacterSelectorPanel {
   public playerTourActive = false;
 
   public onUsePlayerForTour?: (spec: CharacterSpec, active: boolean) => void;
+  public onCharacterChanged?: (spec: CharacterSpec) => void;
 
   public hasKeyboardFocus(): boolean {
     return this.visible && this.paneFocused;
@@ -281,6 +282,7 @@ export class CharacterSelectorPanel {
         this.selectedChar = c;
         this.renderRoster();
         void this.loadCharacterOnTurntable(c);
+        this.onCharacterChanged?.(c);
         if (this.playerTourActive) {
           this.onUsePlayerForTour?.(c, true);
         }

@@ -60,6 +60,7 @@ export class HdriSunRig {
   private hdriCache = new Map<string, HDRCubeTexture>();
   private activeHdri: HDRCubeTexture | null = null;
   private skyboxMesh: Mesh | null = null;
+  public skyboxVisibleByUser = true;
   private activeCameras: Camera[] = [];
 
   // Lighting & Shadow Parameters
@@ -309,7 +310,7 @@ export class HdriSunRig {
       this.updateSunAndHdri();
       this.applyContactAoVisuals();
       this.applyReflectionsVisuals();
-      if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
+      if (this.skyboxMesh) this.skyboxMesh.isVisible = this.skyboxVisibleByUser;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
       this.scene.markAllMaterialsAsDirty(Material.AllDirtyFlag);
       this.onShadingModeChanged?.(mode);
@@ -329,7 +330,7 @@ export class HdriSunRig {
       this.sunLight.intensity = 1.4;
       this.hemiLight.intensity = 1.15;
       this.scene.environmentIntensity = 1.05;
-      if (this.skyboxMesh) this.skyboxMesh.isVisible = true;
+      if (this.skyboxMesh) this.skyboxMesh.isVisible = this.skyboxVisibleByUser;
       if (this.pipeline) this.pipeline.imageProcessingEnabled = true;
       this.onShadingModeChanged?.(mode);
       return;
@@ -419,6 +420,7 @@ export class HdriSunRig {
     this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.055, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
+      this.skyboxMesh.isVisible = this.skyboxVisibleByUser && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
       if (this.skyboxMesh.material) {
         this.skyboxMesh.material.disableDepthWrite = true;
       }
@@ -1108,6 +1110,90 @@ export class HdriSunRig {
     this.exposureEv = ev;
     if (this.pipeline) {
       this.pipeline.imageProcessing.exposure = ev;
+    }
+  }
+
+  public setTimeOfDay(hour: number): void {
+    this.timeHour = ((hour % 24) + 24) % 24;
+    this.updateSunAndHdri();
+  }
+
+  /**
+   * Toggles ONLY the visual HDRI skybox dome while keeping scene.environmentTexture IBL reflections & lighting 100% ACTIVE!
+   * Used by Cloud Nine Sky Visibility Modes (HDRI Only / Cloud Nine Only / Both Together).
+   */
+  public setHdriSkyboxVisible(visible: boolean): void {
+    this.skyboxVisibleByUser = visible;
+    if (this.skyboxMesh) {
+      this.skyboxMesh.isVisible = visible && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
+    }
+  }
+
+  /** Cloud Nine Master Triple-AAA Post-Processing Controls (live-tuned on DefaultRenderingPipeline — ZERO rebuild stalls!). */
+  public setCloudNinePostProcess(params: {
+    exposure?: number;
+    contrast?: number;
+    bloomEnabled?: boolean;
+    bloomWeight?: number;
+    bloomThreshold?: number;
+    sharpenAmount?: number;
+    chromaticAberration?: number;
+    vignetteWeight?: number;
+    saturation?: number;
+    warmth?: number;
+  }): void {
+    if (!this.pipeline) return;
+    const ip = this.pipeline.imageProcessing;
+    if (params.exposure !== undefined) {
+      this.exposureEv = params.exposure;
+      ip.exposure = params.exposure;
+    }
+    if (params.contrast !== undefined) ip.contrast = params.contrast;
+    if (params.bloomEnabled !== undefined) this.pipeline.bloomEnabled = params.bloomEnabled;
+    if (params.bloomWeight !== undefined) this.pipeline.bloomWeight = params.bloomWeight;
+    if (params.bloomThreshold !== undefined) this.pipeline.bloomThreshold = params.bloomThreshold;
+    if (params.sharpenAmount !== undefined) {
+      this.pipeline.sharpenEnabled = params.sharpenAmount > 0.01;
+      this.pipeline.sharpen.edgeAmount = params.sharpenAmount;
+    }
+    if (params.chromaticAberration !== undefined) {
+      this.pipeline.chromaticAberrationEnabled = params.chromaticAberration > 0.05;
+      this.pipeline.chromaticAberration.aberrationAmount = params.chromaticAberration;
+    }
+    if (params.vignetteWeight !== undefined) {
+      ip.vignetteEnabled = params.vignetteWeight > 0.02;
+      ip.vignetteWeight = params.vignetteWeight;
+    }
+    if (params.saturation !== undefined || params.warmth !== undefined) {
+      const curves = ip.colorCurves || new ColorCurves();
+      if (params.saturation !== undefined) curves.globalSaturation = params.saturation;
+      if (params.warmth !== undefined) {
+        curves.highlightsHue = params.warmth >= 0 ? 34 : 210;
+        curves.highlightsDensity = Math.min(45, Math.abs(params.warmth));
+      }
+      ip.colorCurvesEnabled = true;
+      ip.colorCurves = curves;
+    }
+  }
+
+  /** Cloud Nine Optimization Quality Tier (balances MSAA/Bloom scale for Ultra AAA vs Online Fast FPS!). */
+  public setOptimizationTier(tier: 'ultra' | 'balanced' | 'fast'): void {
+    if (!this.pipeline) return;
+    if (tier === 'ultra') {
+      this.pipeline.samples = 4;
+      this.pipeline.fxaaEnabled = true;
+      this.pipeline.bloomScale = 0.5;
+      this.pipeline.bloomKernel = 48;
+    } else if (tier === 'balanced') {
+      this.pipeline.samples = 2;
+      this.pipeline.fxaaEnabled = true;
+      this.pipeline.bloomScale = 0.38;
+      this.pipeline.bloomKernel = 36;
+    } else {
+      this.pipeline.samples = 1;
+      this.pipeline.fxaaEnabled = true;
+      this.pipeline.bloomScale = 0.25;
+      this.pipeline.bloomKernel = 24;
     }
   }
 }

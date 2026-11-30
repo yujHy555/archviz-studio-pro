@@ -1137,9 +1137,20 @@ export class AssetMaterialManager {
       Number.isFinite(bounds.min.z) && Number.isFinite(bounds.max.z)
         ? (bounds.min.z + bounds.max.z) * 0.5
         : 0;
-    const yOffset = worldPos.y - minY;
+    const isRock =
+      spec.category === 'Rocks' ||
+      spec.id.toLowerCase().includes('boulder') ||
+      spec.id.toLowerCase().includes('rock');
+    // Plant natural landscape boulders slightly into terrain (-0.06m) so they NEVER float above grass!
+    const yOffset = worldPos.y - minY - (isRock ? 0.06 : 0);
     container.position.set(worldPos.x - centerX, yOffset, worldPos.z - centerZ);
     container.computeWorldMatrix(true);
+    // Guarantee every child mesh has up-to-date world bounding boxes & pickability immediately after placement!
+    for (const m of meshes) {
+      m.computeWorldMatrix(true);
+      m.refreshBoundingInfo({});
+      m.isPickable = !isPreview;
+    }
 
     const baseFloorY = storey * storeyHeightM;
     const item: PlacedFurnitureItem = {

@@ -7,6 +7,7 @@ import {
   FreeCamera,
   Vector3,
   Matrix,
+  Ray,
   PointerEventTypes,
   MeshBuilder,
   LinesMesh,
@@ -37,7 +38,8 @@ import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMateri
 import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode, CinemaLookId } from './lighting/HdriSunRig';
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
 import { ExteriorFoliageSystem } from './environment/ExteriorFoliageSystem';
-import { DynamicSkyCloudsSystem, CloudPresetId } from './environment/DynamicSkyCloudsSystem';
+import { DynamicSkyCloudsSystem, CloudPresetId, SkyVisibilityMode } from './environment/DynamicSkyCloudsSystem';
+import { CloudNineWeatherSystem, WeatherModeId } from './environment/CloudNineWeatherSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
 import { exportSelectedModelAsZip, ModelExportFormatId } from './export/ModelExportPieZip';
@@ -48,6 +50,7 @@ import { TourMinimap } from './viewport/TourMinimap';
 import { CharacterSelectorPanel, CharacterSpec, CHARACTER_ROSTER } from './viewport/CharacterSelectorPanel';
 import { ThirdPersonCharacterController } from './viewport/ThirdPersonCharacterController';
 import { CameraDirectorSystem } from './viewport/CameraDirectorSystem';
+import { PlayerSpawnAndNpcSystem, NpcSplinePresetId } from './viewport/PlayerSpawnAndNpcSystem';
 import { InteractiveElevatorController, ElevatorHudSnapshot } from './viewport/InteractiveElevatorController';
 import { ProjectHistoryManager, ProjectSnapshot } from './project/ProjectHistoryManager';
 import { CubeGridTool, CubeGridHudState } from './modeling/CubeGridTool';
@@ -101,6 +104,9 @@ class ArchvizStudioProApp {
   private iesSystem: IesLightSystem;
   private foliageSystem: ExteriorFoliageSystem;
   private skyClouds: DynamicSkyCloudsSystem;
+  private cloudNineWeather!: CloudNineWeatherSystem;
+  private cloudNineSplashShown = false;
+  private lastAutoNightLights: boolean | null = null;
   private matMgr: AssetMaterialManager;
   private bpGen: BlueprintGenerator;
   private bakingEngine: GuidedBakingEngine;
@@ -119,6 +125,8 @@ class ArchvizStudioProApp {
   private tourMinimap: TourMinimap;
   private charSelector!: CharacterSelectorPanel;
   private charController!: ThirdPersonCharacterController;
+  private spawnNpcSys!: PlayerSpawnAndNpcSystem;
+  private spawnPlotMode: 'none' | 'playerSpawn' | 'npcPath' = 'none';
   private camDirector!: CameraDirectorSystem;
   private elevatorCtrl!: InteractiveElevatorController;
   private usePlayerInTour = false;
@@ -399,6 +407,26 @@ class ArchvizStudioProApp {
     this.iesSystem = new IesLightSystem(this.scene);
     this.foliageSystem = new ExteriorFoliageSystem(this.scene, this.sunRig.shadowGen);
     this.skyClouds = new DynamicSkyCloudsSystem(this.scene);
+    this.cloudNineWeather = new CloudNineWeatherSystem(this.scene);
+    this.cloudNineWeather.onLightningPulse = (flash) => {
+      this.skyClouds.lightningFlash = flash;
+    };
+    this.cloudNineWeather.onTimeAdvanced = (hr) => {
+      this.sunRig.setTimeOfDay(hr);
+      const isNightNow = hr >= 18.25 || hr <= 6.25;
+      if (this.lastAutoNightLights !== isNightNow) {
+        this.lastAutoNightLights = isNightNow;
+        this.sunRig.interiorLightsOn = isNightNow;
+        for (const l of this.sunRig.interiorLights) l.setEnabled(isNightNow);
+        for (const ies of this.iesSystem.placedLights) ies.light.setEnabled(isNightNow);
+      }
+      const sl = document.getElementById('slC9Time') as HTMLInputElement | null;
+      const val = document.getElementById('valC9Time');
+      const hh = Math.floor(hr);
+      const mm = Math.floor((hr - hh) * 60);
+      if (sl) sl.value = hr.toFixed(1);
+      if (val) val.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    };
     this.matMgr = new AssetMaterialManager(this.scene, this.sunRig.shadowGen);
     this.bpGen = new BlueprintGenerator(this.scene, this.sunRig.shadowGen, this.matMgr);
     this.bpGen.onDoorToggled = (door, opened) => {
@@ -408,6 +436,7 @@ class ArchvizStudioProApp {
       this.foliageSystem.setShadowGenerator(sg);
       this.matMgr.setShadowGenerator(sg);
       this.bpGen.setShadowGenerator(sg);
+      this.spawnNpcSys?.setShadowGenerator(sg);
     };
     this.sunRig.onShadingModeChanged = (mode) => {
       const cloudsChecked = (document.getElementById('togDynamicClouds') as HTMLInputElement | null)?.checked ?? true;
@@ -479,6 +508,34 @@ class ArchvizStudioProApp {
     this.charSelector.onUsePlayerForTour = (spec, enabled) => {
       void this.setPlayerTourMode(spec, enabled);
     };
+    this.charSelector.onCharacterChanged = (spec) => {
+      void this.spawnNpcSys?.setSelectedPlayerCharacter(spec);
+    };
+
+    // Player Spawn Point (Live 3rd-Person Character Preview) + Background NPC Spline Loop System!
+    this.spawnNpcSys = new PlayerSpawnAndNpcSystem(this.scene, this.sunRig.shadowGen);
+    this.spawnNpcSys.sampleGroundY = (x, y, z) => {
+      const ray = new Ray(new Vector3(x, y, z), new Vector3(0, -1, 0), 3.2);
+      const hit = this.scene.pickWithRay(ray, (m) => {
+        if (!m || !m.isVisible || !m.isPickable || m.isDisposed()) return false;
+        const ln = m.name.toLowerCase();
+        if (
+          ln.includes('skybox') ||
+          ln.includes('cloud') ||
+          ln.includes('gizmo') ||
+          ln.includes('spawn') ||
+          ln.includes('npc') ||
+          ln.includes('camdir') ||
+          ln.includes('placement') ||
+          ln.includes('holo')
+        ) {
+          return false;
+        }
+        return true;
+      });
+      return hit && hit.hit && hit.pickedPoint ? hit.pickedPoint.y : null;
+    };
+    this.spawnNpcSys.onChanged = () => this.renderSpawnAndNpcUI();
 
     // Camera Director — App & Game Camera Settings + Interactive 3D Spline Path & Zone Plotter!
     this.camDirector = new CameraDirectorSystem(this.scene);
@@ -539,6 +596,7 @@ class ArchvizStudioProApp {
       this.toast(`Snapped to ${view.toUpperCase()} (${isOrtho ? 'Orthographic' : 'Perspective'})`);
     };
 
+    this.bindSideDockResizers();
     this.bindSplitSlider();
     this.applyAdaptiveSplitLayout(this.splitPct);
     this.bindDragAndDrop();
@@ -567,6 +625,10 @@ class ArchvizStudioProApp {
         this.applyAdaptiveResolution();
         this.syncBlueprintOverlayCanvas();
         this.charSelector?.resize();
+        const uvPane = document.getElementById('cadUvEditorPane');
+        if (uvPane && !uvPane.classList.contains('hidden')) {
+          this.uvEditor?.render(this.bakingEngine.settings.resolution);
+        }
       });
       if (vpStage) ro.observe(vpStage);
       if (splitLayer) ro.observe(splitLayer);
@@ -1129,11 +1191,13 @@ class ArchvizStudioProApp {
     document.body.classList.toggle('game-view-mode', active);
     document.getElementById('gameViewTopBar')?.classList.toggle('hidden', !active);
     this.camDirector?.setHelpersVisible(!active);
+    this.spawnNpcSys?.setInGameOrPlayerMode(active);
 
     if (active) {
       this.clearSelection();
       this.setGizmoMode('select');
       this.camDirPlotMode = 'none';
+      this.setSpawnPlotMode('none');
       this.surfacePlacer.cancel();
       this.updatePlacementHud(null);
       this.setSplitView(false);
@@ -1192,8 +1256,19 @@ class ArchvizStudioProApp {
     this.camGlide = null;
     this.setGameViewMode(true);
 
-    // Spawn OUTSIDE on the sunlit lawn / arrival plaza looking directly onto the property!
-    const { pos: spawnPos, look: lookTarget } = this.getExteriorPlayerSpawn(this.activeDesign);
+    // Spawn at user-defined custom Spawn Point (if set in Player & NPC Spawns tab), otherwise on the sunlit arrival plaza!
+    void this.spawnNpcSys.setSelectedPlayerCharacter(spec);
+    let spawnPos: Vector3;
+    let lookTarget: Vector3;
+    if (this.spawnNpcSys.hasCustomSpawn) {
+      const custom = this.spawnNpcSys.getSpawnTransform();
+      spawnPos = custom.pos;
+      lookTarget = custom.lookAt;
+    } else {
+      const def = this.getExteriorPlayerSpawn(this.activeDesign);
+      spawnPos = def.pos;
+      lookTarget = def.look;
+    }
 
     this.orbitCam.detachControl();
     this.walkCam.detachControl();
@@ -1282,6 +1357,8 @@ class ArchvizStudioProApp {
     this.solidObstacleCacheTime = 0;
     this.camDirector.clearAll();
     this.renderCameraDirectorUI();
+    this.spawnNpcSys?.resetAll();
+    this.setSpawnPlotMode('none');
     this.meshMaterialOverrides = {};
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
@@ -1428,6 +1505,8 @@ class ArchvizStudioProApp {
     this.matMgr.clearPlacedFurniture();
     this.iesSystem.clear();
     this.foliageSystem.clear();
+    this.spawnNpcSys?.resetAll();
+    this.setSpawnPlotMode('none');
     this.bakingEngine.resetSteps();
     this.meshMaterialOverrides = {};
     this.hiddenArchMeshNames.clear();
@@ -1644,17 +1723,16 @@ class ArchvizStudioProApp {
     onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
   ): Promise<void> {
     this.clearSelection();
-    if (kind === 'model') {
-      const ready = await this.ensureLibraryModelReady(id);
-      if (!ready) return;
-    }
     if (this.splitPct > 65) this.setSplitView(false);
     this.lastHoverPickPos = { x: -999, y: -999 };
-    // Instant (< 1ms!) non-blocking hologram activation — blue 3D hologram box tracks cursor IMMEDIATELY!
+    // Instant (< 1ms!) non-blocking hologram activation BEFORE any model disk/network load — zero hesitation!
     this.surfacePlacer.startPlacement(kind, id, name, this.activeDesign.storeyHeightM, onProgress);
     this.updatePlacementHud(`Placing <strong>${name}</strong> — Move over any 3D surface • <strong>[Click]</strong> Place • <strong>[R]</strong> Rotate 45° • <strong>[Shift+Click]</strong> Multi • <strong>[Esc]</strong> Cancel`);
-    if (this.scene.pointerX > 0 && this.scene.pointerY > 0) {
-      this.surfacePlacer.updateAtPointer(this.scene.pointerX, this.scene.pointerY, this.snapEnabled, this.snapGridM, false);
+    const px = this.scene.pointerX > 8 ? this.scene.pointerX : Math.round(this.canvas.clientWidth * 0.5);
+    const py = this.scene.pointerY > 8 ? this.scene.pointerY : Math.round(this.canvas.clientHeight * 0.56);
+    this.surfacePlacer.updateAtPointer(px, py, this.snapEnabled, this.snapGridM, false);
+    if (kind === 'model') {
+      void this.ensureLibraryModelReady(id);
     }
   }
 
@@ -2066,7 +2144,13 @@ class ArchvizStudioProApp {
     if (item) {
       this.applyLightBlueOutline(item.meshes);
       const firstMesh = item.meshes.find((m) => m instanceof Mesh && m.getTotalVertices() > 0) as Mesh | undefined;
-      if (firstMesh) this.uvEditor?.setTargetMesh(firstMesh);
+      if (firstMesh) {
+        this.uvEditor?.setTargetMesh(firstMesh);
+        if (this.bakingEngine.isBaked) {
+          const { url } = this.bakingEngine.getBakedPreviewDataUrlForMesh(firstMesh);
+          if (url) this.uvEditor?.setLightmapPreviewUrl(url);
+        }
+      }
       if (!item.locked && this.gizmoMode !== 'select') {
         this.gizmoMgr.attachToNode(item.root);
       } else {
@@ -2113,7 +2197,13 @@ class ArchvizStudioProApp {
 
     if (mesh) {
       this.applyLightBlueOutline([mesh]);
-      if (mesh instanceof Mesh) this.uvEditor?.setTargetMesh(mesh);
+      if (mesh instanceof Mesh) {
+        this.uvEditor?.setTargetMesh(mesh);
+        if (this.bakingEngine.isBaked) {
+          const { url } = this.bakingEngine.getBakedPreviewDataUrlForMesh(mesh);
+          if (url) this.uvEditor?.setLightmapPreviewUrl(url);
+        }
+      }
       if (!this.lockedMeshIds.has(mesh.uniqueId) && this.gizmoMode !== 'select') {
         this.gizmoMgr.attachToNode(mesh);
       } else {
@@ -3435,17 +3525,79 @@ class ArchvizStudioProApp {
         if (progFill) progFill.style.width = `${pct}%`;
       });
       setTimeout(() => progWrap?.classList.add('hidden'), 1200);
-      const lmUrl = this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
-      if (lmUrl) {
-        this.uvEditor?.setLightmapPreviewUrl(lmUrl);
-      }
+      this.syncBakedLightmapToUvEditor(true);
       this.toast(msg);
     } else if (stepNum === 5) {
-      this.toast('Exporting 1:1 metric .GLB + Steyn City manifest...');
+      this.toast('Exporting 1:1 metric .GLB + Steyn City Interactive Walkthrough Package...');
+      const spawnXform = this.spawnNpcSys.hasCustomSpawn
+        ? this.spawnNpcSys.getSpawnTransform()
+        : null;
+      const walkthroughPayload = {
+        playerSpawn: spawnXform
+          ? {
+              position: { x: +this.spawnNpcSys.spawnPos.x.toFixed(3), y: +this.spawnNpcSys.spawnPos.y.toFixed(3), z: +this.spawnNpcSys.spawnPos.z.toFixed(3) },
+              yawDeg: Math.round(((this.spawnNpcSys.spawnYawRad * 180) / Math.PI + 360) % 360),
+              characterId: this.charSelector.selectedChar.id,
+              characterName: this.charSelector.selectedChar.name,
+            }
+          : {
+              defaultExterior: true,
+              characterId: this.charSelector.selectedChar.id,
+              characterName: this.charSelector.selectedChar.name,
+            },
+        backgroundNpcs: this.spawnNpcSys.npcs.map((rt) => ({
+          id: rt.config.id,
+          name: rt.config.name,
+          characterId: rt.config.characterId,
+          closedLoop: rt.config.closedLoop,
+          idleWaypointIndex: rt.config.idleWaypointIndex,
+          idleDurationSec: rt.config.idleDurationSec,
+          walkSpeedMps: rt.config.walkSpeedMps,
+          waypoints: rt.config.waypoints.map((w) => ({ x: +w.x.toFixed(3), y: +w.y.toFixed(3), z: +w.z.toFixed(3) })),
+        })),
+        cameraDirector: {
+          waypoints: this.camDirector.waypoints.map((w) => ({
+            label: w.label,
+            position: { x: +w.pos.x.toFixed(3), y: +w.pos.y.toFixed(3), z: +w.pos.z.toFixed(3) },
+            target: { x: +w.look.x.toFixed(3), y: +w.look.y.toFixed(3), z: +w.look.z.toFixed(3) },
+            lensMm: w.lensMm,
+          })),
+          zones: this.camDirector.zones.map((z) => ({
+            label: z.label,
+            center: { x: +z.center.x.toFixed(3), y: +z.center.y.toFixed(3), z: +z.center.z.toFixed(3) },
+            radiusM: z.radiusM,
+            lensMm: z.lensMm,
+            followDistM: z.followDistM,
+          })),
+        },
+        environment: {
+          hdriId: this.sunRig.activeHdriId,
+          timeHour: this.sunRig.timeHour,
+          giMethod: this.sunRig.giMethod,
+          cinemaLook: this.sunRig.cinemaLook,
+          cloudNine: {
+            skyVisibilityMode: this.skyClouds.skyVisibilityMode,
+            weatherMode: this.cloudNineWeather.weatherMode,
+            weatherIntensity: this.cloudNineWeather.weatherIntensity,
+            fogDensity: this.cloudNineWeather.fogDensity,
+            dayNightCycleEnabled: this.cloudNineWeather.dayNightCycleEnabled,
+            dayNightSpeedHrsPerMin: this.cloudNineWeather.dayNightSpeedHrsPerMin,
+            cloudCoverage: this.skyClouds.coverage,
+            cloudDensity: this.skyClouds.density,
+            cirrusAmount: this.skyClouds.cirrusAmount,
+          },
+        },
+        interactiveDoorsCount: this.bpGen.interactiveDoors.length,
+        cubeGridMeshCount: this.cubeGrid.meshes.length,
+      };
+      const extraRoots: TransformNode[] = [];
+      if (this.cubeGrid.meshes.length > 0) extraRoots.push(this.cubeGrid.root);
       const msg = await this.bakingEngine.step5ExportForSteynCity(
         this.activeResult.root,
         this.matMgr.furnitureParent,
-        this.activeDesign
+        this.activeDesign,
+        extraRoots,
+        walkthroughPayload
       );
       this.toast(msg);
     }
@@ -3515,6 +3667,109 @@ class ArchvizStudioProApp {
     };
     runSync();
     requestAnimationFrame(runSync);
+  }
+
+  /** Draggable / Expandable Left & Right Side Panels with instantaneous adaptive middle viewport resizing! */
+  private bindSideDockResizers(): void {
+    const ws = document.getElementById('studioWorkspace') as HTMLElement | null;
+    const leftHandle = document.getElementById('leftDockResizer') as HTMLElement | null;
+    const rightHandle = document.getElementById('rightDockResizer') as HTMLElement | null;
+    if (!ws || !leftHandle || !rightHandle) return;
+
+    const DEFAULT_LEFT = 276;
+    const DEFAULT_RIGHT = 264;
+    const MIN_DOCK = 196;
+    const MIN_CENTER = 340;
+
+    let leftW = DEFAULT_LEFT;
+    let rightW = DEFAULT_RIGHT;
+    try {
+      const savedL = parseInt(localStorage.getItem('archviz_left_dock_w') || '', 10);
+      const savedR = parseInt(localStorage.getItem('archviz_right_dock_w') || '', 10);
+      if (Number.isFinite(savedL) && savedL >= MIN_DOCK && savedL <= 640) leftW = savedL;
+      if (Number.isFinite(savedR) && savedR >= MIN_DOCK && savedR <= 540) rightW = savedR;
+    } catch {
+      // ignore storage errors
+    }
+
+    const syncMiddleAdaptive = () => {
+      this.applyAdaptiveResolution();
+      this.syncBlueprintOverlayCanvas();
+      this.charSelector?.resize();
+      const uvPane = document.getElementById('cadUvEditorPane');
+      if (uvPane && !uvPane.classList.contains('hidden')) {
+        this.uvEditor?.render(this.bakingEngine.settings.resolution);
+      }
+    };
+
+    const applyDockWidths = (save = false) => {
+      const totalW = Math.max(820, window.innerWidth);
+      const maxL = Math.max(MIN_DOCK, Math.min(640, totalW - rightW - MIN_CENTER));
+      leftW = Math.max(MIN_DOCK, Math.min(maxL, Math.round(leftW)));
+      const maxR = Math.max(MIN_DOCK, Math.min(540, totalW - leftW - MIN_CENTER));
+      rightW = Math.max(MIN_DOCK, Math.min(maxR, Math.round(rightW)));
+      ws.style.setProperty('--left-dock-w', `${leftW}px`);
+      ws.style.setProperty('--right-dock-w', `${rightW}px`);
+      if (save) {
+        try {
+          localStorage.setItem('archviz_left_dock_w', String(leftW));
+          localStorage.setItem('archviz_right_dock_w', String(rightW));
+        } catch {
+          // ignore
+        }
+      }
+      syncMiddleAdaptive();
+    };
+
+    applyDockWidths(false);
+
+    let activeSide: 'left' | 'right' | null = null;
+    const beginDrag = (side: 'left' | 'right', handle: HTMLElement, e: PointerEvent) => {
+      activeSide = side;
+      handle.classList.add('dragging');
+      handle.setPointerCapture(e.pointerId);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    };
+
+    leftHandle.addEventListener('pointerdown', (e) => beginDrag('left', leftHandle, e));
+    rightHandle.addEventListener('pointerdown', (e) => beginDrag('right', rightHandle, e));
+
+    leftHandle.addEventListener('dblclick', () => {
+      leftW = DEFAULT_LEFT;
+      applyDockWidths(true);
+      this.toast('Reset Left Panel width to default');
+    });
+    rightHandle.addEventListener('dblclick', () => {
+      rightW = DEFAULT_RIGHT;
+      applyDockWidths(true);
+      this.toast('Reset Right Panel width to default');
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!activeSide) return;
+      const rect = ws.getBoundingClientRect();
+      if (activeSide === 'left') {
+        leftW = e.clientX - rect.left;
+      } else {
+        rightW = rect.right - e.clientX;
+      }
+      applyDockWidths(false);
+    });
+
+    const endDrag = () => {
+      if (!activeSide) return;
+      activeSide = null;
+      leftHandle.classList.remove('dragging');
+      rightHandle.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      applyDockWidths(true);
+      requestAnimationFrame(syncMiddleAdaptive);
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    window.addEventListener('resize', () => applyDockWidths(false));
   }
 
   private bindSplitSlider(): void {
@@ -3724,6 +3979,32 @@ class ArchvizStudioProApp {
         return;
       }
 
+      // Player Spawn Point & Background NPC Custom Spline Click-Plotting in 3D!
+      if (this.spawnPlotMode !== 'none' && info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
+        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => {
+          if (!m || !m.isVisible || !m.isPickable || m.isDisposed()) return false;
+          const ln = m.name.toLowerCase();
+          return !ln.includes('skybox') && !ln.includes('cloud') && !ln.includes('gizmo') && !ln.includes('spawn') && !ln.includes('npc');
+        });
+        if (pick && pick.hit && pick.pickedPoint) {
+          const p = pick.pickedPoint;
+          if (this.spawnPlotMode === 'playerSpawn') {
+            void this.spawnNpcSys.setSelectedPlayerCharacter(this.charSelector.selectedChar);
+            void this.spawnNpcSys.setPlayerSpawn(p.clone());
+            this.setSpawnPlotMode('none');
+            this.toast(
+              `📍 Placed ${this.charSelector.selectedChar.name} Spawn at (${p.x.toFixed(1)}m, ${p.y.toFixed(2)}m, ${p.z.toFixed(1)}m)!`
+            );
+          } else if (this.spawnPlotMode === 'npcPath') {
+            this.spawnNpcSys.addDraftWaypoint(p.clone());
+            this.toast(
+              `🚶 Plotted NPC Waypoint #${this.spawnNpcSys.draftWaypoints.length} — click more points or click "✓ Spawn on Plotted Path"`
+            );
+          }
+          return;
+        }
+      }
+
       // Camera Director Click-to-Plot Waypoint or Camera Zone directly on 3D floor/surfaces!
       if (this.camDirPlotMode !== 'none' && info.type === PointerEventTypes.POINTERDOWN && info.event.button === 0) {
         const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isVisible && m.isPickable);
@@ -3819,7 +4100,11 @@ class ArchvizStudioProApp {
         return;
       }
 
-      const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
+      const pick = this.scene.pick(
+        this.scene.pointerX,
+        this.scene.pointerY,
+        (m) => m.isVisible && m.isEnabled() && m.isPickable && !m.metadata?.isPreview
+      );
       if (!pick || !pick.hit || !pick.pickedPoint || !pick.pickedMesh) {
         this.clearSelection();
         return;
@@ -3986,6 +4271,11 @@ class ArchvizStudioProApp {
           this.setExportPieOpen(false);
           return;
         }
+        const c9Splash = document.getElementById('cloudNineSplash');
+        if (c9Splash && !c9Splash.classList.contains('hidden')) {
+          c9Splash.classList.add('hidden');
+          return;
+        }
         const bakeSplash = document.getElementById('bakingRoomSplash');
         if (bakeSplash && !bakeSplash.classList.contains('hidden')) {
           bakeSplash.classList.add('hidden');
@@ -3998,6 +4288,11 @@ class ArchvizStudioProApp {
         const ctrlModal = document.getElementById('controlsModal');
         if (ctrlModal && !ctrlModal.classList.contains('hidden')) {
           ctrlModal.classList.add('hidden');
+          return;
+        }
+        if (this.spawnPlotMode !== 'none') {
+          this.setSpawnPlotMode('none');
+          this.toast('Exited Spawn / NPC Spline Plot Mode');
           return;
         }
         if (this.camDirPlotMode !== 'none') {
@@ -4263,7 +4558,10 @@ class ArchvizStudioProApp {
     // Smoothly animate interactive doors + next-gen GLSL pool water + volumetric clouds + luxury elevator + 3rd-person player!
     this.bpGen.updateInteractiveDoors(dt);
     this.bpGen.updateAnimatedWater(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    this.cloudNineWeather?.update(dt, this.sunRig.timeHour);
+    this.skyClouds.storminess = this.cloudNineWeather?.getStorminess() ?? 0;
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    this.spawnNpcSys?.update(dt);
     const elevState = this.elevatorCtrl.update(
       dt,
       this.charController.active ? this.charController.position : null,
@@ -4344,12 +4642,14 @@ class ArchvizStudioProApp {
       if (u >= 1) this.camGlide = null;
     }
 
-    // Gentle live wind sway for user-placed Trees & Bushes dragged from Models → Trees!
+    // Gentle live wind sway for user-placed Trees & Bushes dragged from Models → Trees (NEVER boulders/rocks!)
     if (this.foliageSystem.windSpeed > 0.005) {
       this.treeWindTime += dt * (1.2 + this.foliageSystem.windSpeed * 2.0);
       let idx = 0;
       for (const item of this.matMgr.placedModels) {
-        if (item.category === 'Trees' && item.visible && this.selectedFurniture !== item) {
+        const lid = item.modelId.toLowerCase();
+        const isRock = item.category === 'Rocks' || lid.includes('boulder') || lid.includes('rock');
+        if (item.category === 'Trees' && !isRock && item.visible && this.selectedFurniture !== item) {
           const gust = Math.sin(this.treeWindTime + idx * 1.3) * 0.015 * this.foliageSystem.windSpeed;
           item.root.rotation.z = gust;
           item.root.rotation.x = gust * 0.6;
@@ -4517,7 +4817,9 @@ class ArchvizStudioProApp {
           document.getElementById('cadModelLibraryPane')?.classList.add('hidden');
           document.getElementById('cadCharacterPane')?.classList.add('hidden');
           document.getElementById('cadCameraDirectorPane')?.classList.add('hidden');
+          document.getElementById('cadSpawnsPane')?.classList.add('hidden');
           document.getElementById('cadUvEditorPane')?.classList.add('hidden');
+          document.getElementById('cadCloudNinePane')?.classList.add('hidden');
           this.setSplitView(true, 100);
           this.activateLeftTab('outliner');
         } else if (mode === 'baking') {
@@ -4528,6 +4830,14 @@ class ArchvizStudioProApp {
           if (!this.bakingSplashShown) {
             this.bakingSplashShown = true;
             this.showBakingRoomSplash(true);
+          }
+        } else if (mode === 'cloudnine') {
+          // ☁️ CLOUD NINE: Master Environment, UE5 Volumetric Sky, Weather & Triple-AAA Post-Processing!
+          this.setSplitView(true, 38);
+          this.selectCadPaneTab('cloudnine');
+          if (!this.cloudNineSplashShown) {
+            this.cloudNineSplashShown = true;
+            this.showCloudNineSplash(true);
           }
         } else if (mode === 'split') {
           this.setSplitView(true, 42);
@@ -4924,6 +5234,7 @@ class ArchvizStudioProApp {
       if (this.activeResult) {
         if (enableBakedGi) {
           this.bakingEngine.quickBakeIfNeeded(this.activeResult.bakeableMeshes, this.activeDesign);
+          this.syncBakedLightmapToUvEditor(true);
         }
         this.bakingEngine.setBakedGiVisible(enableBakedGi, this.activeResult.bakeableMeshes);
         this.sunRig.ensureSceneMaterialsLightLimit(5);
@@ -4937,6 +5248,7 @@ class ArchvizStudioProApp {
       if (this.activeResult) {
         if (enabled) {
           this.bakingEngine.quickBakeIfNeeded(this.activeResult.bakeableMeshes, this.activeDesign);
+          this.syncBakedLightmapToUvEditor(true);
         }
         this.bakingEngine.setBakedGiVisible(enabled, this.activeResult.bakeableMeshes);
         this.sunRig.ensureSceneMaterialsLightLimit(5);
@@ -5142,8 +5454,10 @@ class ArchvizStudioProApp {
 
     (document.getElementById('selBakeRes') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
       const res = parseInt((e.target as HTMLSelectElement).value, 10);
-      this.bakingEngine.settings.resolution = res === 2048 ? 2048 : res === 512 ? 512 : 1024;
+      this.bakingEngine.settings.resolution =
+        res === 4096 ? 4096 : res === 2048 ? 2048 : res === 512 ? 512 : 1024;
       this.uvEditor.render(this.bakingEngine.settings.resolution);
+      this.toast(`🍞 Lightmap Bake Resolution set to ${this.bakingEngine.settings.resolution}×${this.bakingEngine.settings.resolution} px`);
     });
     (document.getElementById('selBakeMargin') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
       this.bakingEngine.settings.uv2MarginPx = parseInt((e.target as HTMLSelectElement).value, 10) || 8;
@@ -5161,19 +5475,317 @@ class ArchvizStudioProApp {
       this.bakingEngine.settings.skyFill = v;
     });
     document.getElementById('btnDownloadBakedLm')?.addEventListener('click', () => {
-      const dataUrl =
-        this.bakingEngine.getBakedPreviewDataUrl('wall') ||
-        this.bakingEngine.getBakedPreviewDataUrl('floor');
+      const { url, role } = this.bakingEngine.getBakedPreviewDataUrlForMesh(this.uvEditor.targetMesh);
+      const dataUrl = url || this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
       if (!dataUrl) {
         this.toast('Run a lightmap bake first (Steps 1–4) to export the baked lightmap PNG!');
         return;
       }
+      const res = this.bakingEngine.settings.resolution;
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = `${this.activeDesign.id}_BakedLightmap_${this.bakingEngine.settings.resolution}px.png`;
+      a.download = `${this.activeDesign.id}_BakedLightmap_${role}_${res}x${res}.png`;
       a.click();
-      this.toast(`💾 Downloaded ${this.bakingEngine.settings.resolution}px Baked Lightmap PNG!`);
+      this.toast(`💾 Downloaded ${res}×${res}px (${role}) Baked Lightmap PNG!`);
     });
+
+    // ==================== PLAYER SPAWN POINT & BACKGROUND NPC SPLINE CONTROLS ====================
+    document.getElementById('btnPlotPlayerSpawn')?.addEventListener('click', () => {
+      this.setSpawnPlotMode(this.spawnPlotMode === 'playerSpawn' ? 'none' : 'playerSpawn');
+      if (this.spawnPlotMode === 'playerSpawn') {
+        this.toast('📍 Click anywhere on the 3D floor/lawn to place your 3rd-Person Player Spawn Point!');
+      }
+    });
+    document.getElementById('btnTestPlayerSpawn')?.addEventListener('click', () => {
+      void this.setPlayerTourMode(this.charSelector.selectedChar, true);
+    });
+    document.getElementById('btnResetPlayerSpawn')?.addEventListener('click', () => {
+      this.spawnNpcSys.clearCustomSpawn();
+      this.toast('↺ Reset Player Spawn to default exterior arrival point');
+    });
+    bindRange('slSpawnYaw', 'valSpawnYaw', (v) => `${Math.round(v)}°`, (v) => {
+      this.spawnNpcSys.setPlayerSpawnYawDeg(v);
+    });
+    document.getElementById('btnSpawnYawL')?.addEventListener('click', () => {
+      const curDeg = Math.round(((this.spawnNpcSys.spawnYawRad * 180) / Math.PI + 360) % 360);
+      const next = (curDeg - 45 + 360) % 360;
+      const sl = document.getElementById('slSpawnYaw') as HTMLInputElement | null;
+      const val = document.getElementById('valSpawnYaw');
+      if (sl) sl.value = String(next);
+      if (val) val.textContent = `${next}°`;
+      this.spawnNpcSys.setPlayerSpawnYawDeg(next);
+    });
+    document.getElementById('btnSpawnYawR')?.addEventListener('click', () => {
+      const curDeg = Math.round(((this.spawnNpcSys.spawnYawRad * 180) / Math.PI + 360) % 360);
+      const next = (curDeg + 45) % 360;
+      const sl = document.getElementById('slSpawnYaw') as HTMLInputElement | null;
+      const val = document.getElementById('valSpawnYaw');
+      if (sl) sl.value = String(next);
+      if (val) val.textContent = `${next}°`;
+      this.spawnNpcSys.setPlayerSpawnYawDeg(next);
+    });
+    (document.getElementById('togShowSpawnPreview') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.spawnNpcSys.showSpawnPreviewInEdit = (e.target as HTMLInputElement).checked;
+      this.spawnNpcSys.setInGameOrPlayerMode(this.gameViewActive);
+    });
+
+    (document.getElementById('selNpcPreset') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      const presetId = (e.target as HTMLSelectElement).value as NpcSplinePresetId;
+      const loopSel = document.getElementById('selNpcLoopMode') as HTMLSelectElement | null;
+      if (loopSel) loopSel.value = presetId === 'front_garden_open' ? 'open' : 'closed';
+    });
+    bindRange('slNpcIdleDur', 'valNpcIdleDur', (v) => `${v.toFixed(1)} s`, () => {});
+    bindRange('slNpcSpeed', 'valNpcSpeed', (v) => `${v.toFixed(2)} m/s`, () => {});
+
+    document.getElementById('btnAddPresetNpc')?.addEventListener('click', async () => {
+      const charId = (document.getElementById('selNpcCharacter') as HTMLSelectElement | null)?.value || 'carla_01';
+      const presetId = ((document.getElementById('selNpcPreset') as HTMLSelectElement | null)?.value ||
+        'patio_pool_loop') as NpcSplinePresetId;
+      const loopMode = (document.getElementById('selNpcLoopMode') as HTMLSelectElement | null)?.value || 'closed';
+      const idleWp = parseInt((document.getElementById('selNpcIdleWp') as HTMLSelectElement | null)?.value || '1', 10);
+      const idleDur = parseFloat((document.getElementById('slNpcIdleDur') as HTMLInputElement | null)?.value || '4.0');
+      const speed = parseFloat((document.getElementById('slNpcSpeed') as HTMLInputElement | null)?.value || '1.35');
+      const preset = this.spawnNpcSys.buildPresetWaypoints(presetId, this.activeDesign);
+      const closedLoop = loopMode === 'closed';
+      this.toast(`🚶 Spawning Background NPC on "${preset.label}" (${closedLoop ? 'Closed Loop' : 'Open Ping-Pong'})...`);
+      await this.spawnNpcSys.addBackgroundNpc({
+        name: `${preset.label}`,
+        characterId: charId,
+        waypoints: preset.waypoints,
+        closedLoop,
+        idleWaypointIndex: idleWp,
+        idleDurationSec: idleDur,
+        walkSpeedMps: speed,
+      });
+      this.toast(`✓ Background NPC active — walking ${closedLoop ? 'Closed Loop' : 'Open Path'} with ${idleDur.toFixed(1)}s Idle stop!`);
+    });
+
+    document.getElementById('btnPlotCustomNpc')?.addEventListener('click', () => {
+      this.setSpawnPlotMode(this.spawnPlotMode === 'npcPath' ? 'none' : 'npcPath');
+      if (this.spawnPlotMode === 'npcPath') {
+        this.toast('📍 Click 2+ points on the 3D floor/grounds to plot a custom NPC spline path!');
+      }
+    });
+    document.getElementById('btnFinishCustomNpc')?.addEventListener('click', async () => {
+      if (this.spawnNpcSys.draftWaypoints.length < 2) {
+        this.toast('Click at least 2 points in 3D first!');
+        return;
+      }
+      const charId = (document.getElementById('selNpcCharacter') as HTMLSelectElement | null)?.value || 'carla_01';
+      const loopMode = (document.getElementById('selNpcLoopMode') as HTMLSelectElement | null)?.value || 'closed';
+      const idleWp = parseInt((document.getElementById('selNpcIdleWp') as HTMLSelectElement | null)?.value || '1', 10);
+      const idleDur = parseFloat((document.getElementById('slNpcIdleDur') as HTMLInputElement | null)?.value || '4.0');
+      const speed = parseFloat((document.getElementById('slNpcSpeed') as HTMLInputElement | null)?.value || '1.35');
+      const pts = this.spawnNpcSys.draftWaypoints.map((p) => p.clone());
+      this.spawnNpcSys.clearDraftWaypoints();
+      this.setSpawnPlotMode('none');
+      await this.spawnNpcSys.addBackgroundNpc({
+        name: `Custom Spline #${this.spawnNpcSys.npcs.length + 1}`,
+        characterId: charId,
+        waypoints: pts,
+        closedLoop: loopMode === 'closed',
+        idleWaypointIndex: Math.min(idleWp, pts.length - 1),
+        idleDurationSec: idleDur,
+        walkSpeedMps: speed,
+      });
+      this.toast(`✓ Spawned Background NPC on Custom ${loopMode === 'closed' ? 'Closed Loop' : 'Open Path'} (${pts.length} waypoints)!`);
+    });
+    document.getElementById('btnClearDraftNpc')?.addEventListener('click', () => {
+      this.spawnNpcSys.clearDraftWaypoints();
+      this.setSpawnPlotMode('none');
+    });
+    document.getElementById('btnToggleNpcsPlay')?.addEventListener('click', () => {
+      this.spawnNpcSys.npcsPlaying = !this.spawnNpcSys.npcsPlaying;
+      const btn = document.getElementById('btnToggleNpcsPlay');
+      if (btn) {
+        btn.textContent = this.spawnNpcSys.npcsPlaying ? '⏸ Pause NPCs' : '▶ Play NPCs';
+        btn.classList.toggle('active', this.spawnNpcSys.npcsPlaying);
+      }
+    });
+    (document.getElementById('togShowNpcGuides') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.spawnNpcSys.setShowGuidesInEdit((e.target as HTMLInputElement).checked);
+    });
+    document.getElementById('btnClearAllNpcs')?.addEventListener('click', () => {
+      this.spawnNpcSys.clearAllNpcs();
+      this.toast('Cleared all Background NPCs & spline paths');
+    });
+
+    // ==================== CLOUD NINE MASTER ENVIRONMENT, SKY, WEATHER & POST-PROCESSING ====================
+    const dismissCloudNineSplash = () => this.showCloudNineSplash(false);
+    document.getElementById('btnEnterCloudNine')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissCloudNineSplash();
+    });
+    document.getElementById('cloudNineSplash')?.addEventListener('click', dismissCloudNineSplash);
+    document.getElementById('btnReplayCloudNineSplash')?.addEventListener('click', () => this.showCloudNineSplash(true));
+
+    const applySkyVisibility = (mode: SkyVisibilityMode) => {
+      document.querySelectorAll('.c9-sky-pill').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.skyvis === mode);
+      });
+      this.skyClouds.setSkyVisibilityMode(mode);
+      // Keep HDRI IBL lighting & reflections 100% active — only toggle the visual skybox dome!
+      this.sunRig.setHdriSkyboxVisible(mode !== 'cloud_nine_only');
+      const togClouds = document.getElementById('togDynamicClouds') as HTMLInputElement | null;
+      if (togClouds) togClouds.checked = mode !== 'hdri_only';
+      const label =
+        mode === 'cloud_nine_only'
+          ? '☁️ Cloud Nine Volumetric Sky Only (HDRI IBL Lighting Active)'
+          : mode === 'hdri_only'
+          ? '🌅 2K HDRI Sky Only (Cloud Nine Clouds Hidden)'
+          : '✨ HDRI Sky + Cloud Nine Volumetric Clouds Together';
+      this.toast(label);
+    };
+    document.querySelectorAll<HTMLButtonElement>('.c9-sky-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applySkyVisibility((btn.dataset.skyvis || 'both') as SkyVisibilityMode);
+      });
+    });
+
+    const syncCloudNineSlidersFromState = () => {
+      const setRange = (id: string, valId: string, v: number, fmt: (n: number) => string) => {
+        const el = document.getElementById(id) as HTMLInputElement | null;
+        const out = document.getElementById(valId);
+        if (el) el.value = String(v);
+        if (out) out.textContent = fmt(v);
+      };
+      setRange('slC9Cov', 'valC9Cov', this.skyClouds.coverage, (v) => `${Math.round(v * 100)}%`);
+      setRange('slC9Dens', 'valC9Dens', this.skyClouds.density, (v) => v.toFixed(2));
+      setRange('slC9Cirrus', 'valC9Cirrus', this.skyClouds.cirrusAmount, (v) => `${Math.round(v * 100)}%`);
+      setRange('slC9Alt', 'valC9Alt', this.skyClouds.altitude, (v) => `${v.toFixed(2)}×`);
+      setRange('slC9Speed', 'valC9Speed', this.skyClouds.speed, (v) => `${v.toFixed(2)}×`);
+      setRange('slC9Scatter', 'valC9Scatter', this.skyClouds.sunScatter, (v) => v.toFixed(2));
+      setRange('slC9Fog', 'valC9Fog', this.cloudNineWeather.fogDensity, (v) => `${Math.round((v / 0.038) * 100)}%`);
+      const hr = this.sunRig.timeHour;
+      const hh = Math.floor(hr);
+      const mm = Math.floor((hr - hh) * 60);
+      setRange('slC9Time', 'valC9Time', hr, () => `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
+    };
+
+    const applyWeatherMode = (mode: WeatherModeId) => {
+      document.querySelectorAll('.c9-weather-pill').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.weather === mode);
+      });
+      this.cloudNineWeather.setWeather(mode, this.cloudNineWeather.weatherIntensity);
+      if (mode === 'thunderstorm') {
+        this.skyClouds.coverage = Math.max(this.skyClouds.coverage, 0.78);
+        this.skyClouds.density = Math.max(this.skyClouds.density, 1.55);
+      }
+      syncCloudNineSlidersFromState();
+      this.toast(`⛈ Cloud Nine Weather → ${mode.toUpperCase()}`);
+    };
+    document.querySelectorAll<HTMLButtonElement>('.c9-weather-pill').forEach((btn) => {
+      btn.addEventListener('click', () => applyWeatherMode((btn.dataset.weather || 'clear') as WeatherModeId));
+    });
+
+    // 6 One-Click UE5 Master Atmosphere & Day/Night Presets
+    document.querySelectorAll<HTMLButtonElement>('.c9-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.c9-preset-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const id = btn.dataset.c9preset || 'ue5_cumulus';
+        if (id === 'ue5_cumulus') {
+          this.sunRig.applyPreset('daylight');
+          this.sunRig.setTimeOfDay(13.5);
+          this.skyClouds.applyPreset('archviz_cumulus');
+          this.skyClouds.cirrusAmount = 0.62;
+          applySkyVisibility('cloud_nine_only');
+          applyWeatherMode('clear');
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.08, contrast: 1.18, bloomWeight: 0.08, sharpenAmount: 0.28, saturation: 6, warmth: 4 });
+        } else if (id === 'dawn_mist') {
+          this.sunRig.applyPreset('golden');
+          this.sunRig.setTimeOfDay(6.25);
+          this.skyClouds.applyPreset('golden_cirrus');
+          applySkyVisibility('cloud_nine_only');
+          applyWeatherMode('mist');
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.04, contrast: 1.12, bloomWeight: 0.14, sharpenAmount: 0.22, saturation: 8, warmth: 18 });
+        } else if (id === 'golden_sunset') {
+          this.sunRig.applyPreset('golden');
+          this.sunRig.setTimeOfDay(17.45);
+          this.skyClouds.applyPreset('golden_cirrus');
+          this.skyClouds.coverage = 0.46;
+          this.skyClouds.sunScatter = 1.9;
+          applySkyVisibility('cloud_nine_only');
+          applyWeatherMode('clear');
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.06, contrast: 1.2, bloomWeight: 0.15, sharpenAmount: 0.24, saturation: 12, warmth: 24 });
+        } else if (id === 'blue_twilight') {
+          this.sunRig.applyPreset('night');
+          this.sunRig.setTimeOfDay(18.75);
+          this.skyClouds.applyPreset('golden_cirrus');
+          applySkyVisibility('cloud_nine_only');
+          applyWeatherMode('clear');
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.14, contrast: 1.18, bloomWeight: 0.18, sharpenAmount: 0.22, saturation: 4, warmth: -18 });
+        } else if (id === 'starry_night') {
+          this.sunRig.applyPreset('night');
+          this.sunRig.setTimeOfDay(22.5);
+          this.skyClouds.coverage = 0.22;
+          this.skyClouds.cirrusAmount = 0.25;
+          applySkyVisibility('cloud_nine_only');
+          applyWeatherMode('clear');
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.16, contrast: 1.22, bloomWeight: 0.22, sharpenAmount: 0.2, saturation: 2, warmth: -22 });
+        } else if (id === 'highveld_storm') {
+          this.sunRig.applyPreset('overcast');
+          this.sunRig.setTimeOfDay(15.6);
+          this.skyClouds.applyPreset('dramatic_overcast');
+          applySkyVisibility('cloud_nine_only');
+          applyWeatherMode('thunderstorm');
+          this.sunRig.setCloudNinePostProcess({ exposure: 0.96, contrast: 1.24, bloomWeight: 0.12, sharpenAmount: 0.26, saturation: -8, warmth: -12 });
+        }
+        syncCloudNineSlidersFromState();
+      });
+    });
+
+    bindRange(
+      'slC9Time',
+      'valC9Time',
+      (v) => `${String(Math.floor(v)).padStart(2, '0')}:${String(Math.floor((v - Math.floor(v)) * 60)).padStart(2, '0')}`,
+      (v) => {
+        this.sunRig.setTimeOfDay(v);
+        const isNightNow = v >= 18.25 || v <= 6.25;
+        this.sunRig.interiorLightsOn = isNightNow;
+        for (const l of this.sunRig.interiorLights) l.setEnabled(isNightNow);
+        for (const ies of this.iesSystem.placedLights) ies.light.setEnabled(isNightNow);
+      }
+    );
+    (document.getElementById('togC9DayNightCycle') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      this.cloudNineWeather.dayNightCycleEnabled = (e.target as HTMLInputElement).checked;
+      this.toast(
+        this.cloudNineWeather.dayNightCycleEnabled
+          ? `🌅 Live Day / Night Walkthrough Cycle ON (${this.cloudNineWeather.dayNightSpeedHrsPerMin.toFixed(1)} hr/min)`
+          : '⏸ Day / Night Cycle Paused'
+      );
+    });
+    bindRange('slC9CycleSpeed', 'valC9CycleSpeed', (v) => `${v.toFixed(1)} hr/min`, (v) => {
+      this.cloudNineWeather.dayNightSpeedHrsPerMin = v;
+    });
+
+    bindRange('slC9Cov', 'valC9Cov', (v) => `${Math.round(v * 100)}%`, (v) => { this.skyClouds.coverage = v; });
+    bindRange('slC9Dens', 'valC9Dens', (v) => v.toFixed(2), (v) => { this.skyClouds.density = v; });
+    bindRange('slC9Cirrus', 'valC9Cirrus', (v) => `${Math.round(v * 100)}%`, (v) => { this.skyClouds.cirrusAmount = v; });
+    bindRange('slC9Alt', 'valC9Alt', (v) => `${v.toFixed(2)}×`, (v) => { this.skyClouds.altitude = v; });
+    bindRange('slC9Speed', 'valC9Speed', (v) => `${v.toFixed(2)}×`, (v) => { this.skyClouds.speed = v; });
+    bindRange('slC9Scatter', 'valC9Scatter', (v) => v.toFixed(2), (v) => { this.skyClouds.sunScatter = v; });
+
+    bindRange('slC9WeatherInt', 'valC9WeatherInt', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.cloudNineWeather.setWeather(this.cloudNineWeather.weatherMode, v);
+    });
+    bindRange('slC9Fog', 'valC9Fog', (v) => `${Math.round((v / 0.038) * 100)}%`, (v) => {
+      this.cloudNineWeather.setFogDensity(v);
+    });
+
+    (document.getElementById('selC9OptTier') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      const tier = ((e.target as HTMLSelectElement).value || 'balanced') as 'ultra' | 'balanced' | 'fast';
+      this.sunRig.setOptimizationTier(tier);
+      this.toast(`⚡ Cloud Nine Optimization Tier → ${tier.toUpperCase()}`);
+    });
+    bindRange('slC9Exp', 'valC9Exp', (v) => `${v.toFixed(2)} EV`, (v) => this.sunRig.setCloudNinePostProcess({ exposure: v }));
+    bindRange('slC9Contrast', 'valC9Contrast', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ contrast: v }));
+    bindRange('slC9Bloom', 'valC9Bloom', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ bloomEnabled: v > 0.005, bloomWeight: v }));
+    bindRange('slC9Sharpen', 'valC9Sharpen', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ sharpenAmount: v }));
+    bindRange('slC9Chroma', 'valC9Chroma', (v) => v.toFixed(1), (v) => this.sunRig.setCloudNinePostProcess({ chromaticAberration: v }));
+    bindRange('slC9Vignette', 'valC9Vignette', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ vignetteWeight: v }));
+    bindRange('slC9Sat', 'valC9Sat', (v) => (v >= 0 ? `+${Math.round(v)}` : `${Math.round(v)}`), (v) => this.sunRig.setCloudNinePostProcess({ saturation: v }));
+    bindRange('slC9Warmth', 'valC9Warmth', (v) => (v >= 0 ? `+${Math.round(v)}` : `${Math.round(v)}`), (v) => this.sunRig.setCloudNinePostProcess({ warmth: v }));
 
     // UV Editor Interactive Toolbar
     const syncUvChanBtns = () => {
@@ -5192,8 +5804,8 @@ class ArchvizStudioProApp {
     (document.getElementById('selUvBackdrop') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
       this.uvEditor.backdropMode = ((e.target as HTMLSelectElement).value || 'checker') as UvBackdropMode;
       if (this.uvEditor.backdropMode === 'lightmap') {
-        const url = this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
-        this.uvEditor.setLightmapPreviewUrl(url);
+        const { url } = this.bakingEngine.getBakedPreviewDataUrlForMesh(this.uvEditor.targetMesh);
+        this.uvEditor.setLightmapPreviewUrl(url || this.bakingEngine.getBakedPreviewDataUrl('wall'));
       } else {
         this.uvEditor.render(this.bakingEngine.settings.resolution);
       }
@@ -5639,6 +6251,160 @@ class ArchvizStudioProApp {
     if (el) el.classList.toggle('hidden', !visible);
   }
 
+  private showCloudNineSplash(visible: boolean): void {
+    const el = document.getElementById('cloudNineSplash');
+    if (el) el.classList.toggle('hidden', !visible);
+  }
+
+  private syncBakedLightmapToUvEditor(autoSwitchBackdrop: boolean): void {
+    if (!this.uvEditor.targetMesh || this.uvEditor.targetMesh.isDisposed()) {
+      const bakeList = this.activeResult?.bakeableMeshes || [];
+      const fallbackMesh =
+        (this.selectedNode instanceof Mesh ? this.selectedNode : null) ||
+        bakeList.find((m) => !m.isDisposed() && !this.bakingEngine.isOpenExteriorSurface(m)) ||
+        this.cubeGrid.meshes[0] ||
+        bakeList[0] ||
+        null;
+      this.uvEditor.setTargetMesh(fallbackMesh);
+    }
+    const { url } = this.bakingEngine.getBakedPreviewDataUrlForMesh(this.uvEditor.targetMesh);
+    const finalUrl = url || this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
+    if (autoSwitchBackdrop && finalUrl) {
+      this.uvEditor.backdropMode = 'lightmap';
+      this.uvEditor.uvChannel = 2;
+      const sel = document.getElementById('selUvBackdrop') as HTMLSelectElement | null;
+      if (sel) sel.value = 'lightmap';
+      document.getElementById('btnUvChan1')?.classList.remove('active');
+      document.getElementById('btnUvChan2')?.classList.add('active');
+    }
+    if (finalUrl) {
+      this.uvEditor.setLightmapPreviewUrl(finalUrl);
+    } else {
+      this.uvEditor.render(this.bakingEngine.settings.resolution);
+    }
+  }
+
+  private setSpawnPlotMode(mode: 'none' | 'playerSpawn' | 'npcPath'): void {
+    this.spawnPlotMode = mode;
+    if (mode !== 'none') {
+      this.camDirPlotMode = 'none';
+      this.surfacePlacer.cancel();
+      this.updatePlacementHud(null);
+      if (this.cubeGrid.active) this.setCubeGridMode(false);
+    }
+    const btnSpawn = document.getElementById('btnPlotPlayerSpawn');
+    const btnNpc = document.getElementById('btnPlotCustomNpc');
+    btnSpawn?.classList.toggle('active', mode === 'playerSpawn');
+    btnNpc?.classList.toggle('active', mode === 'npcPath');
+    this.canvas.style.cursor = mode !== 'none' ? 'crosshair' : '';
+    this.renderSpawnAndNpcUI();
+  }
+
+  private renderSpawnAndNpcUI(): void {
+    const coordsEl = document.getElementById('spawnCoordsLabel');
+    if (coordsEl) {
+      if (this.spawnNpcSys.hasCustomSpawn) {
+        const p = this.spawnNpcSys.spawnPos;
+        const deg = Math.round(((this.spawnNpcSys.spawnYawRad * 180) / Math.PI + 360) % 360);
+        coordsEl.textContent = `✓ ${this.charSelector.selectedChar.name} Spawn: X ${p.x.toFixed(1)}m • Y ${p.y.toFixed(2)}m • Z ${p.z.toFixed(1)}m • Facing ${deg}°`;
+      } else {
+        coordsEl.textContent = `Default Exterior Spawn (${this.charSelector.selectedChar.name}) — click "Click-Place Spawn in 3D" to customize`;
+      }
+    }
+
+    const draftCount = this.spawnNpcSys.draftWaypoints.length;
+    const finishBtn = document.getElementById('btnFinishCustomNpc');
+    const clearDraftBtn = document.getElementById('btnClearDraftNpc');
+    const draftHint = document.getElementById('npcDraftHint');
+    finishBtn?.classList.toggle('hidden', draftCount < 2);
+    clearDraftBtn?.classList.toggle('hidden', draftCount === 0);
+    if (draftHint) {
+      const showHint = this.spawnPlotMode === 'npcPath' || draftCount > 0;
+      draftHint.classList.toggle('hidden', !showHint);
+      draftHint.textContent =
+        draftCount === 0
+          ? 'Click 2+ points on the 3D floor/grounds to plot a custom NPC spline path (Esc to cancel)...'
+          : `Plotted ${draftCount} waypoint${draftCount === 1 ? '' : 's'} — click more points or click "✓ Spawn on Plotted Path"!`;
+    }
+
+    const list = document.getElementById('activeNpcList');
+    if (!list) return;
+    if (this.spawnNpcSys.npcs.length === 0) {
+      list.innerHTML =
+        '<div class="camdir-empty">No background NPCs yet — spawn a predefined spline loop above or plot your own!</div>';
+      return;
+    }
+
+    list.innerHTML = '';
+    for (const rt of this.spawnNpcSys.npcs) {
+      const c = rt.config;
+      const spec = CHARACTER_ROSTER.find((x) => x.id === c.characterId) || CHARACTER_ROSTER[0];
+      const row = document.createElement('div');
+      row.className = 'camdir-item';
+      row.style.flexDirection = 'column';
+      row.style.alignItems = 'stretch';
+      row.style.gap = '4px';
+
+      const top = document.createElement('div');
+      top.style.display = 'flex';
+      top.style.justifyContent = 'space-between';
+      top.style.alignItems = 'center';
+      top.innerHTML = `<span style="font-weight:700;color:#f8fafc">${spec.badge || '🚶'} ${spec.name} • ${c.name}</span><span style="font-size:10px;color:#7dd3fc">${c.waypoints.length} pts</span>`;
+
+      const ctrls = document.createElement('div');
+      ctrls.className = 'npc-row-controls';
+
+      const loopBtn = document.createElement('button');
+      loopBtn.type = 'button';
+      loopBtn.className = 'npc-mini-pill';
+      loopBtn.textContent = c.closedLoop ? '🔄 Closed Loop' : '↔ Open Path';
+      loopBtn.title = 'Toggle between Closed Loop and Open Ping-Pong Spline';
+      loopBtn.addEventListener('click', () => {
+        this.spawnNpcSys.updateNpcSettings(c.id, { closedLoop: !c.closedLoop });
+      });
+
+      const idleDown = document.createElement('button');
+      idleDown.type = 'button';
+      idleDown.className = 'npc-mini-pill';
+      idleDown.textContent = 'Idle −1s';
+      idleDown.addEventListener('click', () => {
+        this.spawnNpcSys.updateNpcSettings(c.id, { idleDurationSec: Math.max(0, c.idleDurationSec - 1) });
+      });
+
+      const idleLbl = document.createElement('span');
+      idleLbl.style.fontSize = '10px';
+      idleLbl.style.color = '#fbbf24';
+      idleLbl.textContent =
+        c.idleWaypointIndex >= 0 && c.idleDurationSec > 0
+          ? `⭐ WP#${c.idleWaypointIndex + 1}: ${c.idleDurationSec.toFixed(1)}s`
+          : 'No Idle Stop';
+
+      const idleUp = document.createElement('button');
+      idleUp.type = 'button';
+      idleUp.className = 'npc-mini-pill';
+      idleUp.textContent = '+1s';
+      idleUp.addEventListener('click', () => {
+        this.spawnNpcSys.updateNpcSettings(c.id, {
+          idleWaypointIndex: c.idleWaypointIndex < 0 ? 1 : c.idleWaypointIndex,
+          idleDurationSec: Math.min(20, c.idleDurationSec + 1),
+        });
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'npc-mini-pill danger';
+      delBtn.textContent = '✕';
+      delBtn.title = 'Remove Background NPC';
+      delBtn.addEventListener('click', () => {
+        this.spawnNpcSys.removeBackgroundNpc(c.id);
+      });
+
+      ctrls.append(loopBtn, idleDown, idleLbl, idleUp, delBtn);
+      row.append(top, ctrls);
+      list.appendChild(row);
+    }
+  }
+
   private selectCadPaneTab(tab: string): void {
     document.querySelectorAll('.cad-pane-tab').forEach((b) => {
       b.classList.toggle('active', (b as HTMLElement).dataset.cadtab === tab);
@@ -5646,7 +6412,9 @@ class ArchvizStudioProApp {
     document.getElementById('cadModelLibraryPane')?.classList.toggle('hidden', tab !== 'models');
     document.getElementById('cadCharacterPane')?.classList.toggle('hidden', tab !== 'characters');
     document.getElementById('cadCameraDirectorPane')?.classList.toggle('hidden', tab !== 'camera');
+    document.getElementById('cadSpawnsPane')?.classList.toggle('hidden', tab !== 'spawns');
     document.getElementById('cadUvEditorPane')?.classList.toggle('hidden', tab !== 'uv');
+    document.getElementById('cadCloudNinePane')?.classList.toggle('hidden', tab !== 'cloudnine');
 
     if (tab === 'models') {
       this.charSelector.setVisible(false);
@@ -5662,24 +6430,39 @@ class ArchvizStudioProApp {
       if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 42);
       else this.applyAdaptiveSplitLayout(this.splitPct);
       this.renderCameraDirectorUI();
+    } else if (tab === 'spawns') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 42);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      void this.spawnNpcSys.setSelectedPlayerCharacter(this.charSelector.selectedChar);
+      if (!this.spawnNpcSys.hasCustomSpawn) {
+        // Auto-place the selected 3rd-person character live at the default exterior spawn so user immediately sees them in 3D!
+        const def = this.getExteriorPlayerSpawn(this.activeDesign);
+        const dir = def.look.subtract(def.pos);
+        const yaw = Math.atan2(dir.x, dir.z);
+        const groundPt = new Vector3(def.pos.x, Math.max(-0.18, def.pos.y - 1.55), def.pos.z);
+        const sl = document.getElementById('slSpawnYaw') as HTMLInputElement | null;
+        const val = document.getElementById('valSpawnYaw');
+        const deg = Math.round(((yaw * 180) / Math.PI + 360) % 360);
+        if (sl) sl.value = String(deg);
+        if (val) val.textContent = `${deg}°`;
+        void this.spawnNpcSys.setPlayerSpawn(groundPt, yaw);
+      }
+      this.renderSpawnAndNpcUI();
     } else if (tab === 'uv') {
       this.charSelector.setVisible(false);
       if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 44);
       else this.applyAdaptiveSplitLayout(this.splitPct);
-      // Auto-pick currently selected mesh or first interior bakeable mesh so UV Editor is immediately populated!
-      if (!this.uvEditor.targetMesh || this.uvEditor.targetMesh.isDisposed()) {
-        const bakeList = this.activeResult?.bakeableMeshes || [];
-        const fallbackMesh =
-          (this.selectedNode instanceof Mesh ? this.selectedNode : null) ||
-          bakeList.find((m) => !m.isDisposed() && !this.bakingEngine.isOpenExteriorSurface(m)) ||
-          this.cubeGrid.meshes[0] ||
-          bakeList[0] ||
-          null;
-        this.uvEditor.setTargetMesh(fallbackMesh);
-      }
-      const lmUrl = this.bakingEngine.getBakedPreviewDataUrl('wall') || this.bakingEngine.getBakedPreviewDataUrl('floor');
-      if (lmUrl) this.uvEditor.setLightmapPreviewUrl(lmUrl);
+      this.syncBakedLightmapToUvEditor(this.bakingEngine.isBaked);
       requestAnimationFrame(() => this.uvEditor.render(this.bakingEngine.settings.resolution));
+    } else if (tab === 'cloudnine') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct < 28 || this.splitPct >= 95) this.setSplitView(true, 38);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      if (!this.cloudNineSplashShown) {
+        this.cloudNineSplashShown = true;
+        this.showCloudNineSplash(true);
+      }
     } else {
       this.charSelector.setVisible(false);
       this.applyAdaptiveSplitLayout(this.splitPct);

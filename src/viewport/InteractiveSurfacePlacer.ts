@@ -48,6 +48,8 @@ export class InteractiveSurfacePlacer {
   private instantProxyBox: Mesh;
   private proxySize = { w: 1.0, h: 1.0, d: 1.0 };
   private footprintLines: LinesMesh;
+  private reticleRing: Mesh;
+  private surfaceEligibleCache = new WeakMap<AbstractMesh, boolean>();
   private previewToken = 0;
   private lastDragHitPoint: Vector3 | null = null;
 
@@ -94,6 +96,19 @@ export class InteractiveSurfacePlacer {
     this.footprintLines.isPickable = false;
     this.footprintLines.alwaysSelectAsActiveMesh = true;
     this.footprintLines.isVisible = false;
+
+    // Instant glowing cyan center placement target ring — gives crisp 120Hz visual feedback!
+    this.reticleRing = MeshBuilder.CreateTorus(
+      'placementReticleRing',
+      { diameter: 0.56, thickness: 0.045, tessellation: 24 },
+      this.scene
+    );
+    this.reticleRing.material = this.ghostMat;
+    this.reticleRing.isPickable = false;
+    this.reticleRing.receiveShadows = false;
+    this.reticleRing.alwaysSelectAsActiveMesh = true;
+    this.reticleRing.isVisible = false;
+    this.reticleRing.metadata = { isPreview: true };
   }
 
   public isPlacing(): boolean {
@@ -112,12 +127,14 @@ export class InteractiveSurfacePlacer {
     if (s.includes('oven') || s.includes('washer') || s.includes('stove')) return { w: 0.65, h: 0.88, d: 0.62 };
     if (s.includes('table') || s.includes('desk')) return { w: 1.5, h: 0.76, d: 0.85 };
     if (s.includes('tv') || s.includes('screen')) return { w: 1.6, h: 0.95, d: 0.14 };
+    if (s.includes('boulder') || s.includes('rock') || s.includes('stone')) return { w: 1.35, h: 0.78, d: 1.15 };
     if (s.includes('chair')) return { w: 0.68, h: 0.86, d: 0.68 };
     return { w: 0.95, h: 0.95, d: 0.95 };
   }
 
   private disposeGhost(): void {
     this.footprintLines.isVisible = false;
+    this.reticleRing.isVisible = false;
     this.instantProxyBox.isVisible = false;
     this.ghostMetrics = null;
     this.lastDragHitPoint = null;
@@ -208,9 +225,11 @@ export class InteractiveSurfacePlacer {
 
   private updateFootprintBox(cx: number, cz: number, sizeX: number, sizeZ: number, y: number): void {
     const pad = 0.06;
-    this.footprintLines.position.set(cx, y + 0.018, cz);
+    this.footprintLines.position.set(cx, y + 0.022, cz);
     this.footprintLines.scaling.set(Math.max(0.24, sizeX + pad), 1, Math.max(0.24, sizeZ + pad));
     this.footprintLines.isVisible = true;
+    this.reticleRing.position.set(cx, y + 0.028, cz);
+    this.reticleRing.isVisible = true;
   }
 
   private positionInstantProxyAt(pt: Vector3, rotationY: number): void {
@@ -294,70 +313,79 @@ export class InteractiveSurfacePlacer {
     this.updateFootprintBox(pt.x, pt.z, this.ghostMetrics.sizeX, this.ghostMetrics.sizeZ, pt.y);
   }
 
+  private isMeshSurfaceEligible(mesh: AbstractMesh): boolean {
+    const cached = this.surfaceEligibleCache.get(mesh);
+    if (cached !== undefined) return cached;
+
+    const meta = mesh.metadata as { archType?: string; furnitureUid?: string; label?: string; isPreview?: boolean } | undefined;
+    let ok = true;
+    if (meta?.isPreview || meta?.archType === 'windowGlass') {
+      ok = false;
+    } else {
+      const matAlpha = (mesh.material as { alpha?: number } | null)?.alpha;
+      if (typeof matAlpha === 'number' && matAlpha < 0.85) {
+        ok = false;
+      } else {
+        const lname = mesh.name.toLowerCase();
+        if (
+          lname.includes('skybox') ||
+          lname.includes('cloud') ||
+          lname.includes('gizmo') ||
+          lname.includes('measureline') ||
+          lname.includes('placement') ||
+          lname.includes('glass') ||
+          lname.includes('glazing') ||
+          lname.includes('foliage') ||
+          lname.includes('tree') ||
+          lname.includes('palm') ||
+          lname.includes('plant') ||
+          lname.includes('boulder') ||
+          lname.includes('rock') ||
+          lname.includes('player') ||
+          lname.includes('character') ||
+          lname.includes('carla') ||
+          lname.includes('man01') ||
+          lname.includes('npc') ||
+          lname.includes('spawn')
+        ) {
+          ok = false;
+        } else if (meta?.furnitureUid) {
+          if (mesh.getTotalVertices() > 600) {
+            ok = false;
+          } else {
+            const lbl = ((meta.label || '') + ' ' + lname).toLowerCase();
+            ok =
+              lbl.includes('table') ||
+              lbl.includes('desk') ||
+              lbl.includes('counter') ||
+              lbl.includes('island') ||
+              lbl.includes('nightstand') ||
+              lbl.includes('bench') ||
+              lbl.includes('shelf') ||
+              lbl.includes('cabinet');
+          }
+        }
+      }
+    }
+    this.surfaceEligibleCache.set(mesh, ok);
+    return ok;
+  }
+
   /**
-   * Ultra-fast architectural surface raycaster (< 0.1ms per frame):
-   * - Hits ALL floors, lawns, plots, patios, decks, driveways, CubeGrid blocks, walls, stairs, counters & islands
-   * - Passes straight through glass windows & sliding doors so you can place furniture cleanly indoors
-   * - Skips heavy complex furniture (sofas, beds, trees, plants, characters) during hover so cursor tracking
-   *   stays locked at 60-120 FPS with near-zero CPU overhead!
+   * Zero-allocation O(1)-cached architectural surface raycaster (< 0.1ms per frame!):
+   * - Uses WeakMap eligibility cache so mouse hover NEVER allocates strings or tests heavy decorative meshes
+   * - Smooth ground-plane (y=0) fallback prevents hologram flicker near plot edges!
    */
   public pickSurface(canvasX: number, canvasY: number): PickingInfo | null {
     const ghostUid = this.ghostItem?.uid;
     return this.scene.pick(canvasX, canvasY, (mesh: AbstractMesh) => {
       if (!mesh.isVisible || !mesh.isEnabled() || !mesh.isPickable) return false;
-      const meta = mesh.metadata as { archType?: string; furnitureUid?: string; label?: string; isPreview?: boolean } | undefined;
-      if (meta?.isPreview) return false;
-      if (ghostUid && meta?.furnitureUid === ghostUid) return false;
-      if (meta?.archType === 'windowGlass') return false;
-
-      // Pass straight through transparent glazing (glass sliding doors, balcony balustrades, windows)
-      const matAlpha = (mesh.material as { alpha?: number } | null)?.alpha;
-      if (typeof matAlpha === 'number' && matAlpha < 0.85) return false;
-
-      const lname = mesh.name.toLowerCase();
-      if (
-        lname.includes('skybox') ||
-        lname.includes('cloud') ||
-        lname.includes('gizmo') ||
-        lname.includes('measureline') ||
-        lname.includes('placementfootprint') ||
-        lname.includes('placementinstanthologram') ||
-        lname.includes('glass') ||
-        lname.includes('glazing') ||
-        lname.includes('foliage') ||
-        lname.includes('tree') ||
-        lname.includes('palm') ||
-        lname.includes('plant') ||
-        lname.includes('player') ||
-        lname.includes('character') ||
-        lname.includes('carla') ||
-        lname.includes('man01')
-      ) {
-        return false;
-      }
-
-      // For placed 3D models, ONLY allow lightweight flat tabletop/desk/counter surfaces (< 600 verts)
-      if (meta?.furnitureUid) {
-        if (mesh.getTotalVertices() > 600) return false;
-        const lbl = ((meta.label || '') + ' ' + lname).toLowerCase();
-        if (
-          !lbl.includes('table') &&
-          !lbl.includes('desk') &&
-          !lbl.includes('counter') &&
-          !lbl.includes('island') &&
-          !lbl.includes('nightstand') &&
-          !lbl.includes('bench') &&
-          !lbl.includes('shelf') &&
-          !lbl.includes('cabinet')
-        ) {
-          return false;
-        }
-      }
-      return true;
+      if (ghostUid && (mesh.metadata as { furnitureUid?: string } | undefined)?.furnitureUid === ghostUid) return false;
+      return this.isMeshSurfaceEligible(mesh);
     });
   }
 
-  /** Updates hologram preview position cleanly on any picked 3D surface (floors, desks, tables, patio, lawn). */
+  /** Updates hologram preview position cleanly on any picked 3D surface (floors, desks, tables, patio, lawn) with zero-flicker ground fallback! */
   public updateAtPointer(
     canvasX: number,
     canvasY: number,
@@ -366,22 +394,38 @@ export class InteractiveSurfacePlacer {
     freeBypass = false
   ): { point: Vector3; surfaceLabel: string } | null {
     const pick = this.pickSurface(canvasX, canvasY);
-    if (!pick || !pick.hit || !pick.pickedPoint || !pick.pickedMesh) {
+    let pt: Vector3 | null = null;
+    let surfaceLabel = 'Ground Plane';
+
+    if (pick && pick.hit && pick.pickedPoint && pick.pickedMesh) {
+      pt = pick.pickedPoint.clone();
+      surfaceLabel = (pick.pickedMesh.metadata?.label as string) || pick.pickedMesh.name || '3D Surface';
+    } else {
+      // Zero-flicker mathematical ground-plane (y = 0) fallback when hovering near plot edges!
+      const ray = this.scene.createPickingRay(canvasX, canvasY, null, this.scene.activeCamera);
+      if (ray.direction.y < -0.02) {
+        const t = -ray.origin.y / ray.direction.y;
+        if (t > 0.2 && t < 180) {
+          pt = ray.origin.add(ray.direction.scale(t));
+          pt.y = 0;
+        }
+      }
+    }
+
+    if (!pt) {
       if (this.ghostItem && this.ghostItem.root.isEnabled()) {
         this.ghostItem.root.setEnabled(false);
       }
       this.instantProxyBox.isVisible = false;
       this.footprintLines.isVisible = false;
+      this.reticleRing.isVisible = false;
       return null;
     }
 
-    const pt = pick.pickedPoint.clone();
     if (snapEnabled && !freeBypass) {
       pt.x = Math.round(pt.x / snapGridM) * snapGridM;
       pt.z = Math.round(pt.z / snapGridM) * snapGridM;
     }
-
-    const surfaceLabel = (pick.pickedMesh.metadata?.label as string) || pick.pickedMesh.name || '3D Surface';
 
     if (this.active) {
       this.active.lastHitPoint = pt.clone();
@@ -421,6 +465,7 @@ export class InteractiveSurfacePlacer {
         if (this.ghostItem) this.ghostItem.root.setEnabled(false);
         this.instantProxyBox.isVisible = false;
         this.footprintLines.isVisible = false;
+        this.reticleRing.isVisible = false;
       }
     }
   }

@@ -84,6 +84,7 @@
         <button class="wf-tab" data-mode="blueprint">Technical CAD</button>
         <button class="wf-tab" data-mode="materials">Materials</button>
         <button class="wf-tab" data-mode="baking">🍞 Baking Room</button>
+        <button class="wf-tab" data-mode="cloudnine">☁️ Cloud Nine</button>
         <button class="wf-tab" data-mode="walkthrough">3D View</button>
         <button class="wf-tab active" data-mode="split">[Split View]</button>
         <button class="wf-tab wf-tab-game" data-mode="game">🎮 Game View</button>
@@ -172,10 +173,10 @@
       </div>
     </div>
 
-    <!-- MAIN STUDIO WORKSPACE (3-COLUMN IDE LAYOUT) -->
-    <main class="studio-workspace">
+    <!-- MAIN STUDIO WORKSPACE (3-COLUMN IDE LAYOUT WITH DRAGGABLE SIDE PANELS) -->
+    <main class="studio-workspace" id="studioWorkspace">
       <!-- LEFT STUDIO DOCK: GUIDED WORKFLOW + OUTLINER + MATERIALS + MODELS + IES LIGHTS + BAKE -->
-      <aside class="left-dock">
+      <aside class="left-dock" id="leftDock">
         <div class="guided-card">
           <div class="guided-head">
             <span class="guided-kicker">GUIDED NEXT STEP</span>
@@ -231,6 +232,7 @@
             <button class="filter-pill" data-cat="Appliances">Appliances</button>
             <button class="filter-pill" data-cat="Plants">Plants</button>
             <button class="filter-pill" data-cat="Trees">Trees</button>
+            <button class="filter-pill" data-cat="Rocks">Rocks</button>
             <button class="filter-pill" data-cat="Tech">Screens</button>
             <button class="filter-pill" data-cat="Office">Office</button>
             <button class="filter-pill" data-cat="Corporate">Corporate</button>
@@ -268,17 +270,18 @@
           <div class="bake-quality-box">
             <div class="slider-row">
               <span>Lightmap Resolution</span>
-              <select id="selBakeRes" class="mini-select" style="width: 112px">
-                <option value="512">512px (Fast)</option>
-                <option value="1024" selected>1024px (AAA)</option>
-                <option value="2048">2048px (Ultra 2K)</option>
+              <select id="selBakeRes" class="mini-select" style="width: 126px">
+                <option value="512">512×512 (Fast)</option>
+                <option value="1024">1024×1024 (AAA)</option>
+                <option value="2048" selected>2048×2048 (Ultra 2K)</option>
+                <option value="4096">4096×4096 (Cinema 4K)</option>
               </select>
             </div>
             <div class="slider-row">
               <span>Crease AO Strength</span>
-              <span id="valBakeAo" class="slider-val">24%</span>
+              <span id="valBakeAo" class="slider-val">42%</span>
             </div>
-            <input id="slBakeAo" type="range" min="0" max="1" step="0.02" value="0.24" class="studio-range" />
+            <input id="slBakeAo" type="range" min="0" max="1" step="0.02" value="0.42" class="studio-range" />
 
             <div class="slider-row">
               <span>Indirect Bounce Warmth</span>
@@ -318,6 +321,8 @@
         </div>
       </aside>
 
+      <div id="leftDockResizer" class="dock-resizer" title="Drag horizontally to resize Left Panel • Double-click to reset"></div>
+
       <!-- CENTER VIEWPORT: INTERACTIVE CAD + 3D AAA ENGINE + STOREY VISUALIZER + NAV GIZMO -->
       <section class="viewport-stage" id="viewportStage">
         <canvas id="renderCanvas"></canvas>
@@ -329,7 +334,9 @@
             <button class="cad-pane-tab" data-cadtab="models">📦 Model Library</button>
             <button class="cad-pane-tab" data-cadtab="characters">🧑 Character Selector</button>
             <button class="cad-pane-tab" data-cadtab="camera">🎬 Camera Director</button>
+            <button class="cad-pane-tab" data-cadtab="spawns">📍 Player &amp; NPC Spawns</button>
             <button class="cad-pane-tab" data-cadtab="uv">🍞 UV &amp; Baking Room</button>
+            <button class="cad-pane-tab" data-cadtab="cloudnine">☁️ Cloud Nine</button>
           </div>
 
           <canvas id="blueprintCanvas"></canvas>
@@ -375,6 +382,7 @@
               <button class="wh-cat-btn" data-cadcat="Corporate">Corporate</button>
               <button class="wh-cat-btn" data-cadcat="Windows">Windows</button>
               <button class="wh-cat-btn" data-cadcat="Doors">Doors</button>
+              <button class="wh-cat-btn" data-cadcat="Rocks">Rocks</button>
               <button class="wh-cat-btn" data-cadcat="Imported">Imported</button>
             </div>
             <div id="cadModelStatus" class="wh-status">Drag any model into the 3D Viewport or Click to Place!</div>
@@ -516,7 +524,117 @@
             </div>
           </div>
 
-          <!-- 5TH TAB: THE BAKING ROOM — INTERACTIVE UV TEXTURE VIEWER & AUTOMATED UV EDITOR! -->
+          <!-- 5TH TAB: PLAYER SPAWN POINT & BACKGROUND NPC SPLINE PATHS -->
+          <div id="cadSpawnsPane" class="warehouse-pane cam-director-pane hidden">
+            <div class="camdir-scroll">
+              <!-- SECTION 1: PLAYER SPAWN POINT (WITH LIVE SELECTED 3RD-PERSON CHARACTER IN SCENE!) -->
+              <div class="camdir-section">
+                <div class="camdir-head">📍 PLAYER SPAWN POINT (LIVE 3RD-PERSON PREVIEW)</div>
+                <div id="spawnCoordsLabel" class="spawn-status-pill">
+                  Click "Place Spawn in 3D" to position your selected 3rd-person character live in the scene
+                </div>
+                <div class="camdir-btn-row">
+                  <button id="btnPlotPlayerSpawn" type="button" class="chip-btn accent-cyan">📍 Click-Place Spawn in 3D</button>
+                  <button id="btnTestPlayerSpawn" type="button" class="chip-btn accent-gold">🎮 Test in Game View</button>
+                  <button id="btnResetPlayerSpawn" type="button" class="chip-btn">↺ Reset</button>
+                </div>
+                <div class="slider-group" style="margin-top: 6px">
+                  <div class="slider-row">
+                    <span>Spawn Facing Direction</span>
+                    <span id="valSpawnYaw" class="slider-val">180°</span>
+                  </div>
+                  <input id="slSpawnYaw" type="range" min="0" max="360" step="5" value="180" class="studio-range" />
+                </div>
+                <div class="camdir-btn-row" style="margin-top: 4px">
+                  <button id="btnSpawnYawL" type="button" class="chip-btn">⟲ −45°</button>
+                  <button id="btnSpawnYawR" type="button" class="chip-btn">⟳ +45°</button>
+                  <label class="toggle-item" style="flex: 1; margin: 0">
+                    <span>Show Character in Editor</span>
+                    <input id="togShowSpawnPreview" type="checkbox" checked />
+                  </label>
+                </div>
+              </div>
+
+              <!-- SECTION 2: BACKGROUND NPC CHARACTERS & OPEN / CLOSED SPLINE PATHS -->
+              <div class="camdir-section">
+                <div class="camdir-head">🚶 BACKGROUND CHARACTERS &amp; SPLINE LOOPS</div>
+                <div class="slider-row">
+                  <span>Background Character</span>
+                  <select id="selNpcCharacter" class="mini-select" style="width: 175px">
+                    <option value="carla_01" selected>👩 Carla — Executive Archviz</option>
+                    <option value="man_01">🧑 Alex — Casual Archviz</option>
+                  </select>
+                </div>
+                <div class="slider-row" style="margin-top: 4px">
+                  <span>Predefined Spline Path</span>
+                  <select id="selNpcPreset" class="mini-select" style="width: 175px">
+                    <option value="patio_pool_loop">🔄 Patio &amp; Pool Promenade (Closed)</option>
+                    <option value="interior_greatroom_loop">🏠 Interior Great Room Stroll (Closed)</option>
+                    <option value="front_garden_open">↔ Front Garden Walk (Open Path)</option>
+                    <option value="estate_perimeter_loop">🚶 Estate Perimeter Patrol (Closed)</option>
+                  </select>
+                </div>
+                <div class="slider-row" style="margin-top: 4px">
+                  <span>Spline Loop Mode</span>
+                  <select id="selNpcLoopMode" class="mini-select" style="width: 175px">
+                    <option value="closed" selected>🔄 Closed Loop (Continuous)</option>
+                    <option value="open">↔ Open Path (Ping-Pong)</option>
+                  </select>
+                </div>
+                <div class="slider-row" style="margin-top: 4px">
+                  <span>Idle Stop Waypoint</span>
+                  <select id="selNpcIdleWp" class="mini-select" style="width: 175px">
+                    <option value="1" selected>⭐ Waypoint #2 (Mid-Path Stop)</option>
+                    <option value="0">⭐ Waypoint #1 (Start Stop)</option>
+                    <option value="2">⭐ Waypoint #3</option>
+                    <option value="3">⭐ Waypoint #4</option>
+                    <option value="-1">None (Continuous Walk)</option>
+                  </select>
+                </div>
+                <div class="slider-group" style="margin-top: 4px">
+                  <div class="slider-row">
+                    <span>Idle Pause Duration</span>
+                    <span id="valNpcIdleDur" class="slider-val">4.0 s</span>
+                  </div>
+                  <input id="slNpcIdleDur" type="range" min="0" max="15" step="0.5" value="4.0" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>NPC Walk Speed</span>
+                    <span id="valNpcSpeed" class="slider-val">1.35 m/s</span>
+                  </div>
+                  <input id="slNpcSpeed" type="range" min="0.6" max="2.2" step="0.05" value="1.35" class="studio-range" />
+                </div>
+
+                <div class="camdir-btn-row" style="margin-top: 6px">
+                  <button id="btnAddPresetNpc" type="button" class="btn-primary-blue" style="flex: 1">+ Spawn Preset NPC</button>
+                </div>
+
+                <div class="camdir-btn-row" style="margin-top: 5px">
+                  <button id="btnPlotCustomNpc" type="button" class="chip-btn accent-cyan">📍 Click-Plot Custom Spline</button>
+                  <button id="btnFinishCustomNpc" type="button" class="chip-btn accent-gold hidden">✓ Spawn on Plotted Path</button>
+                  <button id="btnClearDraftNpc" type="button" class="chip-btn hidden">✕ Clear</button>
+                </div>
+                <div id="npcDraftHint" class="camdir-empty hidden" style="margin-top: 4px">
+                  Click points in 3D to plot custom NPC spline waypoints...
+                </div>
+
+                <div class="camdir-btn-row" style="margin-top: 6px">
+                  <button id="btnToggleNpcsPlay" type="button" class="chip-btn active">⏸ Pause NPCs</button>
+                  <label class="toggle-item" style="flex: 1; margin: 0">
+                    <span>Show Spline Guides</span>
+                    <input id="togShowNpcGuides" type="checkbox" checked />
+                  </label>
+                  <button id="btnClearAllNpcs" type="button" class="chip-btn">🗑 Clear</button>
+                </div>
+
+                <div id="activeNpcList" class="camdir-list" style="margin-top: 6px">
+                  <div class="camdir-empty">No background characters yet — pick a Predefined Spline Path or click-plot a custom Open/Closed loop!</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 6TH TAB: THE BAKING ROOM — INTERACTIVE UV TEXTURE VIEWER & AUTOMATED UV EDITOR! -->
           <div id="cadUvEditorPane" class="warehouse-pane uv-editor-pane hidden">
             <div class="uv-toolbar">
               <div class="uv-tb-group">
@@ -545,6 +663,184 @@
             </div>
             <div id="uvDiagBar" class="uv-diag-bar">
               Click any wall, floor, or 3D model in the 3D Viewport on the right to inspect &amp; edit its UVs live • Wheel: Zoom • Drag: Pan
+            </div>
+          </div>
+
+          <!-- 7TH TAB: CLOUD NINE — MASTER ENVIRONMENT, UE5 VOLUMETRIC SKY, AAA WEATHER & POST-PROCESSING STUDIO -->
+          <div id="cadCloudNinePane" class="warehouse-pane cam-director-pane hidden">
+            <div class="camdir-scroll">
+              <div class="camdir-section">
+                <div class="camdir-head" style="display:flex;justify-content:space-between;align-items:center">
+                  <span>☁️ SKY VISIBILITY MODE (HDRI LIGHTING ALWAYS ACTIVE)</span>
+                  <button id="btnReplayCloudNineSplash" type="button" class="chip-btn" style="padding:2px 7px;font-size:10px">☁️ Splash</button>
+                </div>
+                <div class="c9-pill-grid three-col">
+                  <button type="button" class="c9-sky-pill" data-skyvis="hdri_only" title="Show 2K HDRI Skybox only (Cloud Nine clouds hidden)">🌅 HDRI Only</button>
+                  <button type="button" class="c9-sky-pill" data-skyvis="cloud_nine_only" title="Show UE5 Rayleigh/Mie Atmospheric Sky + Volumetric Cumulus &amp; Cirrus (HDRI IBL lighting stays 100% active!)">☁️ Cloud Nine Only</button>
+                  <button type="button" class="c9-sky-pill active" data-skyvis="both" title="Composite Cloud Nine Volumetric Clouds over the active 2K HDRI Skybox">✨ Both Together</button>
+                </div>
+                <div style="font-size:10.5px;color:#94a3b8;margin-top:5px;line-height:1.35">
+                  HDRI physically-based IBL lighting &amp; reflections remain <strong>100% active</strong> across all 3 modes.
+                </div>
+              </div>
+
+              <div class="camdir-section">
+                <div class="camdir-head">🌅 UE5 MASTER ATMOSPHERE &amp; DAY / NIGHT PRESETS</div>
+                <div class="c9-preset-grid">
+                  <button type="button" class="c9-preset-btn active" data-c9preset="ue5_cumulus">☁️ UE5 Midday Cumulus</button>
+                  <button type="button" class="c9-preset-btn" data-c9preset="dawn_mist">🌫 Dawn Golden Mist</button>
+                  <button type="button" class="c9-preset-btn" data-c9preset="golden_sunset">🌇 Golden Hour Sunset</button>
+                  <button type="button" class="c9-preset-btn" data-c9preset="blue_twilight">🌆 Blue Hour Twilight</button>
+                  <button type="button" class="c9-preset-btn" data-c9preset="starry_night">🌌 Starry Moonlit Night</button>
+                  <button type="button" class="c9-preset-btn" data-c9preset="highveld_storm">⛈ Highveld Storm</button>
+                </div>
+                <div class="slider-group" style="margin-top:7px">
+                  <div class="slider-row">
+                    <span>Walkthrough Time of Day</span>
+                    <span id="valC9Time" class="slider-val">14:30</span>
+                  </div>
+                  <input id="slC9Time" type="range" min="0" max="24" step="0.1" value="14.5" class="studio-range" />
+                </div>
+                <div class="camdir-btn-row" style="margin-top:5px">
+                  <label class="toggle-item" style="flex:1;margin:0">
+                    <span>Live Day / Night Cycle (Walkthrough)</span>
+                    <input id="togC9DayNightCycle" type="checkbox" />
+                  </label>
+                </div>
+                <div class="slider-group" style="margin-top:4px">
+                  <div class="slider-row">
+                    <span>Day / Night Cycle Speed</span>
+                    <span id="valC9CycleSpeed" class="slider-val">2.0 hr/min</span>
+                  </div>
+                  <input id="slC9CycleSpeed" type="range" min="0.5" max="12" step="0.5" value="2.0" class="studio-range" />
+                </div>
+              </div>
+
+              <div class="camdir-section">
+                <div class="camdir-head">🌤 UE5 VOLUMETRIC CUMULUS &amp; CIRRUS CLOUDS</div>
+                <div class="slider-group">
+                  <div class="slider-row">
+                    <span>Cumulus Coverage</span>
+                    <span id="valC9Cov" class="slider-val">48%</span>
+                  </div>
+                  <input id="slC9Cov" type="range" min="0" max="1" step="0.02" value="0.48" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Cloud Sculpt Density</span>
+                    <span id="valC9Dens" class="slider-val">1.22</span>
+                  </div>
+                  <input id="slC9Dens" type="range" min="0.2" max="2.2" step="0.04" value="1.22" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>High-Altitude Cirrus Wisps</span>
+                    <span id="valC9Cirrus" class="slider-val">52%</span>
+                  </div>
+                  <input id="slC9Cirrus" type="range" min="0" max="1" step="0.02" value="0.52" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Cloud Altitude</span>
+                    <span id="valC9Alt" class="slider-val">1.00×</span>
+                  </div>
+                  <input id="slC9Alt" type="range" min="0.5" max="2.0" step="0.05" value="1.0" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Wind Drift Speed</span>
+                    <span id="valC9Speed" class="slider-val">1.45×</span>
+                  </div>
+                  <input id="slC9Speed" type="range" min="0" max="5" step="0.05" value="1.45" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Mie Silver-Lining Scatter</span>
+                    <span id="valC9Scatter" class="slider-val">1.25</span>
+                  </div>
+                  <input id="slC9Scatter" type="range" min="0" max="2.2" step="0.05" value="1.25" class="studio-range" />
+                </div>
+              </div>
+
+              <div class="camdir-section">
+                <div class="camdir-head">⛈ NEXT-GEN AAA WEATHER &amp; ATMOSPHERIC FOG</div>
+                <div class="c9-pill-grid five-col">
+                  <button type="button" class="c9-weather-pill active" data-weather="clear">☀ Clear</button>
+                  <button type="button" class="c9-weather-pill" data-weather="drizzle">🌦 Drizzle</button>
+                  <button type="button" class="c9-weather-pill" data-weather="thunderstorm">⛈ Storm</button>
+                  <button type="button" class="c9-weather-pill" data-weather="mist">🌫 Mist</button>
+                  <button type="button" class="c9-weather-pill" data-weather="snow">❄ Snow</button>
+                </div>
+                <div class="slider-group" style="margin-top:6px">
+                  <div class="slider-row">
+                    <span>Weather Intensity</span>
+                    <span id="valC9WeatherInt" class="slider-val">72%</span>
+                  </div>
+                  <input id="slC9WeatherInt" type="range" min="0.1" max="1" step="0.05" value="0.72" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Atmospheric Haze / Fog Density</span>
+                    <span id="valC9Fog" class="slider-val">0%</span>
+                  </div>
+                  <input id="slC9Fog" type="range" min="0" max="0.038" step="0.001" value="0" class="studio-range" />
+                </div>
+              </div>
+
+              <div class="camdir-section">
+                <div class="camdir-head">🎞 MASTER TRIPLE-AAA POST-PROCESSING &amp; OPTIMIZATION</div>
+                <div class="slider-row" style="margin-bottom:6px">
+                  <span>GPU Optimization Tier</span>
+                  <select id="selC9OptTier" class="mini-select" style="width:168px">
+                    <option value="ultra">Ultra AAA (4× MSAA)</option>
+                    <option value="balanced" selected>Balanced AAA (2× MSAA)</option>
+                    <option value="fast">Online Fast (FXAA Only)</option>
+                  </select>
+                </div>
+                <div class="slider-group">
+                  <div class="slider-row">
+                    <span>ACES Filmic Exposure</span>
+                    <span id="valC9Exp" class="slider-val">1.08 EV</span>
+                  </div>
+                  <input id="slC9Exp" type="range" min="0.5" max="1.9" step="0.02" value="1.08" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Filmic Contrast</span>
+                    <span id="valC9Contrast" class="slider-val">1.16</span>
+                  </div>
+                  <input id="slC9Contrast" type="range" min="0.85" max="1.6" step="0.02" value="1.16" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>HDR Bloom Intensity</span>
+                    <span id="valC9Bloom" class="slider-val">0.08</span>
+                  </div>
+                  <input id="slC9Bloom" type="range" min="0" max="0.55" step="0.01" value="0.08" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>UE5 Sharpen / Clarity</span>
+                    <span id="valC9Sharpen" class="slider-val">0.26</span>
+                  </div>
+                  <input id="slC9Sharpen" type="range" min="0" max="0.7" step="0.02" value="0.26" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Lens Chromatic Aberration</span>
+                    <span id="valC9Chroma" class="slider-val">1.4</span>
+                  </div>
+                  <input id="slC9Chroma" type="range" min="0" max="12" step="0.2" value="1.4" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Cinema Vignette</span>
+                    <span id="valC9Vignette" class="slider-val">0.55</span>
+                  </div>
+                  <input id="slC9Vignette" type="range" min="0" max="2.5" step="0.05" value="0.55" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Color Saturation</span>
+                    <span id="valC9Sat" class="slider-val">+4</span>
+                  </div>
+                  <input id="slC9Sat" type="range" min="-40" max="45" step="1" value="4" class="studio-range" />
+
+                  <div class="slider-row">
+                    <span>Color Grade (Cool ↔ Warm)</span>
+                    <span id="valC9Warmth" class="slider-val">0</span>
+                  </div>
+                  <input id="slC9Warmth" type="range" min="-35" max="35" step="1" value="0" class="studio-range" />
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -776,6 +1072,17 @@
           </div>
         </div>
 
+        <!-- CLOUD NINE — TRANSPARENT ALPHA CUTOUT SPLASH OVERLAY -->
+        <div id="cloudNineSplash" class="baking-splash-overlay hidden" role="dialog" aria-label="Cloud Nine Master Environment Studio">
+          <div class="baking-splash-stage">
+            <img src="/assets/logos/cloud_nine_alpha_01.png" alt="Cloud Nine — 3D App Render Studio" class="baking-splash-logo" />
+            <div class="baking-splash-cta">
+              <button id="btnEnterCloudNine" type="button" class="baking-enter-btn cloudnine-enter-btn">☁️ Enter Cloud Nine Studio →</button>
+              <div class="baking-splash-sub">UE5 Volumetric Cumulus &amp; Cirrus • Next-Gen Weather • Day/Night Cycle • Triple-AAA Post-Processing</div>
+            </div>
+          </div>
+        </div>
+
         <!-- THE BAKING ROOM — TRANSPARENT ALPHA CUTOUT SPLASH OVERLAY -->
         <div id="bakingRoomSplash" class="baking-splash-overlay hidden" role="dialog" aria-label="The Baking Room">
           <div class="baking-splash-stage">
@@ -814,8 +1121,10 @@
         </div>
       </section>
 
+      <div id="rightDockResizer" class="dock-resizer" title="Drag horizontally to resize Right Panel • Double-click to reset"></div>
+
       <!-- RIGHT STUDIO DOCK: MATERIAL/IES INSPECTOR + RAYTRACING/GI + SHADOWS + WIND + HDRI -->
-      <aside class="right-dock">
+      <aside class="right-dock" id="rightDock">
         <!-- DYNAMIC SELECTED OBJECT MATERIAL & TEXTURE INSPECTOR -->
         <div id="selectedMaterialInspector" class="inspector-card hidden">
           <div class="section-heading" style="color: #7dd3fc">

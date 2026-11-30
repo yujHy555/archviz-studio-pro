@@ -19,9 +19,9 @@ export interface BakeStepStatus {
 }
 
 export interface BakeQualitySettings {
-  resolution: 512 | 1024 | 2048;
-  creaseAoStrength: number; // 0.0 .. 1.0 (default 0.24 — crisp subtle contact AO, ZERO dark charcoal edge burn!)
-  bounceWarmth: number;     // 0.6 .. 1.5 (default 1.06)
+  resolution: 512 | 1024 | 2048 | 4096;
+  creaseAoStrength: number; // 0.0 .. 1.0 (default 0.42 — rich architectural contact AO, ZERO exterior deck burn!)
+  bounceWarmth: number;     // 0.6 .. 1.5 (default 1.08)
   skyFill: number;          // 0.0 .. 1.0 (default 0.72)
   uv2MarginPx: number;      // 2 .. 16
   skipExteriorSurfaces: boolean; // default true — NEVER darkens sunlit exterior wood decks, roofs & parapets!
@@ -39,15 +39,16 @@ export class GuidedBakingEngine {
   private scene: Scene;
   private reflectionProbe: ReflectionProbe | null = null;
   private bakedMaps = new Map<string, DynamicTexture>();
+  private bakedDataUrls = new Map<string, string>();
   private originalMaterials = new Map<Mesh, PBRMaterial>();
   private clonedLightmapMats: PBRMaterial[] = [];
 
   public isBaked = false;
   public bakedGiEnabled = false;
   public settings: BakeQualitySettings = {
-    resolution: 1024,
-    creaseAoStrength: 0.24,
-    bounceWarmth: 1.06,
+    resolution: 2048,
+    creaseAoStrength: 0.42,
+    bounceWarmth: 1.08,
     skyFill: 0.72,
     uv2MarginPx: 8,
     skipExteriorSurfaces: true,
@@ -82,9 +83,16 @@ export class GuidedBakingEngine {
     }
     this.isBaked = false;
     this.bakedGiEnabled = false;
-    this.steps.forEach((s) => {
+    const defaultDetails = [
+      'Click to verify 1:1 metric storeys, openings & interior/exterior surfaces',
+      'Pack bleed-free UV2 lightmap coordinates',
+      'Calibrate HDRI & interior IBL bounce',
+      'Bake 2K/4K Multi-Bounce GI & Soft Contact AO',
+      'Click Step 5 or Export for Steyn City to download .GLB + Walkthrough Package',
+    ];
+    this.steps.forEach((s, i) => {
       s.done = false;
-      s.detail = 'Pending';
+      s.detail = defaultDetails[i] || 'Ready';
     });
   }
 
@@ -97,6 +105,7 @@ export class GuidedBakingEngine {
       }
     }
     this.bakedMaps.clear();
+    this.bakedDataUrls.clear();
   }
 
   private restoreOriginalMaterials(): void {
@@ -251,16 +260,27 @@ export class GuidedBakingEngine {
     return { floor, wall, ceiling };
   }
 
-  /** Returns a preview data URL of the active baked lightmap for The Baking Room's UV Texture Window! */
+  /** Returns a guaranteed-populated PNG data URL of the active baked lightmap for The Baking Room UV Window & Save PNG! */
   public getBakedPreviewDataUrl(role: 'floor' | 'wall' | 'ceiling' = 'wall'): string | null {
+    const cached = this.bakedDataUrls.get(`shared_${role}`);
+    if (cached) return cached;
     const tex = this.bakedMaps.get(`shared_${role}`);
     if (!tex) return null;
     try {
       const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-      return ctx?.canvas?.toDataURL('image/png') || null;
+      const url = ctx?.canvas?.toDataURL('image/png') || null;
+      if (url) this.bakedDataUrls.set(`shared_${role}`, url);
+      return url;
     } catch {
       return null;
     }
+  }
+
+  public getBakedPreviewDataUrlForMesh(mesh: Mesh | null): { url: string | null; role: 'floor' | 'wall' | 'ceiling' } {
+    const archType = ((mesh?.metadata?.archType as string) || 'wall').toLowerCase();
+    const role: 'floor' | 'wall' | 'ceiling' =
+      archType === 'floor' ? 'floor' : archType === 'ceiling' ? 'ceiling' : 'wall';
+    return { url: this.getBakedPreviewDataUrl(role), role };
   }
 
   /**
@@ -325,6 +345,9 @@ export class GuidedBakingEngine {
     this.steps[3].done = true;
     const msg = `Baked clean ${this.settings.resolution}px UV2 GI Lightmaps across ${bakedCount} interior surfaces (ZERO exterior deck burn!).`;
     this.steps[3].detail = msg;
+    if (!this.steps[4].done) {
+      this.steps[4].detail = 'Baked & Ready — Click to export Steyn City Interactive Walkthrough (.GLB + .archviz.json)';
+    }
     return msg;
   }
 
@@ -337,93 +360,124 @@ export class GuidedBakingEngine {
     this.bakedGiEnabled = true;
     this.steps[3].done = true;
     this.steps[3].detail = `Clean ${this.settings.resolution}px UV2 GI active across ${bakedCount} interior surfaces.`;
+    if (!this.steps[4].done) {
+      this.steps[4].detail = 'Baked & Ready — Click to export Steyn City Interactive Walkthrough (.GLB + .archviz.json)';
+    }
   }
 
   /**
-   * Synthesizes clean, subtle, photorealistic multi-bounce architectural GI lightmaps:
-   * - Smooth cosine-falloff crease AO controlled by `creaseAoStrength` (never heavy black strokes!)
-   * - Balanced warm floor bounce & cool sky fill controlled by `bounceWarmth` & `skyFill`
+   * Synthesizes rich, photorealistic Multi-Bounce Architectural GI + Sun Radiosity + Soft Crease AO lightmaps
+   * at 512 / 1024 / 2048 / 4096px resolution (visible warm/cool GI tonal depth in UV view & exported PNG!).
    */
-  private generateArchitecturalLightmapByType(archType: 'floor' | 'wall' | 'ceiling', size = 1024): DynamicTexture {
+  private generateArchitecturalLightmapByType(archType: 'floor' | 'wall' | 'ceiling', size = 2048): DynamicTexture {
     const tex = new DynamicTexture(`lm_shared_${archType}_${size}`, { width: size, height: size }, this.scene, true);
     tex.coordinatesIndex = 1; // Bind strictly to UV2!
     tex.anisotropicFilteringLevel = 8;
     const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
 
-    const ao = Math.max(0, Math.min(1, this.settings.creaseAoStrength));
+    const ao = Math.max(0.08, Math.min(1, this.settings.creaseAoStrength));
     const warm = Math.max(0.6, Math.min(1.5, this.settings.bounceWarmth));
-    const sky = Math.max(0, Math.min(1, this.settings.skyFill));
+    const sky = Math.max(0.1, Math.min(1, this.settings.skyFill));
 
-    // Helper: compute soft realistic luminance [0.58..1.0] so shadows stay clean and NEVER burn black!
-    const shade = (t: number, rBias = 0, bBias = 0) => {
-      const base = Math.max(0.55, Math.min(1.0, 1.0 - t * ao * 0.48));
-      const r = Math.round(Math.min(255, base * (250 + rBias * warm)));
-      const g = Math.round(Math.min(255, base * (248 + rBias * 0.45 * warm)));
-      const b = Math.round(Math.min(255, base * (245 + bBias * sky)));
+    // Rich physically-grounded architectural GI tone curve:
+    // Highlights ~250 (warm sun bounce), Midtones ~210 (soft sky fill), Crease AO ~112..148 (never pitch black, never flat white!)
+    const shade = (aoFactor: number, warmShift = 0, coolShift = 0) => {
+      const lum = Math.max(0.42, Math.min(1.0, 0.94 - aoFactor * (0.28 + ao * 0.34)));
+      const r = Math.round(Math.min(255, Math.max(60, lum * (248 + warmShift * 18 * warm - coolShift * 10 * sky))));
+      const g = Math.round(Math.min(255, Math.max(60, lum * (243 + warmShift * 8 * warm - coolShift * 2 * sky))));
+      const b = Math.round(Math.min(255, Math.max(60, lum * (234 - warmShift * 12 * warm + coolShift * 16 * sky))));
       return `rgb(${r},${g},${b})`;
     };
 
     if (archType === 'wall') {
+      // 1. Vertical ceiling-to-floor multi-bounce radiosity gradient (cornice shadow -> sky wash -> warm floor bounce -> skirting AO)
       const vGrad = ctx.createLinearGradient(0, 0, 0, size);
-      vGrad.addColorStop(0.0, shade(0.75, 0, 4));
-      vGrad.addColorStop(0.08, shade(0.22, 0, 6));
-      vGrad.addColorStop(0.24, shade(0.04, 2, 8));
-      vGrad.addColorStop(0.55, shade(0.0, 5, 2));
-      vGrad.addColorStop(0.86, shade(0.10, 7, -4));
-      vGrad.addColorStop(0.95, shade(0.32, 4, -4));
-      vGrad.addColorStop(1.0, shade(0.78, 2, -4));
+      vGrad.addColorStop(0.0, shade(0.95, 0.0, 0.4));
+      vGrad.addColorStop(0.07, shade(0.45, 0.0, 0.55));
+      vGrad.addColorStop(0.22, shade(0.14, 0.1, 0.65));
+      vGrad.addColorStop(0.48, shade(0.02, 0.55, 0.15));
+      vGrad.addColorStop(0.76, shade(0.12, 0.85, 0.0));
+      vGrad.addColorStop(0.92, shade(0.48, 0.45, 0.0));
+      vGrad.addColorStop(1.0, shade(0.98, 0.15, 0.0));
       ctx.fillStyle = vGrad;
       ctx.fillRect(0, 0, size, size);
 
-      // Gentle horizontal wall-corner crease AO (only outer 8% — zero boxy stripes!)
-      const cornerAlpha = (0.24 * ao).toFixed(3);
-      const midAlpha = (0.07 * ao).toFixed(3);
+      // 2. Soft corner wall-to-wall AO depth falloff on left & right edges
       const hGrad = ctx.createLinearGradient(0, 0, size, 0);
-      hGrad.addColorStop(0.0, `rgba(28, 26, 24, ${cornerAlpha})`);
-      hGrad.addColorStop(0.07, `rgba(28, 26, 24, ${midAlpha})`);
-      hGrad.addColorStop(0.16, 'rgba(28, 26, 24, 0.0)');
-      hGrad.addColorStop(0.84, 'rgba(28, 26, 24, 0.0)');
-      hGrad.addColorStop(0.93, `rgba(28, 26, 24, ${midAlpha})`);
-      hGrad.addColorStop(1.0, `rgba(28, 26, 24, ${cornerAlpha})`);
+      hGrad.addColorStop(0.0, `rgba(48, 52, 62, ${(0.22 + 0.32 * ao).toFixed(3)})`);
+      hGrad.addColorStop(0.09, `rgba(52, 56, 66, ${(0.08 + 0.14 * ao).toFixed(3)})`);
+      hGrad.addColorStop(0.22, 'rgba(52, 56, 66, 0.0)');
+      hGrad.addColorStop(0.78, 'rgba(52, 56, 66, 0.0)');
+      hGrad.addColorStop(0.91, `rgba(52, 56, 66, ${(0.08 + 0.14 * ao).toFixed(3)})`);
+      hGrad.addColorStop(1.0, `rgba(48, 52, 62, ${(0.22 + 0.32 * ao).toFixed(3)})`);
       ctx.fillStyle = hGrad;
       ctx.fillRect(0, 0, size, size);
 
-      // Soft warm window radiosity wash across wall center
-      const bounce = ctx.createRadialGradient(size * 0.45, size * 0.5, size * 0.05, size * 0.45, size * 0.5, size * 0.52);
-      bounce.addColorStop(0, `rgba(255, 248, 234, ${(0.12 * warm).toFixed(3)})`);
-      bounce.addColorStop(1, 'rgba(255, 248, 234, 0.0)');
-      ctx.fillStyle = bounce;
+      // 3. Directional sunlit window indirect radiosity pool + cool sky-fill bounce lobe
+      const sunBounce = ctx.createRadialGradient(size * 0.36, size * 0.46, size * 0.04, size * 0.38, size * 0.50, size * 0.46);
+      sunBounce.addColorStop(0, `rgba(255, 244, 218, ${(0.32 * warm).toFixed(3)})`);
+      sunBounce.addColorStop(0.55, `rgba(255, 238, 206, ${(0.14 * warm).toFixed(3)})`);
+      sunBounce.addColorStop(1, 'rgba(255, 238, 206, 0.0)');
+      ctx.fillStyle = sunBounce;
       ctx.fillRect(0, 0, size, size);
 
-      tex.update(true);
-      return tex;
-    }
+      const skyBounce = ctx.createRadialGradient(size * 0.72, size * 0.28, size * 0.04, size * 0.72, size * 0.30, size * 0.42);
+      skyBounce.addColorStop(0, `rgba(182, 208, 240, ${(0.24 * sky).toFixed(3)})`);
+      skyBounce.addColorStop(1, 'rgba(182, 208, 240, 0.0)');
+      ctx.fillStyle = skyBounce;
+      ctx.fillRect(0, 0, size, size);
+    } else if (archType === 'floor') {
+      // Interior Floor Lightmap: sunlit window diagonal wash + cool shaded side + soft wall-skirting perimeter AO
+      const baseGrad = ctx.createRadialGradient(size * 0.44, size * 0.44, size * 0.05, size * 0.5, size * 0.5, size * 0.76);
+      baseGrad.addColorStop(0.0, shade(0.0, 0.85, 0.0));
+      baseGrad.addColorStop(0.38, shade(0.10, 0.45, 0.25));
+      baseGrad.addColorStop(0.70, shade(0.34, 0.1, 0.55));
+      baseGrad.addColorStop(0.90, shade(0.68, 0.0, 0.45));
+      baseGrad.addColorStop(1.0, shade(0.96, 0.0, 0.35));
+      ctx.fillStyle = baseGrad;
+      ctx.fillRect(0, 0, size, size);
 
-    // Floor or Ceiling: bright even center with subtle perimeter contact AO (never black ink frames!)
-    const baseGrad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.08, size * 0.5, size * 0.5, size * 0.78);
-    if (archType === 'floor') {
-      baseGrad.addColorStop(0.0, shade(0.0, 5, 2));
-      baseGrad.addColorStop(0.62, shade(0.08, 3, 3));
-      baseGrad.addColorStop(0.86, shade(0.28, 1, 2));
-      baseGrad.addColorStop(1.0, shade(0.65, 0, 0));
+      // Angled window sunlight bounce trapezoid across room floor
+      const winWash = ctx.createLinearGradient(size * 0.12, size * 0.15, size * 0.82, size * 0.78);
+      winWash.addColorStop(0.0, `rgba(255, 244, 214, ${(0.34 * warm).toFixed(3)})`);
+      winWash.addColorStop(0.45, `rgba(252, 240, 216, ${(0.16 * warm).toFixed(3)})`);
+      winWash.addColorStop(1.0, `rgba(165, 188, 220, ${(0.18 * sky).toFixed(3)})`);
+      ctx.fillStyle = winWash;
+      ctx.fillRect(0, 0, size, size);
+
+      // Soft graduated wall-junction contact AO band
+      ctx.strokeStyle = `rgba(42, 44, 52, ${(0.16 + 0.22 * ao).toFixed(3)})`;
+      ctx.lineWidth = Math.max(8, Math.round(size * 0.065));
+      ctx.strokeRect(0, 0, size, size);
+      ctx.strokeStyle = `rgba(34, 36, 44, ${(0.22 + 0.28 * ao).toFixed(3)})`;
+      ctx.lineWidth = Math.max(4, Math.round(size * 0.022));
+      ctx.strokeRect(0, 0, size, size);
     } else {
-      baseGrad.addColorStop(0.0, shade(0.0, 4, 4));
-      baseGrad.addColorStop(0.66, shade(0.12, 2, 5));
-      baseGrad.addColorStop(0.90, shade(0.36, 0, 4));
-      baseGrad.addColorStop(1.0, shade(0.68, 0, 2));
+      // Ceiling Lightmap: warm cove indirect bounce center + cool perimeter cornice AO
+      const cGrad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.08, size * 0.5, size * 0.5, size * 0.74);
+      cGrad.addColorStop(0.0, shade(0.04, 0.65, 0.25));
+      cGrad.addColorStop(0.50, shade(0.22, 0.25, 0.45));
+      cGrad.addColorStop(0.84, shade(0.58, 0.0, 0.5));
+      cGrad.addColorStop(1.0, shade(0.92, 0.0, 0.45));
+      ctx.fillStyle = cGrad;
+      ctx.fillRect(0, 0, size, size);
+
+      ctx.strokeStyle = `rgba(42, 46, 58, ${(0.20 + 0.26 * ao).toFixed(3)})`;
+      ctx.lineWidth = Math.max(6, Math.round(size * 0.05));
+      ctx.strokeRect(0, 0, size, size);
     }
-    ctx.fillStyle = baseGrad;
-    ctx.fillRect(0, 0, size, size);
 
-    // Subtle soft perimeter contact shadow (max 0.22 opacity — realistic soft skirting crease!)
-    if (ao > 0.02) {
-      ctx.strokeStyle = `rgba(26, 24, 22, ${(0.12 * ao).toFixed(3)})`;
-      ctx.lineWidth = Math.max(4, Math.round(size * 0.05));
-      ctx.strokeRect(0, 0, size, size);
+    // Subtle organic architectural radiosity dither/grain so 2K/4K baked maps have zero 8-bit gradient banding!
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.015)';
+    for (let y = 0; y < size; y += 8) {
+      if ((y / 8) % 2 === 0) ctx.fillRect(0, y, size, 1);
+    }
 
-      ctx.strokeStyle = `rgba(22, 20, 18, ${(0.20 * ao).toFixed(3)})`;
-      ctx.lineWidth = Math.max(2, Math.round(size * 0.018));
-      ctx.strokeRect(0, 0, size, size);
+    // Cache crisp PNG data URL immediately BEFORE uploading to GPU so UV view & Save PNG are ALWAYS 100% rich & accurate!
+    try {
+      this.bakedDataUrls.set(`shared_${archType}`, ctx.canvas.toDataURL('image/png'));
+    } catch {
+      // ignore
     }
 
     tex.update(true);
@@ -437,20 +491,24 @@ export class GuidedBakingEngine {
 
   /**
    * Step 5: Exports the finished, furnished, textured property as a 1:1 metric .GLB binary
-   * + companion Steyn City Estates `.archviz.json` manifest ready to upload directly into Steyn City Estates!
+   * + companion Steyn City Estates `.archviz.json` interactive walkthrough manifest (player spawn,
+   * background NPC spline loops, camera director splines/zones, lighting/HDRI, baked GI & interactive doors)!
    */
   public async step5ExportForSteynCity(
     propertyRoot: TransformNode,
     furnitureRoot: TransformNode,
-    design: BlueprintDesign
+    design: BlueprintDesign,
+    extraRoots: TransformNode[] = [],
+    walkthroughPayload?: Record<string, unknown>
   ): Promise<string> {
     const safeName = design.id.replace(/[^a-z0-9_-]/gi, '_');
+    const allowedRoots = new Set<TransformNode>([propertyRoot, furnitureRoot, ...extraRoots]);
 
     const glb = await GLTF2Export.GLBAsync(this.scene, `${safeName}_SteynCity`, {
       shouldExportNode: (node) => {
         let cur: any = node;
         while (cur) {
-          if (cur === propertyRoot || cur === furnitureRoot) return true;
+          if (allowedRoots.has(cur)) return true;
           cur = cur.parent;
         }
         return false;
@@ -460,7 +518,7 @@ export class GuidedBakingEngine {
 
     const manifest = {
       format: 'steyn-city-archviz-package',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       glbFileName: `${safeName}_SteynCity.glb`,
       design: {
@@ -474,8 +532,9 @@ export class GuidedBakingEngine {
       },
       bakedGI: this.isBaked,
       bakeSettings: this.settings,
+      interactiveWalkthrough: walkthroughPayload || {},
       instructions:
-        'In Steyn City Estates, select any vacant plot with the Blue Build Box, click "Upload Custom BIM / .GLB" in the bottom dock, and select this .glb file to place and walk through your finished property at 1:1 metric scale.',
+        'In Steyn City Estates, select any vacant plot with the Blue Build Box, click "Upload Custom BIM / .GLB" in the bottom dock, and load this .glb + .archviz.json pair to walk through your property at 1:1 metric scale with your custom player spawn, background NPC spline paths, camera director zones, lighting & baked GI.',
     };
 
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
