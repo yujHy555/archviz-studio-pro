@@ -48,6 +48,8 @@ export interface BlueprintDesign {
   hasPool: boolean;
   hasGarage?: boolean;
   isEmptyPlot?: boolean;
+  plotWidthM?: number;
+  plotDepthM?: number;
   plotGroundMaterial?: string;
   showPlotBoundary?: boolean;
   rooms: RoomSpec[];

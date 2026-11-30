@@ -33,7 +33,7 @@ import {
   createEmptyPlotBlueprint,
 } from './blueprint/BlueprintSchema';
 import { BlueprintGenerator, GeneratedArchResult } from './blueprint/BlueprintGenerator';
-import { parseDxfFloorplan } from './blueprint/CadSketchupImporter';
+import { parseCadFloorplanFile } from './blueprint/CadSketchupImporter';
 import { AssetMaterialManager, PlacedFurnitureItem } from './library/AssetMaterialManager';
 import { HdriSunRig, LightingPresetId, GiMethodId, ViewportShadingMode, CinemaLookId } from './lighting/HdriSunRig';
 import { IesLightSystem, IES_LIGHT_LIBRARY, PlacedIesLight } from './lighting/IesLightSystem';
@@ -5073,17 +5073,35 @@ class ArchvizStudioProApp {
       this.toast(this.explodedStoreys ? 'Exploded Multi-Storey Axonometric View ON' : 'Exploded View OFF');
     });
 
-    // CAD DXF & Custom SketchUp/Chocofur
+    // CAD .DXF & Native Binary .DWG Floorplan Import -> Pristine 1:1 Metric Triple-AAA 3D Shell (ZERO props!)
     const dxfInput = document.getElementById('dxfUploadInput') as HTMLInputElement;
     dxfInput.addEventListener('change', async () => {
       const f = dxfInput.files?.[0];
       if (!f) return;
       try {
-        const cadDesign = parseDxfFloorplan(await f.text(), f.name);
+        this.setScenePreloader(
+          25,
+          `Importing CAD Floorplan "${f.name}"`,
+          f.name.toLowerCase().endsWith('.dwg')
+            ? 'Decoding native AutoCAD .DWG vectors, doors, windows & plot size...'
+            : 'Parsing .DXF vectors, interactive doors, window fittings & plot size...'
+        );
+        const cadDesign = await parseCadFloorplanFile(f);
+        // stageFurniture = false -> strictly pristine architectural shell with PBR materials, interactive doors & window fittings!
         await this.loadBlueprint(cadDesign, false);
-        this.toast(`CAD Floorplan "${f.name}" extruded to 3D!`);
+        this.setSplitView(true, 40);
+        this.selectCadPaneTab('cad');
+        this.switchToOrbit();
+        const span = Math.max(cadDesign.widthM, cadDesign.depthM);
+        this.orbitCam.target.set(0, 1.8, 0);
+        this.orbitCam.radius = Math.max(18, span * 1.45);
+        this.orbitCam.beta = 1.12;
+        this.toast(
+          `📐 Imported "${f.name}" → ${cadDesign.widthM.toFixed(1)}m × ${cadDesign.depthM.toFixed(1)}m 3D Shell on ${cadDesign.plotWidthM}m × ${cadDesign.plotDepthM}m Plot (Doors & Windows Ready!)`
+        );
       } catch (err: any) {
-        this.toast(`CAD DXF Error: ${err?.message || 'Invalid ASCII DXF'}`);
+        this.hideScenePreloader();
+        this.toast(`CAD Import Error: ${err?.message || 'Could not parse DXF/DWG file'}`);
       }
       dxfInput.value = '';
     });

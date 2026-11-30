@@ -702,17 +702,46 @@ export class BlueprintGenerator {
       : null;
 
     // 1. STRICTLY STRATIFIED EXTERIOR LAYERS (ZERO GAPS & ZERO Z-FIGHTING!)
-    // Lush Emerald Garden Lawn 2K PBR Material (Diffuse + Normal + Roughness)
-    const siteW = design.widthM + 52;
-    const siteD = design.depthM + 52;
+    // Lush Emerald Garden Lawn 2K PBR Material sized to designated land parcel (plotWidthM × plotDepthM if set!)
+    const siteW = design.plotWidthM ? Math.max(design.widthM + 8, design.plotWidthM) : design.widthM + 52;
+    const siteD = design.plotDepthM ? Math.max(design.depthM + 8, design.plotDepthM) : design.depthM + 52;
+    const siteCx = design.plotWidthM ? 0 : 2.5;
+    const siteCz = design.plotDepthM ? 0 : 0.5;
     const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
-    siteBase.position.set(2.5, -0.35, 0.5); // Top strictly at Y = -0.20m
-    siteBase.material = this.matMgr.getMaterial('garden_lawn_pbr');
+    siteBase.position.set(siteCx, -0.35, siteCz); // Top strictly at Y = -0.20m
+    siteBase.material = this.matMgr.getMaterial(design.plotGroundMaterial || 'garden_lawn_pbr');
     siteBase.parent = root;
     siteBase.receiveShadows = true;
-    siteBase.metadata = { archType: 'exterior', label: 'Garden Lawn PBR (2K Emerald Grass)', bakeable: false };
+    siteBase.metadata = {
+      archType: 'exterior',
+      label: `Designated Land Parcel (${siteW.toFixed(0)}m × ${siteD.toFixed(0)}m)`,
+      bakeable: false,
+    };
     BlueprintGenerator.prepareMeshForBaking(siteBase, 1, 1, 2.8);
     siteBase.freezeWorldMatrix();
+
+    // Optional architectural stone boundary curb around the designated land parcel (used for CAD .DXF/.DWG imports!)
+    if (design.showPlotBoundary) {
+      const curbMat = this.matMgr.getMaterial('cobblestone_paver');
+      const curbW = 0.28;
+      const curbH = 0.14;
+      const hw = siteW * 0.5;
+      const hd = siteD * 0.5;
+      const makeSiteCurb = (cname: string, w: number, d: number, x: number, z: number) => {
+        const c = MeshBuilder.CreateBox(cname, { width: w, height: curbH, depth: d }, this.scene);
+        c.position.set(x, -0.20 + curbH * 0.5, z);
+        c.material = curbMat;
+        c.parent = root;
+        c.receiveShadows = true;
+        c.metadata = { archType: 'exterior', label: 'Designated Plot Boundary Curb', bakeable: false };
+        BlueprintGenerator.prepareMeshForBaking(c, 1, 1, 1.5);
+        c.freezeWorldMatrix();
+      };
+      makeSiteCurb('CAD_Plot_Curb_N', siteW + curbW * 2, curbW, siteCx, siteCz + hd + curbW * 0.5);
+      makeSiteCurb('CAD_Plot_Curb_S', siteW + curbW * 2, curbW, siteCx, siteCz - hd - curbW * 0.5);
+      makeSiteCurb('CAD_Plot_Curb_E', curbW, siteD, siteCx + hw + curbW * 0.5, siteCz);
+      makeSiteCurb('CAD_Plot_Curb_W', curbW, siteD, siteCx - hw - curbW * 0.5, siteCz);
+    }
 
     // Cut clean voids for BOTH pool basin AND garage footprint + driveway so ZERO cobblestone Z-fighting ever occurs!
     const apronW = fpW + 3.6;
@@ -1019,9 +1048,9 @@ export class BlueprintGenerator {
       this.buildTrimmedWallWithOpenings(wall, parent, s, sb);
     }
 
-    // 4. BUILT-IN JOINERY (CLEAN CLEARANCE FROM WALLS & FLOORS!)
+    // 4. BUILT-IN JOINERY (ONLY for built-in flagship residential presets — NEVER added to user CAD .DXF/.DWG base shells!)
     const s0 = this.storeyNodes.get(0) || root;
-    if (design.category === 'residential') {
+    if (design.category === 'residential' && !design.id.startsWith('cad-')) {
       const island = MeshBuilder.CreateBox('Kitchen_Calacatta_Island', { width: 3.4, height: 0.92, depth: 1.1 }, this.scene);
       island.position.set(6.0, 0.085 + 0.46, 1.8);
       island.material = this.matMgr.getMaterial('travertine_marble');

@@ -138,6 +138,7 @@ export class AssetMaterialManager {
   private whiteLinenBumpTex: DynamicTexture | null = null;
   private deletedModelIds = new Set<string>();
   private deletedMaterialIds = new Set<string>();
+  private stageGeneration = 0;
 
   private static readonly LS_DELETED_MODELS = 'archviz_deleted_library_models_v1';
   private static readonly LS_DELETED_MATERIALS = 'archviz_deleted_library_materials_v1';
@@ -943,6 +944,7 @@ export class AssetMaterialManager {
   }
 
   public clearPlacedFurniture(): void {
+    this.stageGeneration++;
     for (const item of this.placedModels) {
       for (const m of item.meshes) m.dispose();
       item.root.dispose();
@@ -2169,6 +2171,7 @@ export class AssetMaterialManager {
 
   public async stageForBlueprint(blueprintId: string, storeyHeightM: number): Promise<void> {
     this.clearPlacedFurniture();
+    const gen = this.stageGeneration;
 
     interface StageEntry {
       id: string;
@@ -2289,6 +2292,20 @@ export class AssetMaterialManager {
       );
     }
 
+    if (list.length === 0) return;
+
+    const discardIfStale = (spawned: PlacedFurnitureItem | null): PlacedFurnitureItem | null => {
+      if (!spawned) return null;
+      if (gen !== this.stageGeneration) {
+        for (const m of spawned.meshes) m.dispose();
+        spawned.root.dispose();
+        this.placedModels = this.placedModels.filter((it) => it.uid !== spawned.uid);
+        this.interactiveTvs = this.interactiveTvs.filter((tv) => tv.uid !== spawned.uid);
+        return null;
+      }
+      return spawned;
+    };
+
     // Pass 1: Spawn floor-standing items first so desks/tables expose their exact top surface bounds.max.y
     const floorItems = list.filter((e) => !e.onTopOf);
     const surfaceItems = list.filter((e) => !!e.onTopOf);
@@ -2296,14 +2313,17 @@ export class AssetMaterialManager {
 
     await Promise.all(
       floorItems.map(async (p) => {
-        const spawned = await this.spawnLibraryModel(
-          p.id,
-          new Vector3(p.pos[0], p.pos[1], p.pos[2]),
-          p.rot,
-          p.scale ?? 1.0,
-          p.s ?? 0,
-          storeyHeightM
-        ).catch(() => null);
+        if (gen !== this.stageGeneration) return;
+        const spawned = discardIfStale(
+          await this.spawnLibraryModel(
+            p.id,
+            new Vector3(p.pos[0], p.pos[1], p.pos[2]),
+            p.rot,
+            p.scale ?? 1.0,
+            p.s ?? 0,
+            storeyHeightM
+          ).catch(() => null)
+        );
         if (spawned && p.tag) {
           spawned.root.computeWorldMatrix(true);
           const b = spawned.root.getHierarchyBoundingVectors(true);
@@ -2316,14 +2336,19 @@ export class AssetMaterialManager {
       })
     );
 
+    if (gen !== this.stageGeneration) return;
+
     // Pass 2: Spawn laptops & desk lamps flush on top of their supporting table/desk surface!
     await Promise.all(
-      surfaceItems.map((p) => {
+      surfaceItems.map(async (p) => {
+        if (gen !== this.stageGeneration) return;
         const host = p.onTopOf ? taggedBounds.get(p.onTopOf) : undefined;
         const pos = host
           ? new Vector3(host.x + (p.dx ?? 0), host.topY, host.z + (p.dz ?? 0))
           : new Vector3(p.pos[0], p.pos[1], p.pos[2]);
-        return this.spawnLibraryModel(p.id, pos, p.rot, p.scale ?? 1.0, p.s ?? 0, storeyHeightM).catch(() => null);
+        discardIfStale(
+          await this.spawnLibraryModel(p.id, pos, p.rot, p.scale ?? 1.0, p.s ?? 0, storeyHeightM).catch(() => null)
+        );
       })
     );
   }
