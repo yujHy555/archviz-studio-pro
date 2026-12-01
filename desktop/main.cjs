@@ -171,6 +171,8 @@ function startLocalStudioServer() {
         if (pathname === '/api/blender-bridge/upload' && req.method === 'POST') {
           const modeParam = parsed.searchParams.get('mode') === 'mesh' ? 'mesh' : 'building';
           const rawName = (parsed.searchParams.get('name') || 'BlenderAsset').replace(/[^a-zA-Z0-9_-]/g, '_');
+          const saveToLib = parsed.searchParams.get('saveToLibrary') === '1';
+          const libCategory = (parsed.searchParams.get('category') || 'Decor').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Decor';
           const chunks = [];
           req.on('data', (chunk) => chunks.push(chunk));
           req.on('end', () => {
@@ -186,6 +188,23 @@ function startLocalStudioServer() {
             const outPath = path.join(importDir, fileName);
             fs.writeFileSync(outPath, body);
 
+            let savedLibFile = null;
+            if (saveToLib) {
+              try {
+                const customDir = resolveCustomModelsDir();
+                fs.mkdirSync(customDir, { recursive: true });
+                const libGlbName = `${rawName}.glb`;
+                fs.writeFileSync(path.join(customDir, libGlbName), body);
+                fs.writeFileSync(
+                  path.join(customDir, `${rawName}.meta.json`),
+                  JSON.stringify({ name: rawName.replace(/_/g, ' '), category: libCategory, savedAt: Date.now() }, null, 2)
+                );
+                savedLibFile = libGlbName;
+              } catch (e) {
+                console.warn('[Blender Bridge] Library save failed:', e);
+              }
+            }
+
             const payload = {
               id,
               mode: modeParam,
@@ -193,6 +212,8 @@ function startLocalStudioServer() {
               url: `/assets/blender_imports/${fileName}`,
               timestamp: Date.now(),
               sizeBytes: body.length,
+              savedToLibrary: Boolean(savedLibFile),
+              category: libCategory,
             };
             latestBlenderEvent = payload;
 
@@ -581,9 +602,20 @@ ipcMain.handle('archviz:list-custom-models', () => {
       const ext = path.extname(ent.name).toLowerCase();
       if (ext === '.glb' || ext === '.gltf' || ext === '.obj') {
         const base = ent.name.slice(0, -ext.length);
+        let category = 'Custom';
+        let label = base.replace(/[_-]+/g, ' ');
+        const metaPath = path.join(dir, `${base}.meta.json`);
+        if (fs.existsSync(metaPath)) {
+          try {
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+            if (typeof meta.category === 'string' && meta.category.trim()) category = meta.category.trim();
+            if (typeof meta.name === 'string' && meta.name.trim()) label = meta.name.trim();
+          } catch {}
+        }
         out.push({
           id: `local_${base.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-          name: base.replace(/[_-]+/g, ' '),
+          name: label,
+          category,
           rootUrl: '/assets/custom_models/',
           fileName: ent.name,
         });

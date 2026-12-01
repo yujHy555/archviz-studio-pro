@@ -48,11 +48,11 @@ import { DynamicSkyCloudsSystem, CloudPresetId, SkyVisibilityMode } from './envi
 import { CloudNineWeatherSystem, WeatherModeId, RoofExclusionZone } from './environment/CloudNineWeatherSystem';
 import {
   MapNgTerrainSystem,
-  FoundationMode,
-  FoundationMaterialId,
   TerrainSculptMode,
   TerrainPaintMaterialId,
 } from './terrain/MapNgTerrainSystem';
+import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
+import { ScatterBrushSystem } from './viewport/ScatterBrushSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
 import { exportSelectedModelAsZip, ModelExportFormatId } from './export/ModelExportPieZip';
@@ -263,6 +263,8 @@ class ArchvizStudioProApp {
   private solidObstacleCache: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
   private solidObstacleCacheTime = 0;
   private terrainSystem!: MapNgTerrainSystem;
+  private horizonBackdrop!: HorizonBackdropSystem;
+  private scatterBrush!: ScatterBrushSystem;
   private cadUnderlay!: CadVectorUnderlayStudio;
   private newPlotMode: 'flat' | 'mapng' = 'flat';
   private terrainBrushDragging = false;
@@ -527,6 +529,23 @@ class ArchvizStudioProApp {
     );
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
     this.terrainSystem = new MapNgTerrainSystem(this.scene, this.sunRig.shadowGen);
+    this.horizonBackdrop = new HorizonBackdropSystem(this.scene);
+    this.scatterBrush = new ScatterBrushSystem(this.scene, this.matMgr);
+    this.scatterBrush.sampleGroundY = (x, z) => {
+      const ty = this.terrainSystem?.getHeightAt(x, z);
+      if (ty !== null && ty !== undefined) return ty;
+      return this.activeDesign?.isEmptyPlot ? 0 : -0.18;
+    };
+    this.scatterBrush.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
+    this.scatterBrush.onItemsScattered = (items) => {
+      for (const it of items) {
+        this.sunRig.registerInteriorShadowObject(it.meshes, 0);
+        this.sunRig.applyActiveShadingToMeshes(it.meshes);
+      }
+      this.renderOutlinerTree();
+      this.syncBlueprintOverlayCanvas();
+      this.recordUndoState();
+    };
     this.cadUnderlay = new CadVectorUnderlayStudio(this.scene, this.matMgr, this.sunRig.shadowGen);
     this.cadUnderlay.onGeometryChanged = () => {
       this.charController?.refreshArchitectureCache();
@@ -1128,10 +1147,6 @@ class ArchvizStudioProApp {
     const satFile = (document.getElementById('inpMapNgSatellite') as HTMLInputElement | null)?.files?.[0] || null;
     const minElev = Number((document.getElementById('inpMapNgMinElev') as HTMLInputElement | null)?.value ?? -3);
     const maxElev = Number((document.getElementById('inpMapNgMaxElev') as HTMLInputElement | null)?.value ?? 14);
-    const preset = ((document.getElementById('selMapNgPreset') as HTMLSelectElement | null)?.value || 'hillside_slope') as
-      | 'rolling_hills'
-      | 'hillside_slope'
-      | 'flat_estate';
 
     this.closeNewPlotDialog();
     this.activeProjectFilePath = null;
@@ -1158,7 +1173,6 @@ class ArchvizStudioProApp {
         maxElevationM: maxElev,
         heightmapImg: hmImg,
         satelliteImg: satImg,
-        proceduralPreset: preset,
       });
       this.charController?.refreshArchitectureCache();
       this.spawnNpcSys?.refreshAllSplinesToGround();
@@ -2588,6 +2602,48 @@ class ArchvizStudioProApp {
     (document.getElementById('slInspUv') as HTMLInputElement).value = String(uvScale);
     (document.getElementById('valInspUv') as HTMLElement).textContent = `${uvScale.toFixed(2)}×`;
     (document.getElementById('inspAlbedoColor') as HTMLInputElement).value = mat.albedoColor.toHexString();
+
+    // Sync Per-Object POM Micro-Displacement controls
+    const chkInspPom = document.getElementById('chkInspPom') as HTMLInputElement | null;
+    const slInspPom = document.getElementById('slInspPomDepth') as HTMLInputElement | null;
+    const valInspPom = document.getElementById('valInspPomDepth');
+    if (chkInspPom) chkInspPom.checked = Boolean(mat.useParallaxOcclusion);
+    const pomD = Number.isFinite(mat.parallaxScaleBias) && mat.parallaxScaleBias > 0 ? mat.parallaxScaleBias : 0.045;
+    if (slInspPom) slInspPom.value = String(pomD);
+    if (valInspPom) valInspPom.textContent = pomD.toFixed(3);
+
+    // Sync Full Transform Sliders (Move X/Y/Z, Rotate X/Y/Z, Non-Conformal Scale X/Y/Z)
+    const node = this.selectedNode as TransformNode | AbstractMesh | null;
+    if (node && 'position' in node) {
+      const setN = (id: string, v: number) => {
+        const el = document.getElementById(id) as HTMLInputElement | null;
+        if (el) el.value = v.toFixed(2);
+      };
+      setN('inpInspPosX', node.position.x);
+      setN('inpInspPosY', node.position.y);
+      setN('inpInspPosZ', node.position.z);
+      const deg = 180 / Math.PI;
+      setN('inpInspRotX', (node.rotation?.x || 0) * deg);
+      setN('inpInspRotY', (node.rotation?.y || 0) * deg);
+      setN('inpInspRotZ', (node.rotation?.z || 0) * deg);
+      const sx = node.scaling?.x ?? 1;
+      const sy = node.scaling?.y ?? 1;
+      const sz = node.scaling?.z ?? 1;
+      const setS = (id: string, valId: string, v: number) => {
+        const el = document.getElementById(id) as HTMLInputElement | null;
+        const vel = document.getElementById(valId);
+        if (el) el.value = String(Math.max(0.1, Math.min(5, v)));
+        if (vel) vel.textContent = `${v.toFixed(2)}×`;
+      };
+      setS('slInspScaleX', 'valInspScaleX', sx);
+      setS('slInspScaleY', 'valInspScaleY', sy);
+      setS('slInspScaleZ', 'valInspScaleZ', sz);
+    }
+
+    // 2-Way Outliner Sync: scroll active selected Outliner row smoothly into view!
+    requestAnimationFrame(() => {
+      document.querySelector('#outlinerTree .outliner-row.selected')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
   }
 
   private populateInspectorMaterialDropdown(): void {
@@ -4746,23 +4802,27 @@ class ArchvizStudioProApp {
     this.toast('Redo applied (Ctrl+Y)');
   }
 
-  private applyTerrainFoundationToActiveBuilding(): void {
-    if (!this.terrainSystem?.isActive) return;
-    const root = this.activeResult?.root || null;
-    if (!root) return;
-    const w = this.activeDesign?.widthM || 18;
-    const d = this.activeDesign?.depthM || 14;
-    const res = this.terrainSystem.applyAdaptiveFoundation(root, w, d);
-    if (res) {
-      this.charController?.refreshArchitectureCache();
-      this.spawnNpcSys?.refreshAllSplinesToGround();
-      this.toast(
-        `🏗️ Foundation fitted (${this.terrainSystem.foundationConfig.mode.toUpperCase()}): Base Y=${res.baseY.toFixed(2)}m • Slope Δ=${res.slopeDeltaM.toFixed(2)}m`
-      );
-    }
-  }
-
   private bindTerrainAndFoundationUI(): void {
+    // 0. Collapsible Right Dock Sections (neatly collapsed by default on app load!)
+    const rightDock = document.getElementById('rightDock');
+    if (rightDock) {
+      const headings = Array.from(rightDock.querySelectorAll<HTMLElement>(':scope > .section-heading'));
+      for (const h of headings) {
+        h.classList.add('collapsible-head', 'is-collapsed');
+        const siblings: HTMLElement[] = [];
+        let next = h.nextElementSibling as HTMLElement | null;
+        while (next && !next.classList.contains('section-heading')) {
+          siblings.push(next);
+          next.classList.add('right-dock-section-collapsed');
+          next = next.nextElementSibling as HTMLElement | null;
+        }
+        h.addEventListener('click', () => {
+          const collapsed = h.classList.toggle('is-collapsed');
+          for (const el of siblings) el.classList.toggle('right-dock-section-collapsed', collapsed);
+        });
+      }
+    }
+
     // 1. New Project Modal: Flat Plot vs Real-World Terrain (MapNG) tab toggle
     const btnFlat = document.getElementById('btnPlotModeFlat');
     const btnMapNg = document.getElementById('btnPlotModeMapNg');
@@ -4803,61 +4863,142 @@ class ArchvizStudioProApp {
       });
     });
 
-    // Quick MapNG Terrain button in Right Inspector
     document.getElementById('btnQuickMapNgTerrain')?.addEventListener('click', () => {
       setNewPlotMode('mapng');
       document.getElementById('newPlotModal')?.classList.remove('hidden');
     });
 
-    // 2. 3-Mode Adaptive Sloped Foundation Controls
-    const selMode = document.getElementById('selFoundationMode') as HTMLSelectElement | null;
-    const selMat = document.getElementById('selFoundationMat') as HTMLSelectElement | null;
-    const slOffset = document.getElementById('slFoundOffset') as HTMLInputElement | null;
-    const valOffset = document.getElementById('valFoundOffset');
-    const slBlend = document.getElementById('slFoundBlend') as HTMLInputElement | null;
-    const valBlend = document.getElementById('valFoundBlend');
-    const chkSteps = document.getElementById('chkFoundAutoSteps') as HTMLInputElement | null;
-
-    const syncFoundationFromUi = () => {
-      this.terrainSystem.foundationConfig = {
-        mode: (selMode?.value as FoundationMode) || 'plinth',
-        material: (selMat?.value as FoundationMaterialId) || 'concrete',
-        elevationOffsetM: Number(slOffset?.value ?? 0.25),
-        padMarginM: Math.max(1.5, Number(slBlend?.value ?? 6.0) * 0.42),
-        blendRadiusM: Number(slBlend?.value ?? 6.0),
-        autoSteps: chkSteps?.checked ?? true,
-      };
-      if (valOffset) {
-        const v = this.terrainSystem.foundationConfig.elevationOffsetM;
-        valOffset.textContent = `${v >= 0 ? '+' : ''}${v.toFixed(2)} m`;
-      }
-      if (valBlend) valBlend.textContent = `${this.terrainSystem.foundationConfig.blendRadiusM.toFixed(1)} m`;
-      if (this.terrainSystem.isActive) {
-        this.applyTerrainFoundationToActiveBuilding();
-      }
-    };
-    selMode?.addEventListener('change', syncFoundationFromUi);
-    selMat?.addEventListener('change', syncFoundationFromUi);
-    slOffset?.addEventListener('input', syncFoundationFromUi);
-    slBlend?.addEventListener('input', syncFoundationFromUi);
-    chkSteps?.addEventListener('change', syncFoundationFromUi);
-    document.getElementById('btnApplySlopedFoundation')?.addEventListener('click', () => {
-      if (!this.terrainSystem.isActive) {
-        // Auto-spawn a hillside MapNG terrain beneath the current building so user can test sloped foundations immediately!
-        const flatLawn = this.scene.getMeshByName('Site_AAA_Estate_Lawn');
-        if (flatLawn) flatLawn.setEnabled(false);
-        this.terrainSystem.createTerrain({
-          widthM: 140,
-          depthM: 140,
-          minElevationM: -3,
-          maxElevationM: 10,
-          proceduralPreset: 'hillside_slope',
-        });
-      }
-      syncFoundationFromUi();
+    // 2. Lumion-Class 360° Distant Horizon Backdrop & Infinite Ground Skirt
+    const selHorizon = document.getElementById('selHorizonBackdrop') as HTMLSelectElement | null;
+    const chkInfHorizon = document.getElementById('chkInfiniteHorizon') as HTMLInputElement | null;
+    selHorizon?.addEventListener('change', () => {
+      const p = (selHorizon.value as HorizonBackdropPreset) || 'mountains';
+      this.horizonBackdrop.setBackdropPreset(p);
+      this.toast(`🌄 Horizon Backdrop → ${p.toUpperCase()}`);
+    });
+    chkInfHorizon?.addEventListener('change', () => {
+      this.horizonBackdrop.setInfiniteHorizonEnabled(chkInfHorizon.checked);
     });
 
-    // 3. Object Placement Slope Alignment Toggle
+    // 3. Intelligent Object / Tree / Plant Scattering Brush
+    const selScatterAsset = document.getElementById('selScatterAsset') as HTMLSelectElement | null;
+    const slScatterCount = document.getElementById('slScatterCount') as HTMLInputElement | null;
+    const slScatterRad = document.getElementById('slScatterRadius') as HTMLInputElement | null;
+    const slScatterVar = document.getElementById('slScatterScaleVar') as HTMLInputElement | null;
+    const btnScatterTop = document.getElementById('btnToolScatter');
+    const btnScatterSide = document.getElementById('btnToggleScatterBrush');
+    const syncScatterCfg = () => {
+      if (selScatterAsset) this.scatterBrush.config.modelId = selScatterAsset.value;
+      const cnt = Number(slScatterCount?.value ?? 8);
+      const rad = Number(slScatterRad?.value ?? 14);
+      const sVar = Number(slScatterVar?.value ?? 0.3);
+      this.scatterBrush.config.count = cnt;
+      this.scatterBrush.config.radiusM = rad;
+      this.scatterBrush.config.minScale = Math.max(0.3, +(1 - sVar).toFixed(2));
+      this.scatterBrush.config.maxScale = +(1 + sVar).toFixed(2);
+      this.scatterBrush.config.minSpacingM = Math.max(0.8, rad / Math.max(2.5, Math.sqrt(cnt) * 1.6));
+      this.scatterBrush.config.alignToSlope = this.surfacePlacer.alignToSlope;
+      const vc = document.getElementById('valScatterCount'); if (vc) vc.textContent = String(cnt);
+      const vr = document.getElementById('valScatterRadius'); if (vr) vr.textContent = `${rad}m`;
+      const vs = document.getElementById('valScatterScale');
+      if (vs) vs.textContent = `${this.scatterBrush.config.minScale.toFixed(1)}×–${this.scatterBrush.config.maxScale.toFixed(1)}×`;
+    };
+    selScatterAsset?.addEventListener('change', syncScatterCfg);
+    slScatterCount?.addEventListener('input', syncScatterCfg);
+    slScatterRad?.addEventListener('input', syncScatterCfg);
+    slScatterVar?.addEventListener('input', syncScatterCfg);
+
+    const toggleScatterBrush = () => {
+      const next = !this.scatterBrush.active;
+      this.scatterBrush.setActive(next);
+      if (next) {
+        this.terrainSystem.activeTool = 'none';
+        syncScatterCfg();
+        this.toast(`🌿 Scatter Brush ON (${this.scatterBrush.config.count}× ${this.scatterBrush.config.modelId}) — click ground to scatter!`);
+      } else {
+        this.toast('🌿 Scatter Brush OFF');
+      }
+      btnScatterTop?.classList.toggle('active', next);
+      btnScatterSide?.classList.toggle('active', next);
+    };
+    btnScatterTop?.addEventListener('click', toggleScatterBrush);
+    btnScatterSide?.addEventListener('click', toggleScatterBrush);
+
+    // 4. Selected Object Full Transform Sliders (Move, Rotate, Non-Conformal Scale X/Y/Z) + Per-Object POM + Save to Library
+    const applySelectedTransformFromUi = (changedAxis?: 'x' | 'y' | 'z') => {
+      const node = this.selectedNode as TransformNode | AbstractMesh | null;
+      if (!node || !('position' in node)) return;
+      const px = Number((document.getElementById('inpInspPosX') as HTMLInputElement | null)?.value);
+      const py = Number((document.getElementById('inpInspPosY') as HTMLInputElement | null)?.value);
+      const pz = Number((document.getElementById('inpInspPosZ') as HTMLInputElement | null)?.value);
+      if (Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz)) {
+        node.position.set(px, py, pz);
+      }
+      const rad = Math.PI / 180;
+      const rx = Number((document.getElementById('inpInspRotX') as HTMLInputElement | null)?.value);
+      const ry = Number((document.getElementById('inpInspRotY') as HTMLInputElement | null)?.value);
+      const rz = Number((document.getElementById('inpInspRotZ') as HTMLInputElement | null)?.value);
+      if (Number.isFinite(rx) && Number.isFinite(ry) && Number.isFinite(rz) && node.rotation) {
+        node.rotation.set(rx * rad, ry * rad, rz * rad);
+      }
+      const lock = (document.getElementById('chkInspUniformScale') as HTMLInputElement | null)?.checked ?? false;
+      const elX = document.getElementById('slInspScaleX') as HTMLInputElement | null;
+      const elY = document.getElementById('slInspScaleY') as HTMLInputElement | null;
+      const elZ = document.getElementById('slInspScaleZ') as HTMLInputElement | null;
+      let sx = Number(elX?.value ?? 1);
+      let sy = Number(elY?.value ?? 1);
+      let sz = Number(elZ?.value ?? 1);
+      if (lock && changedAxis) {
+        const u = changedAxis === 'x' ? sx : changedAxis === 'y' ? sy : sz;
+        sx = sy = sz = u;
+        if (elX) elX.value = String(u);
+        if (elY) elY.value = String(u);
+        if (elZ) elZ.value = String(u);
+      }
+      if (node.scaling) node.scaling.set(sx, sy, sz);
+      const vx = document.getElementById('valInspScaleX'); if (vx) vx.textContent = `${sx.toFixed(2)}×`;
+      const vy = document.getElementById('valInspScaleY'); if (vy) vy.textContent = `${sy.toFixed(2)}×`;
+      const vz = document.getElementById('valInspScaleZ'); if (vz) vz.textContent = `${sz.toFixed(2)}×`;
+    };
+    ['inpInspPosX', 'inpInspPosY', 'inpInspPosZ', 'inpInspRotX', 'inpInspRotY', 'inpInspRotZ'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('input', () => applySelectedTransformFromUi());
+    });
+    document.getElementById('slInspScaleX')?.addEventListener('input', () => applySelectedTransformFromUi('x'));
+    document.getElementById('slInspScaleY')?.addEventListener('input', () => applySelectedTransformFromUi('y'));
+    document.getElementById('slInspScaleZ')?.addEventListener('input', () => applySelectedTransformFromUi('z'));
+
+    // Per-Object POM Micro-Displacement
+    const syncSelectedObjPom = () => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (!mat) return;
+      const on = (document.getElementById('chkInspPom') as HTMLInputElement | null)?.checked ?? false;
+      const d = Number((document.getElementById('slInspPomDepth') as HTMLInputElement | null)?.value ?? 0.045);
+      const vd = document.getElementById('valInspPomDepth'); if (vd) vd.textContent = d.toFixed(3);
+      mat.useParallax = on;
+      mat.useParallaxOcclusion = on;
+      mat.parallaxScaleBias = d;
+    };
+    document.getElementById('chkInspPom')?.addEventListener('change', syncSelectedObjPom);
+    document.getElementById('slInspPomDepth')?.addEventListener('input', syncSelectedObjPom);
+
+    // Save Selected Object to Model Library under Chosen Category!
+    document.getElementById('btnInspSaveToLibrary')?.addEventListener('click', () => {
+      const cat = (document.getElementById('selInspSaveLibCat') as HTMLSelectElement | null)?.value || 'Furniture';
+      const item = this.selectedFurniture;
+      if (!item) {
+        this.toast('Select a placed 3D model / imported mesh to save it to the Library.');
+        return;
+      }
+      const existing = this.matMgr.models.find((m) => m.id === item.modelId);
+      if (existing) {
+        existing.category = cat;
+        this.renderModelLibraryUI();
+        this.renderCadModelLibraryUI();
+        this.toast(`💾 Saved "${item.name}" to Library category [${cat}]!`);
+      }
+    });
+
+    // 5. Object Placement Slope Alignment Toggle
     const btnSlopeAlign = document.getElementById('btnToggleSlopeAlign');
     btnSlopeAlign?.addEventListener('click', () => {
       this.surfacePlacer.alignToSlope = !this.surfacePlacer.alignToSlope;
@@ -4869,7 +5010,7 @@ class ArchvizStudioProApp {
       );
     });
 
-    // 4. CubeGrid Standard Architectural Wall Size Selector
+    // 6. CubeGrid Standard Architectural Wall Size Selector
     const selCgWallSize = document.getElementById('selCgWallSize') as HTMLSelectElement | null;
     selCgWallSize?.addEventListener('change', () => {
       const [hStr, wtStr] = (selCgWallSize.value || '3.0:1').split(':');
@@ -4881,7 +5022,7 @@ class ArchvizStudioProApp {
       this.toast(`🧱 CubeGrid Wall Size: ${h.toFixed(2)}m H × ${wt * 25}cm thick`);
     });
 
-    // 5. Next-Gen Terrain Sculpt (Shift+S) & 2-Material PBR Paint (Shift+P) Radial Pie Menus + Floating HUD
+    // 7. Next-Gen Terrain Sculpt (Shift+S) & 2-Material PBR Paint (Shift+P) Radial Pie Menus + Floating HUD
     const sculptPie = document.getElementById('terrainSculptPie');
     const paintPie = document.getElementById('terrainPaintPie');
     const brushHud = document.getElementById('terrainBrushHud');
@@ -4895,14 +5036,15 @@ class ArchvizStudioProApp {
       if (!this.terrainSystem.isActive) {
         const flatLand = this.scene.getMeshByName('Plot_Land_Surface') || this.scene.getMeshByName('Site_AAA_Estate_Lawn');
         if (flatLand) flatLand.setEnabled(false);
+        const w = Math.max(60, this.activeDesign?.widthM ? this.activeDesign.widthM * 2.2 : 120);
+        const d = Math.max(60, this.activeDesign?.depthM ? this.activeDesign.depthM * 2.2 : 120);
         this.terrainSystem.createTerrain({
-          widthM: 140,
-          depthM: 140,
-          minElevationM: -3,
-          maxElevationM: 12,
-          proceduralPreset: 'hillside_slope',
+          widthM: w,
+          depthM: d,
+          minElevationM: -4,
+          maxElevationM: 14,
         });
-        this.toast('🗺️ Activated Sculptable Real-World Terrain (140m × 140m)');
+        this.toast(`🗺️ Activated Flat Sculpt & Paint Canvas (${Math.round(w)}m × ${Math.round(d)}m)`);
       }
     };
 
@@ -5019,13 +5161,24 @@ class ArchvizStudioProApp {
       this.terrainSystem.brushStrength = Number(slStr.value) || 0.55;
       if (valStr) valStr.textContent = `${Math.round(this.terrainSystem.brushStrength * 100)}%`;
     });
-    const slUv = document.getElementById('slTerrainUvScale') as HTMLInputElement | null;
-    const valUv = document.getElementById('valTerrainUvScale');
-    slUv?.addEventListener('input', () => {
-      const sc = Number(slUv.value) || 1.0;
-      this.terrainSystem.setPaintUvScale(sc);
-      if (valUv) valUv.textContent = `${sc.toFixed(1)}×`;
-    });
+    const slUvA = document.getElementById('slTerrainUvScaleA') as HTMLInputElement | null;
+    const valUvA = document.getElementById('valTerrainUvScaleA');
+    const slUvB = document.getElementById('slTerrainUvScaleB') as HTMLInputElement | null;
+    const valUvB = document.getElementById('valTerrainUvScaleB');
+    const slBlendSoft = document.getElementById('slTerrainBlendSoft') as HTMLInputElement | null;
+    const valBlendSoft = document.getElementById('valTerrainBlendSoft');
+    const syncPaintUvs = () => {
+      const a = Number(slUvA?.value ?? 14);
+      const b = Number(slUvB?.value ?? 14);
+      const s = Number(slBlendSoft?.value ?? 0.35);
+      if (valUvA) valUvA.textContent = `${a}×`;
+      if (valUvB) valUvB.textContent = `${b}×`;
+      if (valBlendSoft) valBlendSoft.textContent = `${Math.round(s * 100)}%`;
+      this.terrainSystem.setLayerUvScales(a, b, s);
+    };
+    slUvA?.addEventListener('input', syncPaintUvs);
+    slUvB?.addEventListener('input', syncPaintUvs);
+    slBlendSoft?.addEventListener('input', syncPaintUvs);
 
     // Next-Gen POM (Parallax Occlusion Mapping) 3D Micro-Displacement on MapNG Terrain & Architectural PBR Surfaces
     const chkPom = document.getElementById('chkPomDisplacement') as HTMLInputElement | null;
@@ -5130,6 +5283,17 @@ class ArchvizStudioProApp {
     };
 
     this.canvas.addEventListener('pointerdown', (ev) => {
+      if (this.scatterBrush.active && ev.button === 0) {
+        const rect = this.canvas.getBoundingClientRect();
+        const pick = this.scene.pick(ev.clientX - rect.left, ev.clientY - rect.top);
+        const pt = pick?.hit && pick.pickedPoint ? pick.pickedPoint : pickTerrainHit(ev);
+        if (pt) {
+          void this.scatterBrush.scatterAt(pt, this.activeDesign?.storeyHeightM || 3.1).then((res) => {
+            this.toast(`🌿 Scattered ${res.length}× ${this.scatterBrush.config.modelId}`);
+          });
+        }
+        return;
+      }
       if (this.terrainSystem.activeTool === 'none' || ev.button !== 0) return;
       this.highlightLayer.removeAllMeshes();
       const pt = pickTerrainHit(ev);
@@ -5142,6 +5306,12 @@ class ArchvizStudioProApp {
     });
 
     this.canvas.addEventListener('pointermove', (ev) => {
+      if (this.scatterBrush.active) {
+        const rect = this.canvas.getBoundingClientRect();
+        const pick = this.scene.pick(ev.clientX - rect.left, ev.clientY - rect.top);
+        this.scatterBrush.updateCursor(pick?.hit && pick.pickedPoint ? pick.pickedPoint : null);
+        return;
+      }
       if (this.terrainSystem.activeTool === 'none') return;
       const pt = pickTerrainHit(ev);
       this.terrainSystem.updateBrushCursor(pt);
@@ -5857,9 +6027,6 @@ class ArchvizStudioProApp {
           const dae = await importColladaFile(f, this.scene, this.sunRig.shadowGen);
           const groundY = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(0, 0) ?? 0) : 0;
           dae.root.position.y += groundY;
-          if (this.terrainSystem?.isActive) {
-            this.terrainSystem.applyAdaptiveFoundation(dae.root, dae.widthM, dae.depthM);
-          }
           this.sunRig.applyActiveShadingToMeshes(dae.meshes);
           this.charController?.refreshArchitectureCache();
           this.orbitCam.setTarget(new Vector3(0, dae.root.position.y + dae.heightM * 0.4, 0));

@@ -152,26 +152,29 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
             {
               let glassN: vec3f = normalize(normalW);
               let glassV: vec3f = normalize(viewDirectionW);
-              let glassNdotV: f32 = abs(dot(glassN, glassV));
+              let rawDot: f32 = dot(glassN, glassV);
+              let faceN: vec3f = select(glassN, -glassN, rawDot < 0.0);
+              let glassNdotV: f32 = abs(rawDot);
               let glassFresnel: f32 = pow(clamp(1.0 - glassNdotV, 0.0, 1.0), max(1.2, uniforms.uUe5GlassParams.z));
-              let schlick: f32 = 0.04 + 0.96 * pow(clamp(1.0 - glassNdotV, 0.0, 1.0), 5.0);
+              let schlick: f32 = 0.06 + 0.94 * pow(clamp(1.0 - glassNdotV, 0.0, 1.0), 4.2);
 
-              // Procedural architectural fake sky / cloud / horizon reflection along exact world reflection ray!
-              let reflRay: vec3f = reflect(-glassV, glassN);
+              // Two-sided physical reflection ray (equally crisp & glossy from BOTH interior & exterior views!)
+              let reflRay: vec3f = reflect(-glassV, faceN);
               let rY: f32 = reflRay.y;
               let skyGrad: vec3f = mix(vec3f(0.76, 0.86, 0.96), vec3f(0.20, 0.48, 0.84), smoothstep(0.0, 0.65, max(rY, 0.0)));
-              let groundRefl: vec3f = mix(vec3f(0.24, 0.30, 0.25), vec3f(0.56, 0.64, 0.68), smoothstep(-0.45, 0.02, rY));
-              let cloudWave: f32 = smoothstep(0.32, 0.78, sin(reflRay.x * 5.2 + reflRay.z * 3.8) * 0.5 + 0.5) * smoothstep(0.04, 0.32, rY);
-              let skyWithClouds: vec3f = mix(skyGrad, vec3f(0.98, 0.99, 1.0), cloudWave * 0.52);
+              let groundRefl: vec3f = mix(vec3f(0.32, 0.36, 0.34), vec3f(0.66, 0.72, 0.76), smoothstep(-0.45, 0.05, rY));
+              let cloudWave: f32 = smoothstep(0.32, 0.78, sin(reflRay.x * 5.2 + reflRay.z * 3.8) * 0.5 + 0.5) * smoothstep(0.02, 0.32, rY);
+              let skyWithClouds: vec3f = mix(skyGrad, vec3f(0.98, 0.99, 1.0), cloudWave * 0.55);
               let fakeEnv: vec3f = select(groundRefl, skyWithClouds, rY >= 0.0);
 
-              // Sharp diagonal architectural pane sheen & solar glint
+              // Sharp diagonal architectural pane sheen + interior room highlight bounce
               let sunDirApprox: vec3f = normalize(vec3f(0.52, 0.66, 0.48));
-              let sunGlint: f32 = pow(max(dot(reflRay, sunDirApprox), 0.0), 42.0) * 1.15;
-              let fakeReflStr: f32 = uniforms.uUe5GlassEdgeTint.w * (0.14 + 0.86 * max(glassFresnel, schlick));
-              let fakeContrib: vec3f = (fakeEnv * 0.58 + vec3f(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
+              let sunGlint: f32 = pow(max(dot(reflRay, sunDirApprox), 0.0), 36.0) * 1.2;
+              let paneDiag: f32 = smoothstep(0.35, 0.92, sin((reflRay.x + reflRay.y * 1.4 - reflRay.z) * 2.8) * 0.5 + 0.5) * 0.24;
+              let fakeReflStr: f32 = uniforms.uUe5GlassEdgeTint.w * (0.28 + 0.72 * max(glassFresnel, schlick));
+              let fakeContrib: vec3f = (fakeEnv * 0.68 + vec3f(0.95, 0.97, 1.0) * paneDiag + vec3f(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
 
-              let targetAlpha: f32 = mix(uniforms.uUe5GlassParams.x, uniforms.uUe5GlassParams.y, max(glassFresnel, schlick * 0.85));
+              let targetAlpha: f32 = mix(max(0.11, uniforms.uUe5GlassParams.x), uniforms.uUe5GlassParams.y, max(glassFresnel, schlick * 0.88));
 
               let knee: f32 = max(0.05, uniforms.uUe5GlassParams.w);
               let reflColor: vec3f = finalColor.rgb + fakeContrib;
@@ -193,29 +196,32 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
         #ifdef UE5_THIN_GLASS
           {
-            // Two-sided physical view angle (identical UE5 Thin-Glass clarity from BOTH inside & outside!)
+            // Two-sided physical view angle (equally crisp & glossy from BOTH interior & exterior views!)
             vec3 glassN = normalize(normalW);
             vec3 glassV = normalize(viewDirectionW);
-            float glassNdotV = abs(dot(glassN, glassV));
+            float rawDot = dot(glassN, glassV);
+            vec3 faceN = rawDot < 0.0 ? -glassN : glassN;
+            float glassNdotV = abs(rawDot);
             float glassFresnel = pow(clamp(1.0 - glassNdotV, 0.0, 1.0), max(1.2, uUe5GlassParams.z));
-            float schlick = 0.04 + 0.96 * pow(clamp(1.0 - glassNdotV, 0.0, 1.0), 5.0);
+            float schlick = 0.06 + 0.94 * pow(clamp(1.0 - glassNdotV, 0.0, 1.0), 4.2);
 
-            // Procedural architectural fake sky / cloud / horizon reflection along exact world reflection ray!
-            vec3 reflRay = reflect(-glassV, glassN);
+            // Procedural architectural sky / cloud / interior sheen reflection along oriented reflection ray!
+            vec3 reflRay = reflect(-glassV, faceN);
             float rY = reflRay.y;
             vec3 skyGrad = mix(vec3(0.76, 0.86, 0.96), vec3(0.20, 0.48, 0.84), smoothstep(0.0, 0.65, max(rY, 0.0)));
-            vec3 groundRefl = mix(vec3(0.24, 0.30, 0.25), vec3(0.56, 0.64, 0.68), smoothstep(-0.45, 0.02, rY));
-            float cloudWave = smoothstep(0.32, 0.78, sin(reflRay.x * 5.2 + reflRay.z * 3.8) * 0.5 + 0.5) * smoothstep(0.04, 0.32, rY);
-            vec3 skyWithClouds = mix(skyGrad, vec3(0.98, 0.99, 1.0), cloudWave * 0.52);
+            vec3 groundRefl = mix(vec3(0.32, 0.36, 0.34), vec3(0.66, 0.72, 0.76), smoothstep(-0.45, 0.05, rY));
+            float cloudWave = smoothstep(0.32, 0.78, sin(reflRay.x * 5.2 + reflRay.z * 3.8) * 0.5 + 0.5) * smoothstep(0.02, 0.32, rY);
+            vec3 skyWithClouds = mix(skyGrad, vec3(0.98, 0.99, 1.0), cloudWave * 0.55);
             vec3 fakeEnv = rY >= 0.0 ? skyWithClouds : groundRefl;
 
             // Sharp diagonal architectural pane sheen & solar glint
             vec3 sunDirApprox = normalize(vec3(0.52, 0.66, 0.48));
-            float sunGlint = pow(max(dot(reflRay, sunDirApprox), 0.0), 42.0) * 1.15;
-            float fakeReflStr = uUe5GlassEdgeTint.w * (0.14 + 0.86 * max(glassFresnel, schlick));
-            vec3 fakeContrib = (fakeEnv * 0.58 + vec3(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
+            float sunGlint = pow(max(dot(reflRay, sunDirApprox), 0.0), 36.0) * 1.2;
+            float paneDiag = smoothstep(0.35, 0.92, sin((reflRay.x + reflRay.y * 1.4 - reflRay.z) * 2.8) * 0.5 + 0.5) * 0.24;
+            float fakeReflStr = uUe5GlassEdgeTint.w * (0.28 + 0.72 * max(glassFresnel, schlick));
+            vec3 fakeContrib = (fakeEnv * 0.68 + vec3(0.95, 0.97, 1.0) * paneDiag + vec3(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
 
-            float targetAlpha = mix(uUe5GlassParams.x, uUe5GlassParams.y, max(glassFresnel, schlick * 0.85));
+            float targetAlpha = mix(max(0.11, uUe5GlassParams.x), uUe5GlassParams.y, max(glassFresnel, schlick * 0.88));
 
             // Soft Filmic anti-bloom specular knee: prevents HDRI sky reflections from clipping into glowing white!
             float knee = max(0.05, uUe5GlassParams.w);

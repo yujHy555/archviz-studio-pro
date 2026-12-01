@@ -44,6 +44,26 @@ class ArchvizBridgeProps(bpy.types.PropertyGroup):
         description="Temporarily move selected mesh(es) bottom-center to origin so placement snaps cleanly onto 3D surfaces",
         default=True,
     )
+    save_to_library: bpy.props.BoolProperty(
+        name="Save to App Library (For Reuse)",
+        description="Automatically persist exported mesh into the Archviz Studio Pro Model Library under the chosen category",
+        default=True,
+    )
+    library_category: bpy.props.EnumProperty(
+        name="Library Category",
+        description="Category folder in Archviz Studio Pro Model Library",
+        items=[
+            ("PlantFactory", "PlantFactory", "PlantFactory trees, shrubs & botanical catalogues"),
+            ("Trees", "Trees", "Exterior trees & palms"),
+            ("Plants", "Plants", "Indoor/outdoor plants & ground cover"),
+            ("Rocks", "Rocks", "Boulders, stones & terrain rocks"),
+            ("Furniture", "Furniture", "Sofas, chairs, tables & beds"),
+            ("Architecture", "Architecture", "Doors, windows, columns & buildings"),
+            ("Vehicles", "Vehicles", "Cars & exterior vehicles"),
+            ("Decor", "Decor", "Lighting, appliances & accessories"),
+        ],
+        default="PlantFactory",
+    )
     status_text: bpy.props.StringProperty(
         name="Status",
         default="Ready — Start Archviz Studio Pro on localhost:5182",
@@ -79,11 +99,15 @@ def _export_glb_compat(filepath: str, use_selection: bool, apply_modifiers: bool
     bpy.ops.export_scene.gltf(**filtered)
 
 
-def _send_glb_to_studio(base_url: str, mode: str, name: str, glb_path: str):
+def _send_glb_to_studio(base_url: str, mode: str, name: str, glb_path: str, save_to_library: bool = False, category: str = "Decor"):
     with open(glb_path, "rb") as f:
         data = f.read()
 
-    qs = urllib.parse.urlencode({"mode": mode, "name": name})
+    params = {"mode": mode, "name": name}
+    if save_to_library:
+        params["saveToLibrary"] = "1"
+        params["category"] = category or "Decor"
+    qs = urllib.parse.urlencode(params)
     endpoint = f"{base_url}/api/blender-bridge/upload?{qs}"
     req = urllib.request.Request(
         endpoint,
@@ -186,9 +210,10 @@ class ARCHVIZ_OT_send_selected_mesh(bpy.types.Operator):
         os.close(tmp_fd)
         try:
             _export_glb_compat(tmp_path, use_selection=True, apply_modifiers=props.apply_modifiers, use_draco=props.use_draco)
-            res = _send_glb_to_studio(base, "mesh", name, tmp_path)
+            res = _send_glb_to_studio(base, "mesh", name, tmp_path, props.save_to_library, props.library_category)
             mb = res.get("sizeBytes", 0) / (1024 * 1024)
-            props.status_text = f"Sent Mesh '{name}' ({mb:.2f} MB)!"
+            lib_note = f" + Saved to [{props.library_category}]" if props.save_to_library else ""
+            props.status_text = f"Sent Mesh '{name}' ({mb:.2f} MB){lib_note}!"
             self.report({"INFO"}, props.status_text)
             return {"FINISHED"}
         except Exception as exc:
@@ -247,6 +272,10 @@ class ARCHVIZ_PT_bridge_panel(bpy.types.Panel):
         box2.prop(props, "apply_modifiers")
         box2.prop(props, "recenter_mesh")
         box2.prop(props, "use_draco")
+        box2.separator(factor=0.5)
+        box2.prop(props, "save_to_library")
+        if props.save_to_library:
+            box2.prop(props, "library_category")
 
         col = layout.column(align=True)
         col.scale_y = 1.35
