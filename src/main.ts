@@ -211,6 +211,7 @@ class ArchvizStudioProApp {
   private hiddenArchMeshNames = new Set<string>();
   private archDefaultMaterials = new Map<string, Material | null>();
   private isRestoringSnapshot = false;
+  private undoInProgress = false;
 
   private camGlide: {
     startPos: Vector3;
@@ -373,7 +374,7 @@ class ArchvizStudioProApp {
     this.orbitCam.lowerRadiusLimit = 0.55;
     this.orbitCam.upperRadiusLimit = 120;
     this.orbitCam.lowerBetaLimit = 0.06;
-    this.orbitCam.upperBetaLimit = Math.PI * 0.495;
+    this.orbitCam.upperBetaLimit = Math.PI * 0.485;
     this.orbitCam.wheelDeltaPercentage = 0.045;
     this.orbitCam.useNaturalPinchZoom = true;
     this.orbitCam.inertia = 0.78;
@@ -382,7 +383,7 @@ class ArchvizStudioProApp {
     this.orbitCam.angularSensibilityX = 520;
     this.orbitCam.angularSensibilityY = 520;
     this.orbitCam.minZ = 0.14;
-    this.orbitCam.maxZ = 1800;
+    this.orbitCam.maxZ = 4800;
 
     // Prevent browser context menu on right-click pan & bind industry-standard MMB / Shift+LMB pan
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -393,7 +394,7 @@ class ArchvizStudioProApp {
     this.walkCam.inertia = 0.72;
     this.walkCam.angularSensibility = 2600;
     this.walkCam.minZ = 0.22;
-    this.walkCam.maxZ = 1800;
+    this.walkCam.maxZ = 4800;
     this.walkCam.keysUp = [87, 38];
     this.walkCam.keysDown = [83, 40];
     this.walkCam.keysLeft = [65, 37];
@@ -826,6 +827,22 @@ class ArchvizStudioProApp {
       if (!Number.isFinite(b.min.x) || !Number.isFinite(b.max.x)) continue;
       // Ignore very thin flat floor mats (< 14cm tall)
       if (b.max.y - b.min.y < 0.14) continue;
+      // Trees & foliage: collide ONLY with the narrow 0.32m trunk core so players can walk freely under branches/canopies!
+      if (
+        lid.includes('tree') ||
+        lid.includes('palm') ||
+        lid.includes('jacaranda') ||
+        lid.includes('olive') ||
+        lid.includes('plant') ||
+        lid.includes('bush') ||
+        lid.includes('shrub')
+      ) {
+        const cx = (b.min.x + b.max.x) * 0.5;
+        const cz = (b.min.z + b.max.z) * 0.5;
+        const trunkR = 0.30;
+        out.push({ minX: cx - trunkR, maxX: cx + trunkR, minY: b.min.y, maxY: b.min.y + 2.2, minZ: cz - trunkR, maxZ: cz + trunkR });
+        continue;
+      }
       // Slight 4cm inward inset so walking around furniture corners feels crisp and generous without clipping!
       const inset = 0.04;
       const minX = b.min.x + inset;
@@ -1508,6 +1525,10 @@ class ArchvizStudioProApp {
     this.autoTourPlaying = false;
     this.camDirector.stopSpline();
     this.camGlide = null;
+    // Blur any lingering modal input/select (e.g. New Scene dialog) & focus canvas so WASD moves immediately!
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    this.charSelector?.clearKeyboardFocus();
+    this.canvas.focus?.();
     this.setGameViewMode(true);
 
     // Spawn at user-defined custom Spawn Point (if set in Player & NPC Spawns tab), otherwise on the sunlit arrival plaza!
@@ -1516,13 +1537,21 @@ class ArchvizStudioProApp {
     let lookTarget: Vector3;
     if (this.spawnNpcSys.hasCustomSpawn) {
       const custom = this.spawnNpcSys.getSpawnTransform();
-      spawnPos = custom.pos;
-      lookTarget = custom.lookAt;
+      spawnPos = custom.pos.clone();
+      lookTarget = custom.lookAt.clone();
     } else {
       const def = this.getExteriorPlayerSpawn(this.activeDesign);
-      spawnPos = def.pos;
-      lookTarget = def.look;
+      spawnPos = def.pos.clone();
+      lookTarget = def.look.clone();
     }
+
+    // Always adapt Player spawn Y to live sculpted terrain / edited ground surface so player NEVER spawns buried or floating!
+    const liveSpawnY = this.spawnNpcSys.sampleGroundY?.(spawnPos.x, spawnPos.y + 12, spawnPos.z);
+    if (liveSpawnY !== null && liveSpawnY !== undefined && Number.isFinite(liveSpawnY)) {
+      spawnPos.y = liveSpawnY;
+      lookTarget.y = Math.max(lookTarget.y, liveSpawnY + 1.2);
+    }
+    this.spawnNpcSys.refreshAllSplinesToGround();
 
     this.orbitCam.detachControl();
     this.walkCam.detachControl();
@@ -2339,16 +2368,32 @@ class ArchvizStudioProApp {
       }
       this.matMgr.placedModels = nextPlaced;
 
-      // Restore IES lights
-      this.iesSystem.clear();
-      for (const l of snap.iesLights) {
-        this.iesSystem.spawnIesLight(
-          l.profileId,
-          new Vector3(l.pos[0], l.pos[1], l.pos[2]),
-          l.intensity,
-          l.kelvin,
-          l.angleDeg
-        );
+      // Restore IES lights ONLY if changed (avoids needless WebGPU shadow/light recompilation lag on every Undo!)
+      const iesSame =
+        this.iesSystem.placedLights.length === snap.iesLights.length &&
+        snap.iesLights.every((l, i) => {
+          const cur = this.iesSystem.placedLights[i];
+          return (
+            cur &&
+            cur.profileId === l.profileId &&
+            Math.abs(cur.root.position.x - l.pos[0]) < 0.002 &&
+            Math.abs(cur.root.position.y - l.pos[1]) < 0.002 &&
+            Math.abs(cur.root.position.z - l.pos[2]) < 0.002 &&
+            Math.abs(cur.intensity - l.intensity) < 0.5 &&
+            Math.abs(cur.kelvin - l.kelvin) < 1
+          );
+        });
+      if (!iesSame) {
+        this.iesSystem.clear();
+        for (const l of snap.iesLights) {
+          this.iesSystem.spawnIesLight(
+            l.profileId,
+            new Vector3(l.pos[0], l.pos[1], l.pos[2]),
+            l.intensity,
+            l.kelvin,
+            l.angleDeg
+          );
+        }
       }
 
       // Restore architectural mesh visibility (deleted walls/floors/etc.) AND material overrides
@@ -2368,23 +2413,33 @@ class ArchvizStudioProApp {
         }
       }
 
-      this.sunRig.timeHour = snap.timeHour;
+      if (Math.abs(this.sunRig.timeHour - snap.timeHour) > 0.01) {
+        this.sunRig.timeHour = snap.timeHour;
+        this.sunRig.updateSunAndHdri();
+      }
       if (snap.hdriId && snap.hdriId !== this.sunRig.activeHdriId) {
         this.sunRig.selectHdriById(snap.hdriId);
         this.renderHdriLibraryUI();
-      } else {
-        this.sunRig.updateSunAndHdri();
       }
-      this.setActiveStorey(snap.activeStorey);
-      this.explodedStoreys = snap.explodedStoreys;
-      this.bpGen.setExplodedView(this.explodedStoreys);
-      this.syncInteriorFloorShadows();
-      this.sunRig.applyActiveShadingToMeshes(this.scene.meshes, true);
+      if (this.activeStorey !== snap.activeStorey) {
+        this.setActiveStorey(snap.activeStorey);
+      }
+      if (this.explodedStoreys !== snap.explodedStoreys) {
+        this.explodedStoreys = snap.explodedStoreys;
+        this.bpGen.setExplodedView(this.explodedStoreys);
+      }
+      if (this.sunRig.shadingMode !== 'rendered') {
+        this.sunRig.applyActiveShadingToMeshes(this.scene.meshes, true);
+      }
+      this.solidObstacleCacheTime = 0;
       this.renderOutlinerTree();
       this.syncBlueprintOverlayCanvas();
       this.syncUndoRedoButtons();
+    } catch (err) {
+      console.warn('[Undo/Redo] Snapshot restore recovered from error:', err);
     } finally {
       this.isRestoringSnapshot = false;
+      this.hideScenePreloader();
     }
   }
 
@@ -4790,27 +4845,39 @@ class ArchvizStudioProApp {
   }
 
   private async performUndo(): Promise<void> {
-    if ((this.cubeGrid.active || this.cubeGrid.canUndo()) && this.cubeGrid.undo()) {
+    if (this.undoInProgress) return;
+    if (this.cubeGrid.active && this.cubeGrid.canUndo() && this.cubeGrid.undo()) {
       this.syncUndoRedoButtons();
       this.toast('CubeGrid Undo (Ctrl+Z)');
       return;
     }
     const snap = this.historyMgr.undo();
     if (!snap) return;
-    await this.restoreSnapshot(snap);
-    this.toast('Undo applied (Ctrl+Z)');
+    this.undoInProgress = true;
+    try {
+      await this.restoreSnapshot(snap);
+      this.toast('Undo applied (Ctrl+Z)');
+    } finally {
+      this.undoInProgress = false;
+    }
   }
 
   private async performRedo(): Promise<void> {
-    if ((this.cubeGrid.active || this.cubeGrid.canRedo()) && this.cubeGrid.redo()) {
+    if (this.undoInProgress) return;
+    if (this.cubeGrid.active && this.cubeGrid.canRedo() && this.cubeGrid.redo()) {
       this.syncUndoRedoButtons();
       this.toast('CubeGrid Redo (Ctrl+Y)');
       return;
     }
     const snap = this.historyMgr.redo();
     if (!snap) return;
-    await this.restoreSnapshot(snap);
-    this.toast('Redo applied (Ctrl+Y)');
+    this.undoInProgress = true;
+    try {
+      await this.restoreSnapshot(snap);
+      this.toast('Redo applied (Ctrl+Y)');
+    } finally {
+      this.undoInProgress = false;
+    }
   }
 
   private bindTerrainAndFoundationUI(): void {
@@ -4946,49 +5013,183 @@ class ArchvizStudioProApp {
       if (this.lushGrass?.config.enabled) syncLushGrass(false);
     };
 
-    // 3. Intelligent Object / Tree / Plant Scattering Brush
-    const selScatterAsset = document.getElementById('selScatterAsset') as HTMLSelectElement | null;
-    const slScatterCount = document.getElementById('slScatterCount') as HTMLInputElement | null;
-    const slScatterRad = document.getElementById('slScatterRadius') as HTMLInputElement | null;
-    const slScatterVar = document.getElementById('slScatterScaleVar') as HTMLInputElement | null;
+    // 3. Per-Object Radial Scatter Pie Menu (Shift+X / Scatter button — automatically adapts to selected object!)
     const btnScatterTop = document.getElementById('btnToolScatter');
     const btnScatterSide = document.getElementById('btnToggleScatterBrush');
-    const syncScatterCfg = () => {
-      if (selScatterAsset) this.scatterBrush.config.modelId = selScatterAsset.value;
-      const cnt = Number(slScatterCount?.value ?? 8);
-      const rad = Number(slScatterRad?.value ?? 14);
-      const sVar = Number(slScatterVar?.value ?? 0.3);
-      this.scatterBrush.config.count = cnt;
-      this.scatterBrush.config.radiusM = rad;
-      this.scatterBrush.config.minScale = Math.max(0.3, +(1 - sVar).toFixed(2));
-      this.scatterBrush.config.maxScale = +(1 + sVar).toFixed(2);
-      this.scatterBrush.config.minSpacingM = Math.max(0.8, rad / Math.max(2.5, Math.sqrt(cnt) * 1.6));
-      this.scatterBrush.config.alignToSlope = this.surfacePlacer.alignToSlope;
-      const vc = document.getElementById('valScatterCount'); if (vc) vc.textContent = String(cnt);
-      const vr = document.getElementById('valScatterRadius'); if (vr) vr.textContent = `${rad}m`;
-      const vs = document.getElementById('valScatterScale');
-      if (vs) vs.textContent = `${this.scatterBrush.config.minScale.toFixed(1)}×–${this.scatterBrush.config.maxScale.toFixed(1)}×`;
-    };
-    selScatterAsset?.addEventListener('change', syncScatterCfg);
-    slScatterCount?.addEventListener('input', syncScatterCfg);
-    slScatterRad?.addEventListener('input', syncScatterCfg);
-    slScatterVar?.addEventListener('input', syncScatterCfg);
+    const scatterCounts = [4, 8, 15, 25];
+    const scatterRadii = [6, 14, 24, 40];
+    const scatterVars: Array<{ label: string; v: number }> = [
+      { label: '0.85–1.15×', v: 0.15 },
+      { label: '0.70–1.30×', v: 0.30 },
+      { label: '0.55–1.45×', v: 0.45 },
+    ];
+    let scatterVarIdx = 1;
+    let scatterPieEl: HTMLDivElement | null = null;
 
-    const toggleScatterBrush = () => {
-      const next = !this.scatterBrush.active;
-      this.scatterBrush.setActive(next);
-      if (next) {
-        this.terrainSystem.activeTool = 'none';
-        syncScatterCfg();
-        this.toast(`🌿 Scatter Brush ON (${this.scatterBrush.config.count}× ${this.scatterBrush.config.modelId}) — click ground to scatter!`);
-      } else {
-        this.toast('🌿 Scatter Brush OFF');
+    const getActiveScatterTarget = (): { modelId: string; label: string; anchorPos: Vector3 | null } => {
+      if (this.selectedFurniture) {
+        return {
+          modelId: this.selectedFurniture.modelId,
+          label: this.selectedFurniture.name || this.selectedFurniture.modelId,
+          anchorPos: this.selectedFurniture.root.position.clone(),
+        };
       }
-      btnScatterTop?.classList.toggle('active', next);
-      btnScatterSide?.classList.toggle('active', next);
+      const curId = this.scatterBrush.config.modelId || 'jacaranda_tree';
+      const spec = this.matMgr.getVisibleModels().find((m) => m.id === curId);
+      return { modelId: curId, label: spec?.name || curId, anchorPos: null };
     };
-    btnScatterTop?.addEventListener('click', toggleScatterBrush);
-    btnScatterSide?.addEventListener('click', toggleScatterBrush);
+
+    const closeScatterPie = () => {
+      if (scatterPieEl) {
+        scatterPieEl.remove();
+        scatterPieEl = null;
+      }
+    };
+
+    const openScatterPie = () => {
+      closeScatterPie();
+      const target = getActiveScatterTarget();
+      this.scatterBrush.config.modelId = target.modelId;
+      this.scatterBrush.config.alignToSlope = this.surfacePlacer.alignToSlope;
+
+      const overlay = document.createElement('div');
+      overlay.id = 'scatterPieOverlay';
+      overlay.style.cssText =
+        'position:fixed;inset:0;z-index:9600;display:flex;align-items:center;justify-content:center;background:rgba(2,6,14,0.34);backdrop-filter:blur(2px);';
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeScatterPie();
+      });
+
+      const ring = document.createElement('div');
+      ring.style.cssText = 'position:relative;width:360px;height:360px;pointer-events:none;';
+      overlay.appendChild(ring);
+
+      const hub = document.createElement('button');
+      hub.type = 'button';
+      hub.style.cssText =
+        'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:128px;height:128px;border-radius:999px;background:rgba(15,23,42,0.95);border:2px solid #34d399;color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer;pointer-events:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;padding:8px;box-shadow:0 12px 32px rgba(0,0,0,0.55);';
+      hub.innerHTML = `<span style="color:#6ee7b7;font-size:10px;letter-spacing:0.06em">🌿 SCATTER OBJECT</span><span style="font-size:11px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${target.label}</span><span style="font-size:9px;color:#94a3b8">Click to Close</span>`;
+      hub.addEventListener('click', closeScatterPie);
+      ring.appendChild(hub);
+
+      const slices: Array<{ icon: string; title: string; sub: string; active?: boolean; onClick: () => void }> = [
+        {
+          icon: '🎯',
+          title: this.scatterBrush.active ? 'Brush: ON' : 'Paint Brush',
+          sub: 'Click 3D ground',
+          active: this.scatterBrush.active,
+          onClick: () => {
+            const next = !this.scatterBrush.active;
+            this.scatterBrush.setActive(next);
+            if (next) this.terrainSystem.activeTool = 'none';
+            btnScatterTop?.classList.toggle('active', next);
+            btnScatterSide?.classList.toggle('active', next);
+            this.toast(
+              next
+                ? `🌿 Scatter Brush ON (${this.scatterBrush.config.count}× ${target.label}) — click ground to scatter!`
+                : '🌿 Scatter Brush OFF'
+            );
+            closeScatterPie();
+          },
+        },
+        {
+          icon: '✨',
+          title: 'Cluster Here',
+          sub: target.anchorPos ? 'Around selected' : 'At scene center',
+          onClick: () => {
+            const pt = target.anchorPos || new Vector3(0, 0, 0);
+            void this.scatterBrush.scatterAt(pt, this.activeDesign?.storeyHeightM || 3.1).then((res) => {
+              this.toast(`✨ Scattered ${res.length}× ${target.label}`);
+            });
+            closeScatterPie();
+          },
+        },
+        {
+          icon: '🔢',
+          title: `Count: ${this.scatterBrush.config.count}`,
+          sub: 'Tap to cycle',
+          onClick: () => {
+            const idx = scatterCounts.indexOf(this.scatterBrush.config.count);
+            const next = scatterCounts[(idx + 1) % scatterCounts.length];
+            this.scatterBrush.config.count = next;
+            this.scatterBrush.config.minSpacingM = Math.max(0.8, this.scatterBrush.config.radiusM / Math.max(2.5, Math.sqrt(next) * 1.6));
+            openScatterPie();
+          },
+        },
+        {
+          icon: '📐',
+          title: `Radius: ${this.scatterBrush.config.radiusM}m`,
+          sub: 'Tap to cycle',
+          onClick: () => {
+            const idx = scatterRadii.indexOf(this.scatterBrush.config.radiusM);
+            const next = scatterRadii[(idx + 1) % scatterRadii.length];
+            this.scatterBrush.config.radiusM = next;
+            this.scatterBrush.config.minSpacingM = Math.max(0.8, next / Math.max(2.5, Math.sqrt(this.scatterBrush.config.count) * 1.6));
+            openScatterPie();
+          },
+        },
+        {
+          icon: '↕',
+          title: `Scale: ${scatterVars[scatterVarIdx].label}`,
+          sub: 'Random size mix',
+          onClick: () => {
+            scatterVarIdx = (scatterVarIdx + 1) % scatterVars.length;
+            const v = scatterVars[scatterVarIdx].v;
+            this.scatterBrush.config.minScale = +(1 - v).toFixed(2);
+            this.scatterBrush.config.maxScale = +(1 + v).toFixed(2);
+            openScatterPie();
+          },
+        },
+        {
+          icon: '⛰️',
+          title: this.surfacePlacer.alignToSlope ? 'Slope: ALIGN' : 'Slope: UPRIGHT',
+          sub: 'Terrain tilt',
+          active: this.surfacePlacer.alignToSlope,
+          onClick: () => {
+            this.surfacePlacer.alignToSlope = !this.surfacePlacer.alignToSlope;
+            this.scatterBrush.config.alignToSlope = this.surfacePlacer.alignToSlope;
+            document.getElementById('btnToggleSlopeAlign')?.classList.toggle('active', this.surfacePlacer.alignToSlope);
+            openScatterPie();
+          },
+        },
+      ];
+
+      const radPx = 132;
+      slices.forEach((s, i) => {
+        const ang = (i / slices.length) * Math.PI * 2 - Math.PI * 0.5;
+        const x = 180 + Math.cos(ang) * radPx;
+        const y = 180 + Math.sin(ang) * radPx;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = `position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);width:108px;padding:9px 8px;border-radius:12px;background:${
+          s.active ? 'rgba(16,185,129,0.28)' : 'rgba(15,23,42,0.94)'
+        };border:1.5px solid ${s.active ? '#34d399' : 'rgba(148,163,184,0.45)'};color:#f8fafc;cursor:pointer;pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:2px;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:transform 0.12s ease;`;
+        btn.innerHTML = `<span style="font-size:15px">${s.icon}</span><span style="font-size:10.5px;font-weight:700">${s.title}</span><span style="font-size:9px;color:#94a3b8">${s.sub}</span>`;
+        btn.addEventListener('mouseenter', () => { btn.style.transform = 'translate(-50%,-50%) scale(1.06)'; });
+        btn.addEventListener('mouseleave', () => { btn.style.transform = 'translate(-50%,-50%) scale(1)'; });
+        btn.addEventListener('click', s.onClick);
+        ring.appendChild(btn);
+      });
+
+      document.body.appendChild(overlay);
+      scatterPieEl = overlay;
+    };
+
+    btnScatterTop?.addEventListener('click', openScatterPie);
+    btnScatterSide?.addEventListener('click', openScatterPie);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && scatterPieEl) {
+        closeScatterPie();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.shiftKey && e.key.toLowerCase() === 'x' && !this.charController.active) {
+        e.preventDefault();
+        if (scatterPieEl) closeScatterPie();
+        else openScatterPie();
+      }
+    });
 
     // 4. Selected Object Full Transform Sliders (Move, Rotate, Non-Conformal Scale X/Y/Z) + Per-Object POM + Save to Library
     const applySelectedTransformFromUi = (changedAxis?: 'x' | 'y' | 'z') => {
@@ -5227,6 +5428,14 @@ class ArchvizStudioProApp {
       this.terrainSystem.brushStrength = Number(slStr.value) || 0.55;
       if (valStr) valStr.textContent = `${Math.round(this.terrainSystem.brushStrength * 100)}%`;
     });
+    const slFalloff = document.getElementById('slTerrainFalloff') as HTMLInputElement | null;
+    const valFalloff = document.getElementById('valTerrainFalloff');
+    slFalloff?.addEventListener('input', () => {
+      const f = Number(slFalloff.value);
+      this.terrainSystem.brushFalloff = f;
+      if (valFalloff) valFalloff.textContent = `${Math.round(f * 100)}%`;
+    });
+
     const slUvA = document.getElementById('slTerrainUvScaleA') as HTMLInputElement | null;
     const valUvA = document.getElementById('valTerrainUvScaleA');
     const slUvB = document.getElementById('slTerrainUvScaleB') as HTMLInputElement | null;
@@ -5643,9 +5852,28 @@ class ArchvizStudioProApp {
       }
     }
 
-    // Dynamically scale Right-Mouse-Button pan speed to camera distance so RMB drag is ultra-responsive!
+    // Dynamically scale Right-Mouse-Button pan speed AND strictly prevent Editor Camera from clipping beneath the floor/terrain!
     if (this.scene.activeCamera === this.orbitCam) {
       this.orbitCam.panningSensibility = Math.max(14, 190 / Math.max(4, this.orbitCam.radius));
+      const camX = this.orbitCam.position.x;
+      const camZ = this.orbitCam.position.z;
+      const terrYAtCam = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(camX, camZ) ?? -0.2) : -0.2;
+      const terrYAtTgt = this.terrainSystem?.isActive
+        ? (this.terrainSystem.getHeightAt(this.orbitCam.target.x, this.orbitCam.target.z) ?? -0.2)
+        : -0.2;
+      const minTargetY = terrYAtTgt + 0.15;
+      if (this.orbitCam.target.y < minTargetY) {
+        this.orbitCam.target.y = minTargetY;
+      }
+      const minEyeY = terrYAtCam + 0.45;
+      if (this.orbitCam.position.y < minEyeY) {
+        const dy = Math.max(0.05, minEyeY - this.orbitCam.target.y);
+        const ratio = Math.min(0.99, Math.max(-0.99, dy / Math.max(0.5, this.orbitCam.radius)));
+        const maxSafeBeta = Math.acos(ratio);
+        if (this.orbitCam.beta > maxSafeBeta) {
+          this.orbitCam.beta = Math.max(0.08, maxSafeBeta);
+        }
+      }
     }
 
     // Smooth orbit pivot framing animation when pressing [F] on a selected object!
@@ -6405,10 +6633,21 @@ class ArchvizStudioProApp {
     bindTexUpload('inspTexUploadRough', 'rough');
 
     bindRange('slInspUv', 'valInspUv', (v) => `${v.toFixed(2)}×`, (v) => {
+      // If Sculptable Plot Terrain is selected, adjust its PBR tiling cleanly without streaking the splat canvas!
+      if (
+        this.selectedNode &&
+        this.terrainSystem?.terrainMesh &&
+        this.selectedNode === this.terrainSystem.terrainMesh
+      ) {
+        this.terrainSystem.setLayerUvScales(v, this.terrainSystem.uvScaleB, this.terrainSystem.blendSoftness);
+        return;
+      }
       const mat = this.getSelectedPrimaryMaterial();
       if (!mat) return;
       for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
         if (t instanceof Texture) {
+          t.wrapU = Texture.WRAP_ADDRESSMODE;
+          t.wrapV = Texture.WRAP_ADDRESSMODE;
           t.uScale = v;
           t.vScale = v;
         }

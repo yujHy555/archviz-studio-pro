@@ -70,12 +70,12 @@ function getGlassThermalBowNormalMap(scene: Scene): DynamicTexture {
  * - Separate culling pass eliminates sorting glitches on overlapping balcony balustrades!
  */
 export class UE5ThinGlassPlugin extends MaterialPluginBase {
-  public baseOpacity = 0.07;
-  public edgeOpacity = 0.62;
-  public fresnelPower = 3.0;
-  public bloomKnee = 0.62;
-  public fakeReflectionStrength = 0.62;
-  public edgeTint = new Color3(0.08, 0.20, 0.22); // Faint Low-E architectural blue-green edge (#e8f4f2 absorption)
+  public baseOpacity = 0.17;
+  public edgeOpacity = 0.78;
+  public fresnelPower = 2.2;
+  public bloomKnee = 0.55;
+  public fakeReflectionStrength = 0.96;
+  public edgeTint = new Color3(0.14, 0.30, 0.34); // Crisp Low-E architectural blue-green glass sheen
   public isEnabled = true;
 
   constructor(material: PBRMaterial) {
@@ -167,24 +167,24 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
               let skyWithClouds: vec3f = mix(skyGrad, vec3f(0.98, 0.99, 1.0), cloudWave * 0.55);
               let fakeEnv: vec3f = select(groundRefl, skyWithClouds, rY >= 0.0);
 
-              // Sharp diagonal architectural pane sheen + interior room highlight bounce
+              // Sharp diagonal architectural pane sheen + crisp interior room & sky reflection
               let sunDirApprox: vec3f = normalize(vec3f(0.52, 0.66, 0.48));
-              let sunGlint: f32 = pow(max(dot(reflRay, sunDirApprox), 0.0), 36.0) * 1.2;
-              let paneDiag: f32 = smoothstep(0.35, 0.92, sin((reflRay.x + reflRay.y * 1.4 - reflRay.z) * 2.8) * 0.5 + 0.5) * 0.24;
-              let fakeReflStr: f32 = uniforms.uUe5GlassEdgeTint.w * (0.28 + 0.72 * max(glassFresnel, schlick));
-              let fakeContrib: vec3f = (fakeEnv * 0.68 + vec3f(0.95, 0.97, 1.0) * paneDiag + vec3f(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
+              let sunGlint: f32 = pow(max(dot(reflRay, sunDirApprox), 0.0), 28.0) * 1.4;
+              let paneDiag: f32 = smoothstep(0.28, 0.88, sin((reflRay.x + reflRay.y * 1.4 - reflRay.z) * 3.2) * 0.5 + 0.5) * 0.34;
+              let fakeReflStr: f32 = uniforms.uUe5GlassEdgeTint.w * (0.42 + 0.58 * max(glassFresnel, schlick));
+              let fakeContrib: vec3f = (fakeEnv * 0.82 + vec3f(0.92, 0.96, 1.0) * paneDiag + vec3f(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
 
-              let targetAlpha: f32 = mix(max(0.11, uniforms.uUe5GlassParams.x), uniforms.uUe5GlassParams.y, max(glassFresnel, schlick * 0.88));
+              let targetAlpha: f32 = mix(max(0.17, uniforms.uUe5GlassParams.x), uniforms.uUe5GlassParams.y, max(glassFresnel, schlick * 0.92));
 
               let knee: f32 = max(0.05, uniforms.uUe5GlassParams.w);
               let reflColor: vec3f = finalColor.rgb + fakeContrib;
               let clampedRefl: vec3f = reflColor / (vec3f(1.0) + reflColor * knee);
 
-              // Subtle architectural #e8f4f2 blue-green float-glass edge attenuation at grazing angles!
-              let edgeBoost: vec3f = uniforms.uUe5GlassEdgeTint.rgb * (0.35 + 0.75 * glassFresnel);
-              let outRgb: vec3f = clampedRefl + edgeBoost * (0.34 * glassFresnel);
+              // Subtle architectural #e8f4f2 blue-green float-glass edge attenuation!
+              let edgeBoost: vec3f = uniforms.uUe5GlassEdgeTint.rgb * (0.45 + 0.75 * glassFresnel);
+              let outRgb: vec3f = clampedRefl + edgeBoost * (0.38 * max(0.25, glassFresnel));
               let specLuma: f32 = dot(clampedRefl, vec3f(0.2126, 0.7152, 0.0722));
-              let outA: f32 = clamp(max(targetAlpha, specLuma * (0.20 + 0.56 * glassFresnel)), 0.05, 0.86);
+              let outA: f32 = clamp(max(targetAlpha, specLuma * (0.28 + 0.56 * glassFresnel)), 0.14, 0.88);
               finalColor = vec4f(outRgb, outA);
             }
           #endif
@@ -214,27 +214,27 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
             vec3 skyWithClouds = mix(skyGrad, vec3(0.98, 0.99, 1.0), cloudWave * 0.55);
             vec3 fakeEnv = rY >= 0.0 ? skyWithClouds : groundRefl;
 
-            // Sharp diagonal architectural pane sheen & solar glint
+            // Sharp diagonal architectural pane sheen & solar glint (visible from BOTH interior & exterior!)
             vec3 sunDirApprox = normalize(vec3(0.52, 0.66, 0.48));
-            float sunGlint = pow(max(dot(reflRay, sunDirApprox), 0.0), 36.0) * 1.2;
-            float paneDiag = smoothstep(0.35, 0.92, sin((reflRay.x + reflRay.y * 1.4 - reflRay.z) * 2.8) * 0.5 + 0.5) * 0.24;
-            float fakeReflStr = uUe5GlassEdgeTint.w * (0.28 + 0.72 * max(glassFresnel, schlick));
-            vec3 fakeContrib = (fakeEnv * 0.68 + vec3(0.95, 0.97, 1.0) * paneDiag + vec3(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
+            float sunGlint = pow(max(dot(reflRay, sunDirApprox), 0.0), 28.0) * 1.4;
+            float paneDiag = smoothstep(0.28, 0.88, sin((reflRay.x + reflRay.y * 1.4 - reflRay.z) * 3.2) * 0.5 + 0.5) * 0.34;
+            float fakeReflStr = uUe5GlassEdgeTint.w * (0.42 + 0.58 * max(glassFresnel, schlick));
+            vec3 fakeContrib = (fakeEnv * 0.82 + vec3(0.92, 0.96, 1.0) * paneDiag + vec3(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
 
-            float targetAlpha = mix(max(0.11, uUe5GlassParams.x), uUe5GlassParams.y, max(glassFresnel, schlick * 0.88));
+            float targetAlpha = mix(max(0.17, uUe5GlassParams.x), uUe5GlassParams.y, max(glassFresnel, schlick * 0.92));
 
             // Soft Filmic anti-bloom specular knee: prevents HDRI sky reflections from clipping into glowing white!
             float knee = max(0.05, uUe5GlassParams.w);
             vec3 reflColor = finalColor.rgb + fakeContrib;
             vec3 clampedRefl = reflColor / (vec3(1.0) + reflColor * knee);
 
-            // Subtle architectural #e8f4f2 blue-green float-glass edge attenuation at grazing angles!
-            vec3 edgeBoost = uUe5GlassEdgeTint.rgb * (0.35 + 0.75 * glassFresnel);
-            finalColor.rgb = clampedRefl + edgeBoost * (0.34 * glassFresnel);
+            // Subtle architectural #e8f4f2 blue-green float-glass edge attenuation!
+            vec3 edgeBoost = uUe5GlassEdgeTint.rgb * (0.45 + 0.75 * glassFresnel);
+            finalColor.rgb = clampedRefl + edgeBoost * (0.38 * max(0.25, glassFresnel));
 
-            // Preserve crisp specular & sky reflections over ultra-clean transparency (93-95% clear head-on!)
+            // Preserve crisp specular & sky reflections over clean architectural transparency
             float specLuma = dot(clampedRefl, vec3(0.2126, 0.7152, 0.0722));
-            finalColor.a = clamp(max(targetAlpha, specLuma * (0.20 + 0.56 * glassFresnel)), 0.05, 0.86);
+            finalColor.a = clamp(max(targetAlpha, specLuma * (0.28 + 0.56 * glassFresnel)), 0.14, 0.88);
           }
         #endif
       `,

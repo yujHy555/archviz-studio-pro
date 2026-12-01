@@ -707,8 +707,8 @@ export class BlueprintGenerator {
     const siteD = design.plotDepthM ? Math.max(design.depthM + 8, design.plotDepthM) : design.depthM + 52;
     const siteCx = design.plotWidthM ? 0 : 2.5;
     const siteCz = design.plotDepthM ? 0 : 0.5;
-    const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
-    siteBase.position.set(siteCx, -0.35, siteCz); // Top strictly at Y = -0.20m
+    const siteBase = MeshBuilder.CreateGround('Site_AAA_Estate_Lawn', { width: siteW, height: siteD, subdivisions: 2 }, this.scene);
+    siteBase.position.set(siteCx, -0.20, siteCz); // Flush flat ground plane (ZERO dark box drop-edge seam!)
     siteBase.material = this.matMgr.getMaterial(design.plotGroundMaterial || 'garden_lawn_pbr');
     siteBase.parent = root;
     siteBase.receiveShadows = true;
@@ -717,7 +717,7 @@ export class BlueprintGenerator {
       label: `Designated Land Parcel (${siteW.toFixed(0)}m × ${siteD.toFixed(0)}m)`,
       bakeable: false,
     };
-    BlueprintGenerator.prepareMeshForBaking(siteBase, 1, 1, 2.8);
+    BlueprintGenerator.prepareMeshForBaking(siteBase, 1, 1, 4.2);
     siteBase.freezeWorldMatrix();
 
     // Optional architectural stone boundary curb around the designated land parcel (used for CAD .DXF/.DWG imports!)

@@ -670,14 +670,18 @@ export class ThirdPersonCharacterController {
         if (m.getTotalVertices() > 0) {
           m.alwaysSelectAsActiveMesh = true;
         }
-        // Zero-Specular Matte Skin & Fabric Calibration for BOTH Alex & Carla!
+        // Balanced Studio-Grade Skin & Fabric Calibration (matches Character Selector clarity with zero artifacts!)
         if (m.material && m.material instanceof PBRMaterial) {
           m.material.metallic = 0.0;
-          m.material.roughness = 1.0;
-          m.material.metallicF0Factor = 0.0;
-          m.material.specularIntensity = 0.0;
-          m.material.environmentIntensity = 0.30;
+          m.material.roughness = 0.92;
+          m.material.metallicF0Factor = 0.04;
+          m.material.specularIntensity = 0.10;
+          m.material.environmentIntensity = 0.78;
+          m.material.directIntensity = 0.68;
           m.material.clearCoat.isEnabled = false;
+          if (m.material.albedoTexture) {
+            m.material.albedoTexture.anisotropicFilteringLevel = 8;
+          }
         }
         m.metadata = { ...(m.metadata || {}), isPlayerCharacter: true, label: spec.name };
         this.playerMeshes.push(m);

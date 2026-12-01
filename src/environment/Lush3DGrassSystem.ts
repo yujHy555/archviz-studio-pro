@@ -40,8 +40,8 @@ export class Lush3DGrassSystem {
 
   public config: LushGrassConfig = {
     enabled: false,
-    lengthM: 0.20,
-    density: 4800,
+    lengthM: 0.14,
+    density: 6500,
     radiusM: 34,
   };
 
@@ -62,46 +62,54 @@ export class Lush3DGrassSystem {
     const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, W, H);
 
-    // Draw 11 organic overlapping curved grass blades with deep root AO -> vibrant sunlit tips!
+    // Draw 19 fine, slender curved botanical grass blades with deep earthy root AO -> lush natural meadow tips!
     const blades = [
-      { bx: 24, bw: 18, h: 175, lean: -18, hue: 0 },
-      { bx: 48, bw: 20, h: 215, lean: -10, hue: 1 },
-      { bx: 74, bw: 22, h: 238, lean: -5, hue: 2 },
-      { bx: 100, bw: 19, h: 205, lean: 6, hue: 0 },
-      { bx: 126, bw: 24, h: 248, lean: -3, hue: 1 },
-      { bx: 152, bw: 21, h: 228, lean: 9, hue: 2 },
-      { bx: 178, bw: 20, h: 240, lean: 14, hue: 0 },
-      { bx: 204, bw: 18, h: 196, lean: 20, hue: 1 },
-      { bx: 226, bw: 16, h: 168, lean: 24, hue: 2 },
-      { bx: 88, bw: 14, h: 155, lean: -14, hue: 1 },
-      { bx: 165, bw: 15, h: 165, lean: 18, hue: 0 },
+      { bx: 14, bw: 9, h: 155, lean: -14, hue: 0 },
+      { bx: 28, bw: 10, h: 195, lean: -9, hue: 1 },
+      { bx: 42, bw: 9, h: 222, lean: -6, hue: 2 },
+      { bx: 56, bw: 11, h: 184, lean: -12, hue: 0 },
+      { bx: 70, bw: 10, h: 236, lean: -4, hue: 1 },
+      { bx: 84, bw: 9, h: 204, lean: 5, hue: 2 },
+      { bx: 98, bw: 11, h: 244, lean: -2, hue: 0 },
+      { bx: 112, bw: 10, h: 215, lean: 6, hue: 1 },
+      { bx: 126, bw: 11, h: 248, lean: -3, hue: 2 },
+      { bx: 140, bw: 9, h: 228, lean: 8, hue: 0 },
+      { bx: 154, bw: 10, h: 240, lean: -5, hue: 1 },
+      { bx: 168, bw: 11, h: 212, lean: 11, hue: 2 },
+      { bx: 182, bw: 10, h: 234, lean: 14, hue: 0 },
+      { bx: 196, bw: 9, h: 196, lean: 16, hue: 1 },
+      { bx: 210, bw: 10, h: 218, lean: 18, hue: 2 },
+      { bx: 224, bw: 9, h: 175, lean: 20, hue: 0 },
+      { bx: 238, bw: 8, h: 150, lean: 22, hue: 1 },
+      { bx: 62, bw: 8, h: 148, lean: -10, hue: 2 },
+      { bx: 176, bw: 8, h: 156, lean: 12, hue: 0 },
     ];
 
     for (const b of blades) {
       const tipX = b.bx + b.lean;
       const tipY = H - b.h;
-      const midX = b.bx + b.lean * 0.42;
-      const midY = H - b.h * 0.55;
+      const midX = b.bx + b.lean * 0.45;
+      const midY = H - b.h * 0.56;
 
       const grad = ctx.createLinearGradient(b.bx, H, tipX, tipY);
       if (b.hue === 0) {
-        grad.addColorStop(0.0, '#1f3612'); // Deep earthy shadow root AO
-        grad.addColorStop(0.45, '#467428'); // Rich healthy mid-blade
-        grad.addColorStop(1.0, '#88b347'); // Warm sunlit tip
+        grad.addColorStop(0.0, '#182d0d'); // Deep earthy shadow root AO
+        grad.addColorStop(0.48, '#36601c'); // Rich healthy mid-blade
+        grad.addColorStop(1.0, '#669430'); // Natural sunlit meadow tip
       } else if (b.hue === 1) {
-        grad.addColorStop(0.0, '#233b14');
-        grad.addColorStop(0.45, '#52802e');
-        grad.addColorStop(1.0, '#9ac252');
+        grad.addColorStop(0.0, '#1d3410');
+        grad.addColorStop(0.48, '#416e22');
+        grad.addColorStop(1.0, '#75a338');
       } else {
-        grad.addColorStop(0.0, '#1d3211');
-        grad.addColorStop(0.45, '#3e6924');
-        grad.addColorStop(1.0, '#7ea842');
+        grad.addColorStop(0.0, '#15290b');
+        grad.addColorStop(0.48, '#2f5719');
+        grad.addColorStop(1.0, '#5b882a');
       }
 
       ctx.beginPath();
       ctx.moveTo(b.bx - b.bw * 0.5, H);
-      ctx.quadraticCurveTo(midX - b.bw * 0.32, midY, tipX, tipY);
-      ctx.quadraticCurveTo(midX + b.bw * 0.32, midY, b.bx + b.bw * 0.5, H);
+      ctx.quadraticCurveTo(midX - b.bw * 0.3, midY, tipX, tipY);
+      ctx.quadraticCurveTo(midX + b.bw * 0.3, midY, b.bx + b.bw * 0.5, H);
       ctx.closePath();
       ctx.fillStyle = grad;
       ctx.fill();
@@ -112,7 +120,7 @@ export class Lush3DGrassSystem {
     return tex;
   }
 
-  /** Builds ONE rich 3D star-crossed tuft mesh (3 intersecting curved quads = 33 blades per tuft!). */
+  /** Builds ONE delicate, true-scale 3D star-crossed tuft mesh (3 intersecting quads = 57 fine blades per tuft!). */
   private ensureTuftMesh(): Mesh {
     if (this.tuftMesh && !this.tuftMesh.isDisposed()) return this.tuftMesh;
 
@@ -121,15 +129,15 @@ export class Lush3DGrassSystem {
     const uvs: number[] = [];
     const indices: number[] = [];
 
-    const planes = 3; // 0°, 60°, 120° star cross + slight organic outward splay
-    const halfW = 0.26;
+    const planes = 3; // 0°, 60°, 120° star cross + subtle organic outward splay
+    const halfW = 0.135; // Realistic ~27cm fine meadow tuft (matches human/architectural scale!)
     const h = 1.0; // Normalized height = 1.0m, scaled per instance by config.lengthM!
 
     for (let p = 0; p < planes; p++) {
       const ang = (p / planes) * Math.PI + (p * 0.11);
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
-      const splay = 0.055; // Subtle top arch splay so top-down views look lush & voluminous!
+      const splay = 0.035; // Subtle top arch splay so top-down views look lush & voluminous!
       const baseV = positions.length / 3;
 
       // 4 verts per blade card: BL, BR, TR, TL
@@ -156,18 +164,18 @@ export class Lush3DGrassSystem {
     const mat = new PBRMaterial('Lush3DGrassPBR', this.scene);
     const tex = this.createBotanicalBladeTexture();
     mat.albedoTexture = tex;
+    mat.albedoColor = Color3.FromHexString('#7ea84a'); // Keeps blades deeply green under bright midday HDRI/sun (never white!)
     mat.useAlphaFromAlbedoTexture = false;
     mat.transparencyMode = Material.MATERIAL_ALPHATEST;
-    mat.alphaCutOff = 0.34;
+    mat.alphaCutOff = 0.38;
     mat.metallic = 0.0;
-    mat.roughness = 0.84;
-    mat.environmentIntensity = 0.85;
-    mat.directIntensity = 1.15;
+    mat.roughness = 0.90;
+    mat.specularIntensity = 0.14;
+    mat.environmentIntensity = 0.52;
+    mat.directIntensity = 0.90;
     mat.backFaceCulling = false;
-    // Subtle translucent sunlit grass sheen
-    mat.subSurface.isTranslucencyEnabled = true;
-    mat.subSurface.translucencyIntensity = 0.32;
-    mat.subSurface.tintColor = Color3.FromHexString('#7ab838');
+    // Keep subsurface translucency OFF so bright sun + upward normals never bleach grass blades white!
+    mat.subSurface.isTranslucencyEnabled = false;
     this.tuftMat = mat;
 
     mesh.material = mat;
@@ -221,9 +229,9 @@ export class Lush3DGrassSystem {
     const mat = new Matrix();
 
     for (let i = 0; i < count * 2 && placed < count; i++) {
-      // Slightly denser near the house/viewer, tapering naturally toward outer meadow!
+      // Uniform organic carpet coverage around the estate with natural density!
       const u = rand();
-      const r = Math.pow(u, 0.56) * rad;
+      const r = Math.sqrt(u) * rad;
       const theta = rand() * Math.PI * 2;
       const x = Math.cos(theta) * r;
       const z = Math.sin(theta) * r;
@@ -240,9 +248,9 @@ export class Lush3DGrassSystem {
 
       const y = this.sampleGroundY ? this.sampleGroundY(x, z) : -0.19;
       // Natural organic meadow height waves so grass looks photographed, never artificial!
-      const wave = 0.72 + 0.56 * (Math.sin(x * 0.28 + Math.cos(z * 0.24)) * 0.5 + 0.5);
-      const hScale = baseLen * wave * (0.78 + rand() * 0.44);
-      const wScale = (0.75 + rand() * 0.65) * Math.min(1.6, 0.85 + baseLen * 1.4);
+      const wave = 0.78 + 0.44 * (Math.sin(x * 0.32 + Math.cos(z * 0.28)) * 0.5 + 0.5);
+      const hScale = baseLen * wave * (0.80 + rand() * 0.40);
+      const wScale = 0.68 + rand() * 0.46;
 
       pos.set(x, y - 0.015, z);
       scl.set(wScale, hScale, wScale);

@@ -157,7 +157,7 @@
         <button id="btnToolCubeGrid" class="chip-btn accent-cyan" title="UE5 CubeGrid Push/Pull Architectural Blockout Tool [B]">🧱 CubeGrid [B]</button>
         <button id="btnToolSculptPie" class="chip-btn" title="Open Next-Gen Terrain Sculpt Pie Menu [Shift+S] (Raise, Lower, Flatten, Smooth)">⛰️ Sculpt [⇧S]</button>
         <button id="btnToolPaintPie" class="chip-btn" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
-        <button id="btnToolScatter" class="chip-btn" title="Intelligent Object / Tree Scatter Brush (Click 3D ground to scatter cluster)">🌿 Scatter</button>
+        <button id="btnToolScatter" class="chip-btn" title="Open Per-Object Scatter Pie Menu [Shift+X] — adapts automatically to selected object">🌿 Scatter [⇧X]</button>
         <button id="btnToggleSlopeAlign" class="chip-btn" title="Toggle Object Placement Slope Alignment (Upright vs Align to Terrain Normal)">📐 Slope Align</button>
         <button id="btnToggle1mGrid" class="chip-btn" title="Toggle White 1m × 1m Metric Grid Overlay in 3D Views, Sculpt &amp; Paint">⊞ 1m Grid</button>
         <button id="btnToolMeasure" class="chip-btn" title="3D Metric Measure">Measure</button>
@@ -1355,7 +1355,7 @@
               <span>Texture UV Scale</span>
               <span id="valInspUv" class="slider-val">1.0×</span>
             </div>
-            <input id="slInspUv" type="range" min="0.25" max="8.0" step="0.05" value="1.0" class="studio-range" />
+            <input id="slInspUv" type="range" min="0.05" max="40.0" step="0.05" value="1.0" class="studio-range" />
 
             <!-- PER-OBJECT POM MICRO-DISPLACEMENT -->
             <label class="toggle-row" style="margin-top: 6px" title="Enable Parallax Occlusion Mapping (3D micro-displacement depth) on this object's material">
@@ -1605,29 +1605,9 @@
           </div>
 
           <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
-            <div style="font-size: 10px; font-weight: 700; color: #6ee7b7; letter-spacing: 0.05em; margin-bottom: 5px">🌿 INTELLIGENT OBJECT / TREE SCATTER</div>
-            <select id="selScatterAsset" class="studio-select" style="margin-bottom: 5px">
-              <option value="jacaranda_tree" selected>Jacaranda Tree</option>
-              <option value="island_tree_01">Island Tree</option>
-              <option value="tree_small_02">Garden Tree</option>
-              <option value="searsia_lucida">Shrub / Bush (Searsia)</option>
-              <option value="fern_02">Forest Fern</option>
-              <option value="grass_medium_02">Long Grass Clump</option>
-              <option value="boulder_01">Natural Boulder</option>
-            </select>
-            <div class="slider-group">
-              <div class="slider-head"><span>Cluster Count</span><span id="valScatterCount" class="slider-val">8</span></div>
-              <input id="slScatterCount" type="range" min="1" max="30" step="1" value="8" class="studio-range" />
-            </div>
-            <div class="slider-group">
-              <div class="slider-head"><span>Scatter Radius</span><span id="valScatterRadius" class="slider-val">14m</span></div>
-              <input id="slScatterRadius" type="range" min="2" max="60" step="1" value="14" class="studio-range" />
-            </div>
-            <div class="slider-group">
-              <div class="slider-head"><span>Scale Variation</span><span id="valScatterScale" class="slider-val">0.7×–1.3×</span></div>
-              <input id="slScatterScaleVar" type="range" min="0" max="0.6" step="0.05" value="0.3" class="studio-range" />
-            </div>
-            <button id="btnToggleScatterBrush" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🌿 Activate Scatter Brush (Click 3D)</button>
+            <div style="font-size: 10px; font-weight: 700; color: #6ee7b7; letter-spacing: 0.05em; margin-bottom: 5px">🌿 PER-OBJECT SCATTER PIE MENU</div>
+            <div style="font-size: 10px; color: #94a3b8; margin-bottom: 5px; line-height: 1.35">Select any tree, plant, rock, or object in the scene, then open the radial Scatter Pie Menu (<strong>Shift+X</strong>) for per-object scattering settings.</div>
+            <button id="btnToggleScatterBrush" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🌿 Open Scatter Pie Menu [⇧X]</button>
           </div>
 
           <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
@@ -1969,15 +1949,20 @@
         <input id="slTerrainBrushStrength" type="range" min="0.1" max="1.0" step="0.05" value="0.55" />
         <span id="valTerrainBrushStrength">55%</span>
       </label>
-      <label class="terrain-hud-slider" title="Layer A Texture UV Repeat Scale">
+      <label class="terrain-hud-slider" title="Layer A Texture UV Repeat Scale (wide 0.5×–120× range)">
         <span>UV A</span>
-        <input id="slTerrainUvScaleA" type="range" min="1" max="44" step="1" value="14" />
+        <input id="slTerrainUvScaleA" type="range" min="0.5" max="120" step="0.5" value="14" />
         <span id="valTerrainUvScaleA">14×</span>
       </label>
-      <label class="terrain-hud-slider" title="Layer B Texture UV Repeat Scale">
+      <label class="terrain-hud-slider" title="Layer B Texture UV Repeat Scale (wide 0.5×–120× range)">
         <span>UV B</span>
-        <input id="slTerrainUvScaleB" type="range" min="1" max="44" step="1" value="14" />
+        <input id="slTerrainUvScaleB" type="range" min="0.5" max="120" step="0.5" value="14" />
         <span id="valTerrainUvScaleB">14×</span>
+      </label>
+      <label class="terrain-hud-slider" title="Brush Edge Softness / Falloff (5% = crisp hard edge, 100% = silky feathered airbrush)">
+        <span>Falloff</span>
+        <input id="slTerrainFalloff" type="range" min="0.05" max="1.0" step="0.05" value="0.65" />
+        <span id="valTerrainFalloff">65%</span>
       </label>
       <label class="terrain-hud-slider" title="Blend Edge Softness (lower = crisp organic grass/stone edge, higher = smooth gradient)">
         <span>Blend</span>

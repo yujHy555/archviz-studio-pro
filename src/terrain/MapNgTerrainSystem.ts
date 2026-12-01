@@ -97,7 +97,7 @@ export class MapNgTerrainSystem {
   private normals: Float32Array = new Float32Array(0);
 
   // High-resolution 1024x1024 2-Material Real PBR Splat Painting (zero blockiness!)
-  private readonly texSize = 1024;
+  private readonly texSize = 2048;
   private readonly tileSize = 256;
   private splatWeights: Float32Array = new Float32Array(1024 * 1024);
   private layerA: TerrainPaintMaterialId = 'grass';
@@ -115,6 +115,7 @@ export class MapNgTerrainSystem {
   public paintTargetLayer: 0 | 1 = 1;
   public brushRadiusM = 6.5;
   public brushStrength = 0.55;
+  public brushFalloff = 0.65; // 0.05 = crisp hard brush edge, 1.0 = ultra-soft feathered falloff
   private flattenTargetY: number | null = null;
 
   public onTerrainChanged?: () => void;
@@ -478,8 +479,8 @@ export class MapNgTerrainSystem {
   }
 
   public setLayerUvScales(scaleA: number, scaleB: number, blendSoftness?: number): void {
-    this.uvScaleA = Math.max(1, Math.min(48, scaleA || 14));
-    this.uvScaleB = Math.max(1, Math.min(48, scaleB || 14));
+    this.uvScaleA = Math.max(0.25, Math.min(160, scaleA || 14));
+    this.uvScaleB = Math.max(0.25, Math.min(160, scaleB || 14));
     if (typeof blendSoftness === 'number') this.blendSoftness = Math.max(0.06, Math.min(0.95, blendSoftness));
     if (this.isActive && this.albedoTex) {
       this.redrawSplatRect(0, 0, this.texSize - 1, this.texSize - 1);
@@ -504,6 +505,8 @@ export class MapNgTerrainSystem {
 
     const targetW = this.paintTargetLayer === 1 ? 1.0 : 0.0;
     const alpha = Math.max(0.06, Math.min(0.85, this.brushStrength * 0.45));
+    const soft = Math.max(0.04, Math.min(1.0, this.brushFalloff));
+    const innerR = 1.0 - soft;
 
     for (let py = minY; py <= maxY; py++) {
       const dy = (py - cy) / radPxY;
@@ -511,7 +514,8 @@ export class MapNgTerrainSystem {
         const dx = (px - cx) / radPxX;
         const d = Math.hypot(dx, dy);
         if (d >= 1.0) continue;
-        const falloff = 0.5 * (1 + Math.cos(d * Math.PI));
+        const t = d <= innerR ? 0 : (d - innerR) / soft;
+        const falloff = 0.5 * (1 + Math.cos(t * Math.PI));
         const idx = py * this.texSize + px;
         this.splatWeights[idx] += (targetW - this.splatWeights[idx]) * falloff * alpha;
       }

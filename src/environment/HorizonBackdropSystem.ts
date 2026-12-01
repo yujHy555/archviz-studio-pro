@@ -2,6 +2,7 @@ import {
   Scene,
   Mesh,
   MeshBuilder,
+  VertexData,
   DynamicTexture,
   StandardMaterial,
   Color3,
@@ -33,22 +34,23 @@ export class HorizonBackdropSystem {
   }
 
   private createInfiniteGroundSkirt(): void {
+    // Radius = 820m (extends cleanly past the 750m-radius horizon backdrop cylinder so ZERO grey skybox gap ever appears!)
     const disc = MeshBuilder.CreateDisc(
       'Horizon_Infinite_Ground_Skirt',
-      { radius: 3800, tessellation: 48 },
+      { radius: 820, tessellation: 72 },
       this.scene
     );
     disc.rotation.x = Math.PI * 0.5;
-    disc.position.y = -0.32;
+    disc.position.y = -0.208;
     const mat = new PBRMaterial('HorizonInfiniteGroundMat', this.scene);
-    mat.albedoColor = Color3.FromHexString('#4f6b3a');
-    mat.roughness = 0.96;
+    mat.albedoColor = Color3.FromHexString('#587842');
+    mat.roughness = 0.94;
     mat.metallic = 0.0;
-    mat.environmentIntensity = 0.65;
+    mat.environmentIntensity = 0.85;
     mat.specularIntensity = 0.1;
     disc.material = mat;
     disc.isPickable = false;
-    disc.receiveShadows = false;
+    disc.receiveShadows = true;
     disc.freezeWorldMatrix();
     this.infiniteGroundMesh = disc;
     this.infiniteGroundMat = mat;
@@ -66,16 +68,18 @@ export class HorizonBackdropSystem {
   }
 
   /**
-   * Automatically matches the Infinite Horizon Ground Skirt's 2K PBR texture & color tint
-   * to the active center plot / estate lawn so the horizon extends seamlessly like Lumion!
+   * Automatically matches the Infinite Horizon Ground Skirt's 2K PBR texture, world-space tile size,
+   * and color tint to the active center plot / estate lawn so the horizon extends seamlessly like Lumion!
    */
   public syncGroundMaterialFromSource(sourceMat: PBRMaterial | null, isEmptyPlot: boolean): void {
     if (!this.infiniteGroundMat || !this.infiniteGroundMesh) return;
-    this.infiniteGroundMesh.position.y = isEmptyPlot ? -0.025 : -0.225;
+    this.infiniteGroundMesh.unfreezeWorldMatrix();
+    this.infiniteGroundMesh.position.y = isEmptyPlot ? -0.025 : -0.208;
+    this.infiniteGroundMesh.freezeWorldMatrix();
     if (!sourceMat) return;
 
     this.infiniteGroundMat.albedoColor = sourceMat.albedoColor ? sourceMat.albedoColor.clone() : Color3.FromHexString('#587842');
-    this.infiniteGroundMat.roughness = Math.max(0.82, sourceMat.roughness ?? 0.92);
+    this.infiniteGroundMat.roughness = Math.max(0.84, sourceMat.roughness ?? 0.92);
     this.infiniteGroundMat.metallic = 0.0;
     this.infiniteGroundMat.environmentIntensity = sourceMat.environmentIntensity ?? 0.85;
     this.infiniteGroundMat.directIntensity = sourceMat.directIntensity ?? 1.1;
@@ -86,11 +90,58 @@ export class HorizonBackdropSystem {
       const tiled = new Texture(sourceMat.albedoTexture.url, this.scene);
       tiled.wrapU = Texture.WRAP_ADDRESSMODE;
       tiled.wrapV = Texture.WRAP_ADDRESSMODE;
-      tiled.uScale = 460;
-      tiled.vScale = 460;
+      // Match the exact ~4.2m/tile world-space scale of the center estate lawn (diameter 1640m / 4.2m ≈ 390 repeats)
+      tiled.uScale = 390;
+      tiled.vScale = 390;
       tiled.anisotropicFilteringLevel = 8;
       this.infiniteGroundMat.albedoTexture = tiled;
     }
+  }
+
+  /** Builds a strictly OPEN-ENDED 360° horizon cylinder (NO top cap, NO bottom cap — zero sky smear!). */
+  private createOpenCylinderMesh(name: string, radius: number, height: number, segments: number): Mesh {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const halfH = height * 0.5;
+
+    for (let i = 0; i <= segments; i++) {
+      const u = i / segments;
+      const theta = u * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const x = radius * cosT;
+      const z = radius * sinT;
+
+      // Bottom ring (v = 0)
+      positions.push(x, -halfH, z);
+      normals.push(-cosT, 0, -sinT);
+      uvs.push(u, 0);
+
+      // Top ring (v = 1)
+      positions.push(x, halfH, z);
+      normals.push(-cosT, 0, -sinT);
+      uvs.push(u, 1);
+    }
+
+    for (let i = 0; i < segments; i++) {
+      const b0 = i * 2;
+      const t0 = b0 + 1;
+      const b1 = b0 + 2;
+      const t1 = b0 + 3;
+      // Inward-facing winding
+      indices.push(b0, b1, t1, b0, t1, t0);
+    }
+
+    const mesh = new Mesh(name, this.scene);
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.uvs = uvs;
+    vd.indices = indices;
+    vd.applyToMesh(mesh, false);
+    return mesh;
   }
 
   public setBackdropPreset(preset: HorizonBackdropPreset): void {
@@ -111,17 +162,14 @@ export class HorizonBackdropSystem {
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
     // Tile 2x around the 1500m cylinder so mountains, treeline & city skyline read SMALL, crisp & realistically far away!
-    tex.uScale = preset === 'city' ? 2.0 : 2.0;
+    tex.uScale = 2.0;
+    tex.vScale = 1.0;
     tex.anisotropicFilteringLevel = 8;
     this.cylinderTex = tex;
 
-    // Open-ended 360° panoramic horizon cylinder resting firmly on the horizon line (Y = -5m..+105m)
-    const cyl = MeshBuilder.CreateCylinder(
-      'Horizon_Backdrop_Cylinder',
-      { diameter: 1500, height: 110, tessellation: 72, hasRings: false, enclose: false },
-      this.scene
-    );
-    cyl.position.y = 50;
+    // Strictly OPEN-ENDED 360° panoramic horizon cylinder (ZERO top/bottom caps!) resting on horizon (Y = -6m..+104m)
+    const cyl = this.createOpenCylinderMesh('Horizon_Backdrop_Cylinder', 750, 110, 96);
+    cyl.position.y = 49;
     const mat = new StandardMaterial('HorizonBackdropMat', this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;

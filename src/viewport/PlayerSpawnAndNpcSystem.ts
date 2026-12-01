@@ -254,10 +254,14 @@ export class PlayerSpawnAndNpcSystem {
         }
         if (cm.material instanceof PBRMaterial) {
           cm.material.metallic = 0.0;
-          cm.material.roughness = 1.0;
-          cm.material.metallicF0Factor = 0.0;
-          cm.material.specularIntensity = 0.0;
-          cm.material.environmentIntensity = 0.32;
+          cm.material.roughness = 0.92;
+          cm.material.metallicF0Factor = 0.04;
+          cm.material.specularIntensity = 0.10;
+          cm.material.environmentIntensity = 0.78;
+          cm.material.directIntensity = 0.68;
+          if (cm.material.albedoTexture) {
+            cm.material.albedoTexture.anisotropicFilteringLevel = 8;
+          }
           cm.material.clearCoat.isEnabled = false;
         }
         cm.metadata = { ...(cm.metadata || {}), isPlayerCharacter: true, playerPuppetKind: puppetKind, npcId, label };

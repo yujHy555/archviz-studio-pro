@@ -416,7 +416,7 @@ export class HdriSunRig {
       this.skyboxMesh = null;
     }
     // Gentle 0.055 microSurface smoothing removes 2K HDRI cubemap pixelation/blockiness while keeping crisp sky detail!
-    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 1200, 0.055, false);
+    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 3600, 0.055, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
       this.skyboxMesh.isVisible = this.skyboxVisibleByUser && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
