@@ -2458,11 +2458,11 @@ export class BlueprintGenerator {
     const dM = Math.min(48, coreD);
     const hM = Math.min(18, coreH);
 
-    // Expansive walkable matte exterior lawn surrounding the imported building at Y = -0.06m (zero edge cutoff!)
+    // Expansive walkable matte exterior lawn surrounding the imported building at Y = -0.06m (flush with infinite horizon skirt!)
     const siteW = Math.max(size.x + 120, 220);
     const siteD = Math.max(size.z + 120, 220);
-    const siteBase = MeshBuilder.CreateBox('Site_AAA_Estate_Lawn', { width: siteW, height: 0.3, depth: siteD }, this.scene);
-    siteBase.position.set(0, -0.21, 0);
+    const siteBase = MeshBuilder.CreateGround('Site_AAA_Estate_Lawn', { width: siteW, height: siteD, subdivisions: 2 }, this.scene);
+    siteBase.position.set(0, -0.06, 0);
     siteBase.material = this.matMgr.getMaterial('garden_lawn_pbr');
     siteBase.parent = root;
     siteBase.receiveShadows = true;

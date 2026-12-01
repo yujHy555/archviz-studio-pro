@@ -73,10 +73,10 @@ export class HorizonBackdropSystem {
    * Automatically matches the Infinite Horizon Ground Skirt's 2K PBR texture, world-space tile size,
    * and color tint to the active center plot / estate lawn so the horizon extends seamlessly like Lumion!
    */
-  public syncGroundMaterialFromSource(sourceMat: PBRMaterial | null, isEmptyPlot: boolean): void {
+  public syncGroundMaterialFromSource(sourceMat: PBRMaterial | null, isEmptyPlot: boolean, customY?: number): void {
     if (!this.infiniteGroundMat || !this.infiniteGroundMesh) return;
     this.infiniteGroundMesh.unfreezeWorldMatrix();
-    this.infiniteGroundMesh.position.y = isEmptyPlot ? -0.025 : -0.208;
+    this.infiniteGroundMesh.position.y = customY !== undefined ? customY : isEmptyPlot ? -0.025 : -0.208;
     this.infiniteGroundMesh.freezeWorldMatrix();
     if (!sourceMat) return;
 

@@ -216,6 +216,8 @@ class ArchvizStudioProApp {
   private archDefaultMaterials = new Map<string, Material | null>();
   private isRestoringSnapshot = false;
   private undoInProgress = false;
+  private quickUndoStack: Array<{ label: string; undo: () => void; redo: () => void }> = [];
+  private quickRedoStack: Array<{ label: string; undo: () => void; redo: () => void }> = [];
 
   private camGlide: {
     startPos: Vector3;
@@ -1650,6 +1652,8 @@ class ArchvizStudioProApp {
     if (!skipHistory) {
       // Cleanly isolate Undo/Redo history per scene so working in a New File NEVER jumps back to the default property!
       this.historyMgr.clear();
+      this.quickUndoStack = [];
+      this.quickRedoStack = [];
       this.superDuperPools?.clearAll();
     }
     const groundMatId = design.isEmptyPlot ? (design.plotGroundMaterial || 'garden_lawn_pbr') : 'garden_lawn_pbr';
@@ -1667,6 +1671,12 @@ class ArchvizStudioProApp {
     this.meshMaterialOverrides = {};
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
+    this.historyMgr.clear();
+    this.quickUndoStack = [];
+    this.quickRedoStack = [];
+    this.superDuperPools?.clearAll();
+    // Sync Infinite Horizon Ground Skirt seamlessly to the 2K garden lawn PBR at Y = -0.068m (flush beneath Site_AAA_Estate_Lawn!)
+    this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial('garden_lawn_pbr'), false, -0.068);
     this.activeRoomStopIdx = -1;
     this.camGlide = null;
     this.clearSelection();
@@ -1832,6 +1842,12 @@ class ArchvizStudioProApp {
     this.meshMaterialOverrides = {};
     this.hiddenArchMeshNames.clear();
     this.archDefaultMaterials.clear();
+    this.historyMgr.clear();
+    this.quickUndoStack = [];
+    this.quickRedoStack = [];
+    this.superDuperPools?.clearAll();
+    // Sync Infinite Horizon Ground Skirt seamlessly to the 2K garden lawn PBR at Y = -0.068m (flush beneath Site_AAA_Estate_Lawn!)
+    this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial('garden_lawn_pbr'), false, -0.068);
 
     this.setScenePreloader(
       28,
@@ -2311,8 +2327,8 @@ class ArchvizStudioProApp {
   private syncUndoRedoButtons(): void {
     const u = document.getElementById('btnUndo') as HTMLButtonElement | null;
     const r = document.getElementById('btnRedo') as HTMLButtonElement | null;
-    if (u) u.disabled = !(this.historyMgr.canUndo() || this.cubeGrid?.canUndo());
-    if (r) r.disabled = !(this.historyMgr.canRedo() || this.cubeGrid?.canRedo());
+    if (u) u.disabled = !(this.historyMgr.canUndo() || this.quickUndoStack.length > 0 || (this.cubeGrid?.active && this.cubeGrid?.canUndo()));
+    if (r) r.disabled = !(this.historyMgr.canRedo() || this.quickRedoStack.length > 0 || (this.cubeGrid?.active && this.cubeGrid?.canRedo()));
   }
 
   private async restoreSnapshot(snap: ProjectSnapshot): Promise<void> {
@@ -4871,8 +4887,19 @@ class ArchvizStudioProApp {
       this.toast('CubeGrid Undo (Ctrl+Z)');
       return;
     }
+    if (this.quickUndoStack.length > 0) {
+      const act = this.quickUndoStack.pop()!;
+      act.undo();
+      this.quickRedoStack.push(act);
+      this.syncUndoRedoButtons();
+      this.toast(`Undo: ${act.label} (Ctrl+Z)`);
+      return;
+    }
     const snap = this.historyMgr.undo();
-    if (!snap) return;
+    if (!snap) {
+      this.toast('Nothing more to undo in this scene');
+      return;
+    }
     this.undoInProgress = true;
     try {
       await this.restoreSnapshot(snap);
@@ -4887,6 +4914,14 @@ class ArchvizStudioProApp {
     if (this.cubeGrid.active && this.cubeGrid.canRedo() && this.cubeGrid.redo()) {
       this.syncUndoRedoButtons();
       this.toast('CubeGrid Redo (Ctrl+Y)');
+      return;
+    }
+    if (this.quickRedoStack.length > 0) {
+      const act = this.quickRedoStack.pop()!;
+      act.redo();
+      this.quickUndoStack.push(act);
+      this.syncUndoRedoButtons();
+      this.toast(`Redo: ${act.label} (Ctrl+Y)`);
       return;
     }
     const snap = this.historyMgr.redo();
@@ -5216,7 +5251,16 @@ class ArchvizStudioProApp {
         this.toast('Select any 3D surface or object first, then apply a Super Duper Material!');
         return;
       }
+      const prevMat = targetMesh.material;
       this.superDuperMats.applyToMesh(targetMesh, kind, true);
+      const nextMat = targetMesh.material;
+      this.quickUndoStack.push({
+        label: `Super Duper ${kind.replace('_', ' ')}`,
+        undo: () => { targetMesh.material = prevMat; this.superDuperMats.closePie(); },
+        redo: () => { targetMesh.material = nextMat; },
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
       this.toast(`✨ Applied Super Duper ${kind.replace('_', ' ').toUpperCase()} — drag the pie hub anywhere!`);
     };
     document.getElementById('btnSdGrass')?.addEventListener('click', () => applySuperDuperToSelected('mown_grass'));
@@ -5314,6 +5358,13 @@ class ArchvizStudioProApp {
       if (!this.charController.active) this.orbitCam.attachControl(false, true, 2);
       const pool = this.superDuperPools.spawnPoolAt(new Vector3(cx, gy, cz), { widthM: w, lengthM: l });
       this.selectedNode = pool.root;
+      this.quickUndoStack.push({
+        label: 'Place Super Duper Pool',
+        undo: () => { pool.root.setEnabled(false); this.superDuperPools.closePie(); },
+        redo: () => { pool.root.setEnabled(true); },
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
       this.toast(`🏊 Created ${w.toFixed(1)}m × ${l.toFixed(1)}m Super Duper Pool! Customize live in the Pie Menu!`);
     });
     document.getElementById('btnSdOpenPie')?.addEventListener('click', () => {
