@@ -51,7 +51,8 @@ export class HorizonBackdropSystem {
     mat.fogEnabled = true;
     disc.material = mat;
     disc.isPickable = false;
-    disc.receiveShadows = true;
+    // Only the center estate plot receives sharp directional shadows — prevents shadow-frustum border streaks across the 1200m skirt!
+    disc.receiveShadows = false;
     disc.freezeWorldMatrix();
     this.infiniteGroundMesh = disc;
     this.infiniteGroundMat = mat;
@@ -162,15 +163,21 @@ export class HorizonBackdropSystem {
     tex.hasAlpha = true;
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-    // Tile 2x around the 1500m cylinder so mountains, treeline & city skyline read SMALL, crisp & realistically far away!
-    tex.uScale = 2.0;
+    // Per-preset cinematic aspect & distance calibration on the 1150m outer rim (ZERO empty grass visible past the city!):
+    const presetCfg: Record<Exclude<HorizonBackdropPreset, 'off'>, { h: number; y: number; uScale: number }> = {
+      mountains: { h: 320, y: 144, uScale: 1.6 }, // Big, majestic, natural daylight mountain range!
+      treeline: { h: 145, y: 58, uScale: 3.2 },   // Crisp, unstretched lush daylight forest treeline!
+      city: { h: 195, y: 82, uScale: 2.4 },       // Distant neutral-toned architectural city skyline!
+    };
+    const cfg = presetCfg[preset];
+    tex.uScale = cfg.uScale;
     tex.vScale = 1.0;
-    tex.anisotropicFilteringLevel = 8;
+    tex.anisotropicFilteringLevel = 16;
     this.cylinderTex = tex;
 
-    // Strictly OPEN-ENDED 360° panoramic horizon cylinder (ZERO top/bottom caps!) sunk deeply below ground (Y = -13.5m..+161.5m)
-    const cyl = this.createOpenCylinderMesh('Horizon_Backdrop_Cylinder', 750, 175, 96);
-    cyl.position.y = 74;
+    // Strictly OPEN-ENDED 360° panoramic horizon cylinder placed at radius = 1150m (outer rim of 1200m infinite ground!)
+    const cyl = this.createOpenCylinderMesh('Horizon_Backdrop_Cylinder', 1150, cfg.h, 128);
+    cyl.position.y = cfg.y;
     const mat = new StandardMaterial('HorizonBackdropMat', this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;

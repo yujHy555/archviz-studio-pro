@@ -93,17 +93,17 @@ export class Lush3DGrassSystem {
 
       const grad = ctx.createLinearGradient(b.bx, H, tipX, tipY);
       if (b.hue === 0) {
-        grad.addColorStop(0.0, '#182d0d'); // Deep earthy shadow root AO
-        grad.addColorStop(0.48, '#36601c'); // Rich healthy mid-blade
-        grad.addColorStop(1.0, '#669430'); // Natural sunlit meadow tip
+        grad.addColorStop(0.0, '#3e6c1c'); // Soft natural lawn base (no dark black dots!)
+        grad.addColorStop(0.48, '#6ea330'); // Lush sunlit mid-blade
+        grad.addColorStop(1.0, '#a4d054'); // Bright velvety sunlit tip
       } else if (b.hue === 1) {
-        grad.addColorStop(0.0, '#1d3410');
-        grad.addColorStop(0.48, '#416e22');
-        grad.addColorStop(1.0, '#75a338');
+        grad.addColorStop(0.0, '#467620');
+        grad.addColorStop(0.48, '#7ab038');
+        grad.addColorStop(1.0, '#b2dc5e');
       } else {
-        grad.addColorStop(0.0, '#15290b');
-        grad.addColorStop(0.48, '#2f5719');
-        grad.addColorStop(1.0, '#5b882a');
+        grad.addColorStop(0.0, '#3a661a');
+        grad.addColorStop(0.48, '#64982c');
+        grad.addColorStop(1.0, '#96c44a');
       }
 
       ctx.beginPath();
@@ -130,7 +130,7 @@ export class Lush3DGrassSystem {
     const indices: number[] = [];
 
     const planes = 3; // 0°, 60°, 120° star cross + subtle organic outward splay
-    const halfW = 0.135; // Realistic ~27cm fine meadow tuft (matches human/architectural scale!)
+    const halfW = 0.22; // Soft overlapping velvety lawn tufts that merge cleanly without patchy dots!
     const h = 1.0; // Normalized height = 1.0m, scaled per instance by config.lengthM!
 
     for (let p = 0; p < planes; p++) {
@@ -164,22 +164,22 @@ export class Lush3DGrassSystem {
     const mat = new PBRMaterial('Lush3DGrassPBR', this.scene);
     const tex = this.createBotanicalBladeTexture();
     mat.albedoTexture = tex;
-    mat.albedoColor = Color3.FromHexString('#7ea84a'); // Keeps blades deeply green under bright midday HDRI/sun (never white!)
+    mat.albedoColor = Color3.FromHexString('#a6d65c'); // Matches sunlit velvety lawn PBR cleanly!
     mat.useAlphaFromAlbedoTexture = false;
     mat.transparencyMode = Material.MATERIAL_ALPHATEST;
-    mat.alphaCutOff = 0.38;
+    mat.alphaCutOff = 0.34;
     mat.metallic = 0.0;
-    mat.roughness = 0.90;
-    mat.specularIntensity = 0.14;
-    mat.environmentIntensity = 0.52;
-    mat.directIntensity = 0.90;
+    mat.roughness = 0.88;
+    mat.specularIntensity = 0.12;
+    mat.environmentIntensity = 0.72;
+    mat.directIntensity = 1.05;
     mat.backFaceCulling = false;
-    // Keep subsurface translucency OFF so bright sun + upward normals never bleach grass blades white!
     mat.subSurface.isTranslucencyEnabled = false;
     this.tuftMat = mat;
 
     mesh.material = mat;
-    mesh.receiveShadows = true;
+    // Disable self-shadowing on thin grass blades so tufts NEVER turn into dark patchy speckles!
+    mesh.receiveShadows = false;
     mesh.isPickable = false;
     mesh.checkCollisions = false;
     mesh.alwaysSelectAsActiveMesh = true;

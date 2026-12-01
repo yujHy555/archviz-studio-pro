@@ -374,6 +374,61 @@ export class AssetMaterialManager {
         roughnessVal: 0.98,
       },
       {
+        id: 'pool_mosaic_teal',
+        name: 'Deep Teal Pool Mosaic 2K',
+        category: 'Exterior',
+        diffuse: '/assets/textures/pool_mosaic_teal/diffuse.jpg',
+        normal: '/assets/textures/pool_mosaic_teal/normal.jpg',
+        roughness: '/assets/textures/pool_mosaic_teal/roughness.jpg',
+        swatchColor: '#1f6f8b',
+        metallic: 0.05,
+        roughnessVal: 0.22,
+      },
+      {
+        id: 'travertine_paver_2k',
+        name: 'Travertine Outdoor Paver 2K',
+        category: 'Stone',
+        diffuse: '/assets/textures/travertine_paver_2k/diffuse.jpg',
+        normal: '/assets/textures/travertine_paver_2k/normal.jpg',
+        roughness: '/assets/textures/travertine_paver_2k/roughness.jpg',
+        swatchColor: '#d9d0c1',
+        metallic: 0.0,
+        roughnessVal: 0.72,
+      },
+      {
+        id: 'cedar_slats_2k',
+        name: 'Warm Cedar Timber Slats 2K',
+        category: 'Wood',
+        diffuse: '/assets/textures/cedar_slats_2k/diffuse.jpg',
+        normal: '/assets/textures/cedar_slats_2k/normal.jpg',
+        roughness: '/assets/textures/cedar_slats_2k/roughness.jpg',
+        swatchColor: '#a66b3c',
+        metallic: 0.0,
+        roughnessVal: 0.64,
+      },
+      {
+        id: 'stacked_stone_2k',
+        name: 'Dry-Stack Feature Stone 2K',
+        category: 'Stone',
+        diffuse: '/assets/textures/stacked_stone_2k/diffuse.jpg',
+        normal: '/assets/textures/stacked_stone_2k/normal.jpg',
+        roughness: '/assets/textures/stacked_stone_2k/roughness.jpg',
+        swatchColor: '#9c9284',
+        metallic: 0.0,
+        roughnessVal: 0.86,
+      },
+      {
+        id: 'anodized_black_metal',
+        name: 'Anodized Black Window Metal 2K',
+        category: 'Metal',
+        diffuse: '/assets/textures/anodized_black_metal/diffuse.jpg',
+        normal: '/assets/textures/anodized_black_metal/normal.jpg',
+        roughness: '/assets/textures/anodized_black_metal/roughness.jpg',
+        swatchColor: '#1e2228',
+        metallic: 0.86,
+        roughnessVal: 0.34,
+      },
+      {
         id: 'brushed_bronze',
         name: 'Brushed Bronze Metal',
         category: 'Metal',
@@ -733,6 +788,10 @@ export class AssetMaterialManager {
       bctx.fillRect(0, p + 1, size, 3);
     }
 
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    bump.wrapU = Texture.WRAP_ADDRESSMODE;
+    bump.wrapV = Texture.WRAP_ADDRESSMODE;
     diff.anisotropicFilteringLevel = 16;
     bump.anisotropicFilteringLevel = 16;
     diff.update(true);
@@ -870,6 +929,8 @@ export class AssetMaterialManager {
     } else {
       if (spec.diffuse) {
         const diff = new Texture(spec.diffuse, this.scene);
+        diff.wrapU = Texture.WRAP_ADDRESSMODE;
+        diff.wrapV = Texture.WRAP_ADDRESSMODE;
         diff.anisotropicFilteringLevel = 16;
         mat.albedoTexture = diff;
         mat.albedoColor = Color3.White();
@@ -879,6 +940,8 @@ export class AssetMaterialManager {
 
       if (spec.normal) {
         const norm = new Texture(spec.normal, this.scene);
+        norm.wrapU = Texture.WRAP_ADDRESSMODE;
+        norm.wrapV = Texture.WRAP_ADDRESSMODE;
         norm.anisotropicFilteringLevel = 16;
         mat.bumpTexture = norm;
         mat.bumpTexture.level = 0.85;
@@ -886,6 +949,8 @@ export class AssetMaterialManager {
 
       if (spec.roughness) {
         const rough = new Texture(spec.roughness, this.scene);
+        rough.wrapU = Texture.WRAP_ADDRESSMODE;
+        rough.wrapV = Texture.WRAP_ADDRESSMODE;
         rough.anisotropicFilteringLevel = 16;
         mat.metallicTexture = rough;
         mat.useRoughnessFromMetallicTextureGreen = true;
@@ -954,13 +1019,70 @@ export class AssetMaterialManager {
   }
 
   /**
-   * Toggles Parallax Occlusion Mapping (POM) micro-displacement across all bump-mapped architectural PBR materials
-   * (stone pavers, sandstone, concrete, decking, plaster, lawn) with zero extra geometry!
+   * Packs a true micro-height field derived from diffuse luminance into a bumpTexture's Alpha channel
+   * so Babylon.js Parallax Occlusion Mapping (POM) renders genuine, unmistakable 3D surface depth!
    */
-  public setGlobalPomDisplacement(enabled: boolean, scaleBias = 0.045): void {
-    const safeBias = Math.max(0.005, Math.min(0.12, scaleBias));
+  public packPomHeightIntoNormal(mat: PBRMaterial): void {
+    if (!mat || !mat.bumpTexture || (mat as unknown as { _pomHeightPacked?: boolean })._pomHeightPacked) return;
+    const normTex = mat.bumpTexture;
+    const diffTex = mat.albedoTexture;
+    if (!(normTex instanceof Texture) || !normTex.url) return;
+    (mat as unknown as { _pomHeightPacked?: boolean })._pomHeightPacked = true;
+
+    const nImg = new Image();
+    nImg.crossOrigin = 'anonymous';
+    const dImg = new Image();
+    dImg.crossOrigin = 'anonymous';
+    const diffUrl = diffTex instanceof Texture && diffTex.url ? diffTex.url : normTex.url;
+
+    let loaded = 0;
+    const tryPack = () => {
+      loaded++;
+      if (loaded < 2) return;
+      const S = 512;
+      const nc = document.createElement('canvas');
+      nc.width = S; nc.height = S;
+      const nctx = nc.getContext('2d');
+      const dc = document.createElement('canvas');
+      dc.width = S; dc.height = S;
+      const dctx = dc.getContext('2d');
+      if (!nctx || !dctx) return;
+      nctx.drawImage(nImg, 0, 0, S, S);
+      dctx.drawImage(dImg, 0, 0, S, S);
+      const nData = nctx.getImageData(0, 0, S, S);
+      const dData = dctx.getImageData(0, 0, S, S);
+      for (let i = 0; i < nData.data.length; i += 4) {
+        // High-contrast luminance height map packed into Alpha channel for dramatic POM raymarching!
+        const luma = dData.data[i] * 0.3 + dData.data[i + 1] * 0.59 + dData.data[i + 2] * 0.11;
+        nData.data[i + 3] = Math.max(0, Math.min(255, Math.round(luma)));
+      }
+      const packed = new DynamicTexture(`${mat.name}_POMNormalHeight`, { width: S, height: S }, this.scene, true);
+      packed.wrapU = Texture.WRAP_ADDRESSMODE;
+      packed.wrapV = Texture.WRAP_ADDRESSMODE;
+      packed.uScale = normTex.uScale;
+      packed.vScale = normTex.vScale;
+      packed.level = Math.max(1.0, normTex.level);
+      packed.anisotropicFilteringLevel = 16;
+      const pctx = packed.getContext() as unknown as CanvasRenderingContext2D;
+      pctx.putImageData(nData, 0, 0);
+      packed.update(true);
+      mat.bumpTexture = packed;
+    };
+    nImg.onload = tryPack;
+    dImg.onload = tryPack;
+    nImg.src = normTex.url;
+    dImg.src = diffUrl;
+  }
+
+  /**
+   * Toggles Parallax Occlusion Mapping (POM) micro-displacement across all bump-mapped architectural PBR materials
+   * (stone pavers, sandstone, concrete, decking, plaster, lawn) with genuine Alpha-channel height maps!
+   */
+  public setGlobalPomDisplacement(enabled: boolean, scaleBias = 0.065): void {
+    const safeBias = Math.max(0.01, Math.min(0.16, scaleBias));
     for (const mat of this.matCache.values()) {
       if (!mat || !mat.bumpTexture) continue;
+      if (enabled) this.packPomHeightIntoNormal(mat);
       mat.useParallax = enabled;
       mat.useParallaxOcclusion = enabled;
       mat.parallaxScaleBias = safeBias;

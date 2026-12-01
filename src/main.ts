@@ -5289,6 +5289,7 @@ class ArchvizStudioProApp {
       const on = (document.getElementById('chkInspPom') as HTMLInputElement | null)?.checked ?? false;
       const d = Number((document.getElementById('slInspPomDepth') as HTMLInputElement | null)?.value ?? 0.045);
       const vd = document.getElementById('valInspPomDepth'); if (vd) vd.textContent = d.toFixed(3);
+      if (on) this.matMgr.packPomHeightIntoNormal(mat);
       mat.useParallax = on;
       mat.useParallaxOcclusion = on;
       mat.parallaxScaleBias = d;
