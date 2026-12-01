@@ -1585,6 +1585,21 @@
           </label>
 
           <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
+            <label class="toggle-row" title="Photorealistic Lumion-style 3D Long Grass (1 GPU Draw Call, auto-excludes house/patio/pool)">
+              <span style="color: #86efac; font-weight: 700">🌱 Photorealistic 3D Long Grass</span>
+              <input id="chkLushGrass" type="checkbox" />
+            </label>
+            <div class="slider-group" style="margin-top: 4px">
+              <div class="slider-head"><span>Grass Length</span><span id="valLushGrassLen" class="slider-val">20 cm</span></div>
+              <input id="slLushGrassLen" type="range" min="0.08" max="0.42" step="0.02" value="0.20" class="studio-range" />
+            </div>
+            <div class="slider-group">
+              <div class="slider-head"><span>Grass Density</span><span id="valLushGrassDens" class="slider-val">4,800</span></div>
+              <input id="slLushGrassDens" type="range" min="1500" max="8000" step="500" value="4800" class="studio-range" />
+            </div>
+          </div>
+
+          <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
             <div style="font-size: 10px; font-weight: 700; color: #6ee7b7; letter-spacing: 0.05em; margin-bottom: 5px">🌿 INTELLIGENT OBJECT / TREE SCATTER</div>
             <select id="selScatterAsset" class="studio-select" style="margin-bottom: 5px">
               <option value="jacaranda_tree" selected>Jacaranda Tree</option>

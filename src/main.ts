@@ -52,6 +52,7 @@ import {
   TerrainPaintMaterialId,
 } from './terrain/MapNgTerrainSystem';
 import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
+import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
 import { ScatterBrushSystem } from './viewport/ScatterBrushSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
@@ -264,6 +265,7 @@ class ArchvizStudioProApp {
   private solidObstacleCacheTime = 0;
   private terrainSystem!: MapNgTerrainSystem;
   private horizonBackdrop!: HorizonBackdropSystem;
+  private lushGrass!: Lush3DGrassSystem;
   private scatterBrush!: ScatterBrushSystem;
   private cadUnderlay!: CadVectorUnderlayStudio;
   private newPlotMode: 'flat' | 'mapng' = 'flat';
@@ -530,6 +532,13 @@ class ArchvizStudioProApp {
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
     this.terrainSystem = new MapNgTerrainSystem(this.scene, this.sunRig.shadowGen);
     this.horizonBackdrop = new HorizonBackdropSystem(this.scene);
+    this.lushGrass = new Lush3DGrassSystem(this.scene);
+    this.lushGrass.sampleGroundY = (x, z) => {
+      const ty = this.terrainSystem?.getHeightAt(x, z);
+      if (ty !== null && ty !== undefined) return ty;
+      return this.activeDesign?.isEmptyPlot ? 0 : -0.19;
+    };
+    this.lushGrass.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
     this.scatterBrush = new ScatterBrushSystem(this.scene, this.matMgr);
     this.scatterBrush.sampleGroundY = (x, z) => {
       const ty = this.terrainSystem?.getHeightAt(x, z);
@@ -4879,6 +4888,52 @@ class ArchvizStudioProApp {
     chkInfHorizon?.addEventListener('change', () => {
       this.horizonBackdrop.setInfiniteHorizonEnabled(chkInfHorizon.checked);
     });
+
+    // 2B. Photorealistic Lumion-Style 3D Long Grass (1 GPU Draw Call, auto-excludes house/patio/pool!)
+    const chkLushGrass = document.getElementById('chkLushGrass') as HTMLInputElement | null;
+    const slGrassLen = document.getElementById('slLushGrassLen') as HTMLInputElement | null;
+    const slGrassDens = document.getElementById('slLushGrassDens') as HTMLInputElement | null;
+    const computeGrassExclusions = (): GrassExclusionRect[] => {
+      const d = this.activeDesign;
+      if (!d || d.isEmptyPlot) return [];
+      const hw = (d.widthM || 18) * 0.5;
+      const hd = (d.depthM || 14) * 0.5;
+      const rects: GrassExclusionRect[] = [
+        // Main house + surrounding cobble apron/patio
+        { minX: -hw - 1.6, maxX: hw + 1.6, minZ: -hd - 1.6, maxZ: hd + (d.hasPool ? 9.6 : 4.2) },
+      ];
+      if (d.hasGarage) {
+        rects.push({ minX: -hw - 7.8, maxX: -hw + 0.5, minZ: -hd - 9.5, maxZ: hd + 1.5 });
+      }
+      return rects;
+    };
+    const syncLushGrass = (notify = false) => {
+      const enabled = chkLushGrass?.checked ?? false;
+      const lengthM = Number(slGrassLen?.value ?? 0.20);
+      const density = Number(slGrassDens?.value ?? 4800);
+      const vl = document.getElementById('valLushGrassLen'); if (vl) vl.textContent = `${Math.round(lengthM * 100)} cm`;
+      const vd = document.getElementById('valLushGrassDens'); if (vd) vd.textContent = density.toLocaleString();
+      const rad = this.terrainSystem?.isActive
+        ? Math.min(75, Math.max(26, Math.max(this.terrainSystem.widthM, this.terrainSystem.depthM) * 0.42))
+        : Math.max(28, Math.max(this.activeDesign?.widthM || 24, this.activeDesign?.depthM || 24) * 1.45);
+      this.lushGrass.setExclusions(computeGrassExclusions());
+      this.lushGrass.updateConfig({ enabled, lengthM, density, radiusM: rad });
+      if (notify) {
+        this.toast(
+          enabled
+            ? `🌱 Photorealistic 3D Long Grass: ON (${Math.round(lengthM * 100)}cm • ${density.toLocaleString()} tufts)`
+            : '🌱 Photorealistic 3D Long Grass: OFF'
+        );
+      }
+    };
+    chkLushGrass?.addEventListener('change', () => syncLushGrass(true));
+    slGrassLen?.addEventListener('input', () => syncLushGrass(false));
+    slGrassDens?.addEventListener('input', () => syncLushGrass(false));
+    const prevTerrCbForGrass = this.terrainSystem.onTerrainChanged;
+    this.terrainSystem.onTerrainChanged = () => {
+      prevTerrCbForGrass?.();
+      if (this.lushGrass?.config.enabled) syncLushGrass(false);
+    };
 
     // 3. Intelligent Object / Tree / Plant Scattering Brush
     const selScatterAsset = document.getElementById('selScatterAsset') as HTMLSelectElement | null;

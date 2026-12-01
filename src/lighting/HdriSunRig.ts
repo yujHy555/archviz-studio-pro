@@ -81,7 +81,7 @@ export class HdriSunRig {
   public shadowResolution = 2048;
   public shadowPcssEnabled = false; // PCF + transparencyShadow gives guaranteed crisp alpha-leaf tree shadows on all GPUs!
   public shadowDarkness = 0.22; // Lower = darker crisp architectural shadows (0.0..0.8)
-  public shadowBias = 0.0011; // Crisp shadows with zero diagonal acne AND watertight wall-corner grounding!
+  public shadowBias = 0.0014; // Zero diagonal shadow-acne striations on grazing stucco walls!
   public ssaoEnabled = false;
   public ssaoStrength = 1.15;
   public ssaoRadius = 1.6;
@@ -157,7 +157,7 @@ export class HdriSunRig {
     sg.filteringQuality = this.shadowPcssEnabled ? ShadowGenerator.QUALITY_LOW : ShadowGenerator.QUALITY_MEDIUM;
     sg.contactHardeningLightSizeUVRatio = 0.035;
     sg.bias = this.shadowBias;
-    sg.normalBias = 0.006;
+    sg.normalBias = 0.028;
     // Keep transparencyShadow OFF so skinned glTF characters NEVER stall ShadowGenerator.isReady() or hide receiveShadows meshes!
     sg.transparencyShadow = false;
     sg.enableSoftTransparentShadow = false;
