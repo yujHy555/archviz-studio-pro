@@ -53,6 +53,8 @@ import {
 } from './terrain/MapNgTerrainSystem';
 import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
 import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
+import { AmbientBirdsSystem, BirdBehaviorPreset } from './environment/AmbientBirdsSystem';
+import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
 import { ScatterBrushSystem } from './viewport/ScatterBrushSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
@@ -267,6 +269,8 @@ class ArchvizStudioProApp {
   private terrainSystem!: MapNgTerrainSystem;
   private horizonBackdrop!: HorizonBackdropSystem;
   private lushGrass!: Lush3DGrassSystem;
+  private ambientBirds!: AmbientBirdsSystem;
+  private superDuperMats!: SuperDuperMaterialSystem;
   private scatterBrush!: ScatterBrushSystem;
   private cadUnderlay!: CadVectorUnderlayStudio;
   private newPlotMode: 'flat' | 'mapng' = 'flat';
@@ -533,6 +537,8 @@ class ArchvizStudioProApp {
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
     this.terrainSystem = new MapNgTerrainSystem(this.scene, this.sunRig.shadowGen);
     this.horizonBackdrop = new HorizonBackdropSystem(this.scene);
+    this.ambientBirds = new AmbientBirdsSystem(this.scene);
+    this.superDuperMats = new SuperDuperMaterialSystem(this.scene);
     this.lushGrass = new Lush3DGrassSystem(this.scene);
     this.lushGrass.sampleGroundY = (x, z) => {
       const ty = this.terrainSystem?.getHeightAt(x, z);
@@ -5055,7 +5061,7 @@ class ArchvizStudioProApp {
       const overlay = document.createElement('div');
       overlay.id = 'scatterPieOverlay';
       overlay.style.cssText =
-        'position:fixed;inset:0;z-index:9600;display:flex;align-items:center;justify-content:center;background:rgba(2,6,14,0.34);backdrop-filter:blur(2px);';
+        'position:fixed;inset:0;z-index:9600;display:flex;align-items:center;justify-content:center;background:transparent;';
       overlay.addEventListener('click', (e) => {
         if (e.target === overlay) closeScatterPie();
       });
@@ -5177,6 +5183,47 @@ class ArchvizStudioProApp {
 
     btnScatterTop?.addEventListener('click', openScatterPie);
     btnScatterSide?.addEventListener('click', openScatterPie);
+
+    // 3B. Distant Ambient Birds Preset Selector
+    const selBirds = document.getElementById('selAmbientBirds') as HTMLSelectElement | null;
+    selBirds?.addEventListener('change', () => {
+      const preset = selBirds.value as BirdBehaviorPreset;
+      this.ambientBirds?.setPreset(preset);
+      this.toast(`🕊️ Ambient Birds → ${selBirds.options[selBirds.selectedIndex]?.text || preset}`);
+    });
+
+    // 3C. Super Duper Procedural + PBR Materials (Mown Grass, Pro Concrete, Pro Glass) + Draggable Zero-Blur Pie Menu!
+    const applySuperDuperToSelected = (kind: SuperDuperMaterialKind) => {
+      const targetMesh =
+        this.selectedNode instanceof AbstractMesh
+          ? this.selectedNode
+          : this.selectedFurniture?.meshes.find((m) => m.getTotalVertices() > 0) || null;
+      if (!targetMesh) {
+        this.toast('Select any 3D surface or object first, then apply a Super Duper Material!');
+        return;
+      }
+      this.superDuperMats.applyToMesh(targetMesh, kind, true);
+      this.toast(`✨ Applied Super Duper ${kind.replace('_', ' ').toUpperCase()} — drag the pie hub anywhere!`);
+    };
+    document.getElementById('btnSdGrass')?.addEventListener('click', () => applySuperDuperToSelected('mown_grass'));
+    document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
+    document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
+    document.getElementById('btnSdOpenPie')?.addEventListener('click', () => {
+      const targetMesh =
+        this.selectedNode instanceof AbstractMesh
+          ? this.selectedNode
+          : this.selectedFurniture?.meshes.find((m) => m.getTotalVertices() > 0) || null;
+      if (!targetMesh) {
+        this.toast('Select a surface with a Super Duper Material first!');
+        return;
+      }
+      const kind = this.superDuperMats.getMeshSuperDuperKind(targetMesh);
+      if (kind) {
+        this.superDuperMats.openDraggablePie(targetMesh);
+      } else {
+        this.superDuperMats.applyToMesh(targetMesh, 'mown_grass', true);
+      }
+    });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && scatterPieEl) {
         closeScatterPie();
@@ -5843,14 +5890,16 @@ class ArchvizStudioProApp {
     }
     const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
 
-    // Dynamic Player Shadow Frustum Tracking on large MapNG Real-World Terrains so shadows NEVER clip!
-    if (this.charController.active && this.terrainSystem?.isActive && this.sunRig?.sunLight) {
+    // Dynamic Player Shadow Frustum Tracking in ALL scenes (presets, new plots & MapNG terrains) so shadows NEVER clip or spike!
+    if (this.charController.active && this.sunRig?.sunLight) {
       const p = this.charController.position;
       const dir = this.sunRig.sunLight.direction;
       if (dir) {
         this.sunRig.sunLight.position.set(p.x - dir.x * 42, p.y - dir.y * 42, p.z - dir.z * 42);
       }
     }
+    const birdAnchor = this.charController?.active ? this.charController.position : this.orbitCam?.target;
+    this.ambientBirds?.update(dt, birdAnchor);
 
     // Dynamically scale Right-Mouse-Button pan speed AND strictly prevent Editor Camera from clipping beneath the floor/terrain!
     if (this.scene.activeCamera === this.orbitCam) {

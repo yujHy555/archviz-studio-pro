@@ -1327,6 +1327,15 @@
               <span>Quick Swap PBR</span>
             </div>
             <select id="inspMatSwap" class="mini-select full-w"></select>
+            <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(56, 189, 248, 0.22)">
+              <div style="font-size: 9.5px; font-weight: 700; color: #38bdf8; letter-spacing: 0.05em; margin-bottom: 4px">✨ SUPER DUPER PROCEDURAL + PBR MATERIALS</div>
+              <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px">
+                <button id="btnSdGrass" type="button" class="chip-btn" title="Apply Super Duper Mown Grass (Stripes/Boxes + Real 2K PBR) & open draggable Pie Menu">🌿 Mown Grass</button>
+                <button id="btnSdConcrete" type="button" class="chip-btn" title="Apply Super Duper Architectural Concrete (Panels/Board-Formed + Real 2K PBR) & open draggable Pie Menu">🧱 Concrete</button>
+                <button id="btnSdGlass" type="button" class="chip-btn" title="Apply Super Duper Pro Glass (Fake Reflections/Refraction/Fresnel/IOR) & open draggable Pie Menu">🪟 Pro Glass</button>
+              </div>
+              <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
+            </div>
 
             <div class="slider-row">
               <span>Albedo Tint</span>
@@ -1595,13 +1604,23 @@
               <input id="chkLushGrass" type="checkbox" />
             </label>
             <div class="slider-group" style="margin-top: 4px">
-              <div class="slider-head"><span>Grass Length</span><span id="valLushGrassLen" class="slider-val">20 cm</span></div>
-              <input id="slLushGrassLen" type="range" min="0.08" max="0.42" step="0.02" value="0.20" class="studio-range" />
+              <div class="slider-head"><span>Grass Length</span><span id="valLushGrassLen" class="slider-val">14 cm</span></div>
+              <input id="slLushGrassLen" type="range" min="0.06" max="0.42" step="0.02" value="0.14" class="studio-range" />
             </div>
             <div class="slider-group">
-              <div class="slider-head"><span>Grass Density</span><span id="valLushGrassDens" class="slider-val">4,800</span></div>
-              <input id="slLushGrassDens" type="range" min="1500" max="8000" step="500" value="4800" class="studio-range" />
+              <div class="slider-head"><span>Grass Density</span><span id="valLushGrassDens" class="slider-val">11,000</span></div>
+              <input id="slLushGrassDens" type="range" min="1500" max="16000" step="500" value="11000" class="studio-range" />
             </div>
+          </div>
+
+          <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
+            <div style="font-size: 10px; font-weight: 700; color: #7dd3fc; letter-spacing: 0.05em; margin-bottom: 5px">🕊️ DISTANT AMBIENT BIRDS</div>
+            <select id="selAmbientBirds" class="studio-select" title="Distant realistic ambient birds with flight behaviour presets">
+              <option value="off">Off</option>
+              <option value="thermal_soar" selected>Soaring Thermal Circles</option>
+              <option value="migrating_flock">Distant Migrating Flock (V-Formation)</option>
+              <option value="coastal_glide">Gentle Coastal Glide</option>
+            </select>
           </div>
 
           <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">

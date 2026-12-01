@@ -1,0 +1,513 @@
+import {
+  Scene,
+  AbstractMesh,
+  PBRMaterial,
+  DynamicTexture,
+  Texture,
+  Color3,
+} from '@babylonjs/core';
+import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
+
+export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'pro_glass';
+
+export interface SuperDuperGrassParams {
+  style: 'stripes' | 'boxes' | 'diagonal' | 'organic';
+  patternSize: number;     // 2..20 repeats across tile
+  mowContrast: number;     // 0..1
+  pbrShowThrough: number;  // 0..1 (amount of real 2K PBR grass texture shown through)
+  uvScale: number;         // 0.25..40
+  roughness: number;       // 0.55..1.0
+  lushTint: string;        // hex
+}
+
+export interface SuperDuperConcreteParams {
+  style: 'board_formed' | 'cast_panels' | 'polished_trowel' | 'brutalist';
+  panelSize: number;       // 2..16
+  seamContrast: number;    // 0..1
+  pbrShowThrough: number;  // 0..1
+  uvScale: number;         // 0.25..40
+  roughness: number;       // 0.18..0.98
+  tint: string;            // hex
+}
+
+export interface SuperDuperGlassParams {
+  fakeReflection: number;  // 0..1.8
+  fakeRefraction: number;  // 0..1.0 (thermal bow + refraction distortion)
+  fresnelPower: number;    // 1.0..5.0
+  baseOpacity: number;     // 0.05..0.65
+  ior: number;             // 1.1..2.2
+  roughness: number;       // 0.01..0.42
+  tint: string;            // hex
+}
+
+interface SuperDuperInstance {
+  kind: SuperDuperMaterialKind;
+  material: PBRMaterial;
+  dynTex?: DynamicTexture;
+  glassPlugin?: UE5ThinGlassPlugin;
+  grass?: SuperDuperGrassParams;
+  concrete?: SuperDuperConcreteParams;
+  glass?: SuperDuperGlassParams;
+}
+
+/**
+ * Super Duper Materials Engine + Draggable Zero-Blur Radial Pie Menu:
+ * - Hybrid Real 2K PBR + Live Procedural Architectural Shaders for:
+ *     1) 🌿 Super Duper Mown Grass (Stripes / Boxes / Diagonal / Organic + Real PBR Show-Through)
+ *     2) 🧱 Super Duper Architectural Concrete (Board-Formed / Cast Panels / Trowel / Brutalist + Real PBR)
+ *     3) 🪟 Super Duper Pro Glass (Fake Reflections, Fake Refraction/Distortion, Fresnel, IOR, Opacity, Tint)
+ * - ZERO background blur & fully draggable center hub so you observe the live 3D view completely unobstructed!
+ */
+export class SuperDuperMaterialSystem {
+  private scene: Scene;
+  private instances = new WeakMap<AbstractMesh, SuperDuperInstance>();
+  private pbrImgCache = new Map<string, HTMLImageElement>();
+  private pieEl: HTMLDivElement | null = null;
+  private piePos = { x: 0, y: 0, initialized: false };
+
+  constructor(scene: Scene) {
+    this.scene = scene;
+    this.preloadPbrImage('/assets/textures/garden_lawn_pbr/diffuse.jpg');
+    this.preloadPbrImage('/assets/textures/arch_concrete/diffuse.jpg');
+  }
+
+  private preloadPbrImage(url: string): Promise<HTMLImageElement | null> {
+    const existing = this.pbrImgCache.get(url);
+    if (existing && existing.complete && existing.naturalWidth > 0) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        this.pbrImgCache.set(url, img);
+        resolve(img);
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  }
+
+  public getMeshSuperDuperKind(mesh: AbstractMesh | null): SuperDuperMaterialKind | null {
+    if (!mesh) return null;
+    return this.instances.get(mesh)?.kind ?? null;
+  }
+
+  public applyToMesh(mesh: AbstractMesh, kind: SuperDuperMaterialKind, openPie = true): void {
+    let inst = this.instances.get(mesh);
+    if (!inst || inst.kind !== kind) {
+      if (kind === 'mown_grass') {
+        const dynTex = new DynamicTexture(`SD_MownGrass_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_MownGrassMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.metallic = 0.0;
+        mat.roughness = 0.88;
+        mat.environmentIntensity = 0.85;
+        mat.directIntensity = 1.05;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          grass: {
+            style: 'stripes',
+            patternSize: 6,
+            mowContrast: 0.42,
+            pbrShowThrough: 0.85,
+            uvScale: 6.0,
+            roughness: 0.88,
+            lushTint: '#7ab03d',
+          },
+        };
+        this.instances.set(mesh, inst);
+        void this.renderGrassTexture(inst);
+      } else if (kind === 'arch_concrete') {
+        const dynTex = new DynamicTexture(`SD_Concrete_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_ConcreteMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.metallic = 0.0;
+        mat.roughness = 0.68;
+        mat.environmentIntensity = 0.9;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          concrete: {
+            style: 'cast_panels',
+            panelSize: 4,
+            seamContrast: 0.55,
+            pbrShowThrough: 0.82,
+            uvScale: 3.0,
+            roughness: 0.68,
+            tint: '#d6d4cf',
+          },
+        };
+        this.instances.set(mesh, inst);
+        void this.renderConcreteTexture(inst);
+      } else {
+        const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
+        created.material.backFaceCulling = false;
+        mesh.material = created.material;
+        inst = {
+          kind,
+          material: created.material,
+          glassPlugin: created.plugin,
+          glass: {
+            fakeReflection: 1.05,
+            fakeRefraction: 0.35,
+            fresnelPower: 2.2,
+            baseOpacity: 0.18,
+            ior: 1.52,
+            roughness: 0.025,
+            tint: '#c8e4ea',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.applyGlassParams(inst);
+      }
+    }
+    if (openPie) this.openDraggablePie(mesh, inst);
+  }
+
+  private async renderGrassTexture(inst: SuperDuperInstance): Promise<void> {
+    if (!inst.dynTex || !inst.grass) return;
+    const p = inst.grass;
+    const ctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+    const S = 1024;
+
+    // 1. Base procedural vibrant meadow ground
+    ctx.fillStyle = p.lushTint;
+    ctx.fillRect(0, 0, S, S);
+
+    // 2. Blend Real 2K PBR Grass Texture according to pbrShowThrough (0..1)
+    const pbrImg = await this.preloadPbrImage('/assets/textures/garden_lawn_pbr/diffuse.jpg');
+    if (pbrImg && p.pbrShowThrough > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.pbrShowThrough));
+      ctx.drawImage(pbrImg, 0, 0, S, S);
+      ctx.restore();
+    }
+
+    // 3. Procedural Mowing Pattern Overlay (Stripes / Boxes / Diagonal / Organic)
+    const bands = Math.max(2, Math.round(p.patternSize));
+    const step = S / bands;
+    const c = Math.max(0, Math.min(1, p.mowContrast));
+
+    ctx.save();
+    if (p.style === 'stripes') {
+      for (let i = 0; i < bands; i++) {
+        ctx.fillStyle = i % 2 === 0 ? `rgba(215, 255, 130, ${c * 0.24})` : `rgba(18, 45, 10, ${c * 0.26})`;
+        ctx.fillRect(i * step, 0, step, S);
+      }
+    } else if (p.style === 'boxes') {
+      for (let y = 0; y < bands; y++) {
+        for (let x = 0; x < bands; x++) {
+          const light = (x + y) % 2 === 0;
+          ctx.fillStyle = light ? `rgba(215, 255, 130, ${c * 0.24})` : `rgba(18, 45, 10, ${c * 0.26})`;
+          ctx.fillRect(x * step, y * step, step, step);
+        }
+      }
+    } else if (p.style === 'diagonal') {
+      ctx.translate(S * 0.5, S * 0.5);
+      ctx.rotate(Math.PI * 0.25);
+      for (let i = -bands; i <= bands * 2; i++) {
+        ctx.fillStyle = Math.abs(i) % 2 === 0 ? `rgba(215, 255, 130, ${c * 0.22})` : `rgba(18, 45, 10, ${c * 0.24})`;
+        ctx.fillRect(i * step - S, -S * 1.5, step, S * 3);
+      }
+    } else {
+      // Organic Twinmotion-style sunlit clover & meadow tonal patches
+      for (let i = 0; i < bands * 7; i++) {
+        const rx = ((i * 397) % S);
+        const ry = ((i * 613) % S);
+        const rad = 55 + ((i * 71) % 130);
+        const g = ctx.createRadialGradient(rx, ry, 4, rx, ry, rad);
+        const warm = i % 2 === 0;
+        g.addColorStop(0, warm ? `rgba(198, 240, 105, ${c * 0.22})` : `rgba(24, 58, 14, ${c * 0.22})`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, S, S);
+      }
+    }
+    ctx.restore();
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.dynTex.update(true);
+    inst.material.roughness = p.roughness;
+    inst.material.albedoColor = Color3.FromHexString(p.lushTint).scale(0.32).add(new Color3(0.68, 0.68, 0.68));
+  }
+
+  private async renderConcreteTexture(inst: SuperDuperInstance): Promise<void> {
+    if (!inst.dynTex || !inst.concrete) return;
+    const p = inst.concrete;
+    const ctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+    const S = 1024;
+
+    ctx.fillStyle = p.tint;
+    ctx.fillRect(0, 0, S, S);
+
+    const pbrImg = await this.preloadPbrImage('/assets/textures/arch_concrete/diffuse.jpg');
+    if (pbrImg && p.pbrShowThrough > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.pbrShowThrough));
+      ctx.drawImage(pbrImg, 0, 0, S, S);
+      ctx.restore();
+    }
+
+    const panels = Math.max(2, Math.round(p.panelSize));
+    const step = S / panels;
+    const c = Math.max(0, Math.min(1, p.seamContrast));
+
+    ctx.save();
+    if (p.style === 'board_formed') {
+      const planks = panels * 3;
+      const ph = S / planks;
+      for (let i = 0; i < planks; i++) {
+        ctx.fillStyle = i % 2 === 0 ? `rgba(255,255,255,${c * 0.07})` : `rgba(15,18,24,${c * 0.09})`;
+        ctx.fillRect(0, i * ph, S, ph);
+        ctx.fillStyle = `rgba(20,24,30,${c * 0.42})`;
+        ctx.fillRect(0, i * ph, S, 2.5);
+      }
+    } else if (p.style === 'cast_panels') {
+      ctx.strokeStyle = `rgba(18, 22, 28, ${c * 0.55})`;
+      ctx.lineWidth = 4;
+      for (let y = 0; y < panels; y++) {
+        for (let x = 0; x < panels; x++) {
+          ctx.strokeRect(x * step, y * step, step, step);
+          // Architectural tie-rod cone holes!
+          ctx.fillStyle = `rgba(22, 26, 32, ${c * 0.55})`;
+          for (const [ox, oy] of [[0.18, 0.22], [0.82, 0.22], [0.18, 0.78], [0.82, 0.78]]) {
+            ctx.beginPath();
+            ctx.arc(x * step + step * ox, y * step + step * oy, 6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    } else if (p.style === 'polished_trowel') {
+      for (let i = 0; i < 42; i++) {
+        const rx = (i * 251) % S;
+        const ry = (i * 419) % S;
+        const rad = 80 + ((i * 53) % 140);
+        const g = ctx.createRadialGradient(rx, ry, 5, rx, ry, rad);
+        g.addColorStop(0, i % 2 === 0 ? `rgba(255,255,255,${c * 0.14})` : `rgba(30,34,40,${c * 0.12})`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, S, S);
+      }
+    } else {
+      // Raw Brutalist horizontal pour lifts + subtle aggregate speckles
+      for (let i = 0; i < panels; i++) {
+        ctx.fillStyle = `rgba(15, 18, 22, ${c * 0.36})`;
+        ctx.fillRect(0, i * step, S, 5);
+        ctx.fillStyle = `rgba(255, 255, 255, ${c * 0.08})`;
+        ctx.fillRect(0, i * step + 5, S, 3);
+      }
+    }
+    ctx.restore();
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.dynTex.update(true);
+    inst.material.roughness = p.roughness;
+    inst.material.albedoColor = Color3.FromHexString(p.tint);
+  }
+
+  private applyGlassParams(inst: SuperDuperInstance): void {
+    if (!inst.glass || !inst.glassPlugin) return;
+    const g = inst.glass;
+    inst.glassPlugin.fakeReflectionStrength = g.fakeReflection;
+    inst.glassPlugin.fresnelPower = g.fresnelPower;
+    inst.glassPlugin.baseOpacity = g.baseOpacity;
+    inst.glassPlugin.edgeOpacity = Math.min(0.95, g.baseOpacity + 0.58);
+    const tc = Color3.FromHexString(g.tint);
+    inst.glassPlugin.edgeTint = tc.scale(0.45);
+    inst.material.indexOfRefraction = g.ior;
+    inst.material.roughness = g.roughness;
+    inst.material.alpha = g.baseOpacity;
+    if (inst.material.bumpTexture) {
+      inst.material.bumpTexture.level = g.fakeRefraction * 0.065;
+    }
+  }
+
+  public closePie(): void {
+    if (this.pieEl) {
+      this.pieEl.remove();
+      this.pieEl = null;
+    }
+  }
+
+  /**
+   * Draggable, ZERO-BLUR Radial Super Duper Material Pie Menu!
+   * - No dark overlay, no backdrop-filter blur — you see the live 3D viewport crystal clear while adjusting!
+   * - Drag the center hub anywhere on screen so your view of the object is NEVER obstructed!
+   */
+  public openDraggablePie(mesh: AbstractMesh, inst?: SuperDuperInstance): void {
+    const activeInst = inst || this.instances.get(mesh);
+    if (!activeInst) return;
+    this.closePie();
+
+    if (!this.piePos.initialized) {
+      this.piePos = { x: Math.round(window.innerWidth * 0.52), y: Math.round(window.innerHeight * 0.50), initialized: true };
+    }
+
+    const wrap = document.createElement('div');
+    wrap.id = 'superDuperPieMenu';
+    wrap.style.cssText = `position:fixed;left:${this.piePos.x}px;top:${this.piePos.y}px;transform:translate(-50%,-50%);width:430px;height:430px;z-index:9650;pointer-events:none;`;
+
+    // Draggable Center Hub (ZERO blur!)
+    const hub = document.createElement('div');
+    hub.style.cssText =
+      'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:136px;height:136px;border-radius:999px;background:rgba(15,23,42,0.94);border:2px solid #38bdf8;color:#f8fafc;cursor:grab;pointer-events:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;padding:8px;box-shadow:0 10px 28px rgba(0,0,0,0.48);user-select:none;';
+    const titleLabel =
+      activeInst.kind === 'mown_grass'
+        ? '🌿 MOWN GRASS'
+        : activeInst.kind === 'arch_concrete'
+        ? '🧱 PRO CONCRETE'
+        : '🪟 PRO GLASS';
+    hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '✕ Close';
+    closeBtn.style.cssText =
+      'margin-top:2px;padding:2px 8px;border-radius:99px;border:1px solid rgba(148,163,184,0.45);background:rgba(30,41,59,0.9);color:#e2e8f0;font-size:9px;cursor:pointer;';
+    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.closePie(); });
+    hub.appendChild(closeBtn);
+
+    // Smooth drag-anywhere handler on the center hub
+    let dragging = false;
+    let startX = 0, startY = 0, origX = 0, origY = 0;
+    hub.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+      dragging = true;
+      hub.style.cursor = 'grabbing';
+      startX = e.clientX; startY = e.clientY;
+      origX = this.piePos.x; origY = this.piePos.y;
+      hub.setPointerCapture(e.pointerId);
+    });
+    hub.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      this.piePos.x = Math.max(120, Math.min(window.innerWidth - 120, origX + (e.clientX - startX)));
+      this.piePos.y = Math.max(120, Math.min(window.innerHeight - 120, origY + (e.clientY - startY)));
+      wrap.style.left = `${this.piePos.x}px`;
+      wrap.style.top = `${this.piePos.y}px`;
+    });
+    hub.addEventListener('pointerup', () => { dragging = false; hub.style.cursor = 'grab'; });
+    wrap.appendChild(hub);
+
+    // Helper to build radial interactive slider/cycle pods around the hub
+    type PodSpec =
+      | { kind: 'cycle'; label: string; value: string; onClick: () => void }
+      | { kind: 'range'; label: string; min: number; max: number; step: number; val: number; fmt: (v: number) => string; onChange: (v: number) => void }
+      | { kind: 'color'; label: string; val: string; onChange: (hex: string) => void };
+
+    const pods: PodSpec[] = [];
+    if (activeInst.kind === 'mown_grass' && activeInst.grass) {
+      const g = activeInst.grass;
+      const styles: Array<SuperDuperGrassParams['style']> = ['stripes', 'boxes', 'diagonal', 'organic'];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Mow Style',
+          value: g.style.toUpperCase(),
+          onClick: () => {
+            g.style = styles[(styles.indexOf(g.style) + 1) % styles.length];
+            void this.renderGrassTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Pattern Size', min: 2, max: 20, step: 1, val: g.patternSize, fmt: (v) => `${v}×`, onChange: (v) => { g.patternSize = v; void this.renderGrassTexture(activeInst); } },
+        { kind: 'range', label: 'Mow Contrast', min: 0, max: 1, step: 0.05, val: g.mowContrast, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.mowContrast = v; void this.renderGrassTexture(activeInst); } },
+        { kind: 'range', label: 'Real PBR Grass', min: 0, max: 1, step: 0.05, val: g.pbrShowThrough, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.pbrShowThrough = v; void this.renderGrassTexture(activeInst); } },
+        { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: g.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { g.uvScale = v; void this.renderGrassTexture(activeInst); } },
+        { kind: 'color', label: 'Lush Tint', val: g.lushTint, onChange: (hex) => { g.lushTint = hex; void this.renderGrassTexture(activeInst); } }
+      );
+    } else if (activeInst.kind === 'arch_concrete' && activeInst.concrete) {
+      const c = activeInst.concrete;
+      const styles: Array<SuperDuperConcreteParams['style']> = ['cast_panels', 'board_formed', 'polished_trowel', 'brutalist'];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Style',
+          value: c.style.replace('_', ' ').toUpperCase(),
+          onClick: () => {
+            c.style = styles[(styles.indexOf(c.style) + 1) % styles.length];
+            void this.renderConcreteTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Panel Size', min: 2, max: 16, step: 1, val: c.panelSize, fmt: (v) => `${v}×`, onChange: (v) => { c.panelSize = v; void this.renderConcreteTexture(activeInst); } },
+        { kind: 'range', label: 'Seam Contrast', min: 0, max: 1, step: 0.05, val: c.seamContrast, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { c.seamContrast = v; void this.renderConcreteTexture(activeInst); } },
+        { kind: 'range', label: 'Real PBR Show', min: 0, max: 1, step: 0.05, val: c.pbrShowThrough, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { c.pbrShowThrough = v; void this.renderConcreteTexture(activeInst); } },
+        { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: c.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { c.uvScale = v; void this.renderConcreteTexture(activeInst); } },
+        { kind: 'range', label: 'Roughness', min: 0.15, max: 0.98, step: 0.03, val: c.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { c.roughness = v; void this.renderConcreteTexture(activeInst); } }
+      );
+    } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
+      const g = activeInst.glass;
+      pods.push(
+        { kind: 'range', label: 'Fake Reflect', min: 0, max: 1.8, step: 0.05, val: g.fakeReflection, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Fake Refract', min: 0, max: 1.0, step: 0.05, val: g.fakeRefraction, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Fresnel Power', min: 1.0, max: 5.0, step: 0.1, val: g.fresnelPower, fmt: (v) => v.toFixed(1), onChange: (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Base Opacity', min: 0.04, max: 0.65, step: 0.02, val: g.baseOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'IOR', min: 1.1, max: 2.2, step: 0.02, val: g.ior, fmt: (v) => v.toFixed(2), onChange: (v) => { g.ior = v; this.applyGlassParams(activeInst); } },
+        { kind: 'color', label: 'Glass Tint', val: g.tint, onChange: (hex) => { g.tint = hex; this.applyGlassParams(activeInst); } }
+      );
+    }
+
+    const rad = 154;
+    pods.forEach((pod, i) => {
+      const ang = (i / pods.length) * Math.PI * 2 - Math.PI * 0.5;
+      const x = 215 + Math.cos(ang) * rad;
+      const y = 215 + Math.sin(ang) * rad;
+      const card = document.createElement('div');
+      card.style.cssText = `position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);width:128px;padding:7px 9px;border-radius:11px;background:rgba(15,23,42,0.93);border:1px solid rgba(56,189,248,0.45);color:#f8fafc;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.42);font-size:10px;`;
+      if (pod.kind === 'cycle') {
+        card.style.cursor = 'pointer';
+        card.innerHTML = `<div style="color:#94a3b8;font-size:9px">${pod.label}</div><div style="font-weight:700;color:#6ee7b7;margin-top:2px">${pod.value} ↻</div>`;
+        card.addEventListener('click', pod.onClick);
+      } else if (pod.kind === 'range') {
+        const valSpan = document.createElement('span');
+        valSpan.style.cssText = 'color:#38bdf8;font-weight:700';
+        valSpan.textContent = pod.fmt(pod.val);
+        const head = document.createElement('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;font-size:9.5px';
+        head.innerHTML = `<span style="color:#cbd5e1">${pod.label}</span>`;
+        head.appendChild(valSpan);
+        const inp = document.createElement('input');
+        inp.type = 'range';
+        inp.min = String(pod.min);
+        inp.max = String(pod.max);
+        inp.step = String(pod.step);
+        inp.value = String(pod.val);
+        inp.style.cssText = 'width:100%;accent-color:#38bdf8;cursor:pointer;';
+        inp.addEventListener('input', () => {
+          const v = Number(inp.value);
+          valSpan.textContent = pod.fmt(v);
+          pod.onChange(v);
+        });
+        card.appendChild(head);
+        card.appendChild(inp);
+      } else {
+        const head = document.createElement('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;font-size:9.5px';
+        head.innerHTML = `<span style="color:#cbd5e1">${pod.label}</span>`;
+        const inp = document.createElement('input');
+        inp.type = 'color';
+        inp.value = pod.val;
+        inp.style.cssText = 'width:34px;height:20px;border:none;background:transparent;cursor:pointer;';
+        inp.addEventListener('input', () => pod.onChange(inp.value));
+        head.appendChild(inp);
+        card.appendChild(head);
+      }
+      wrap.appendChild(card);
+    });
+
+    document.body.appendChild(wrap);
+    this.pieEl = wrap;
+  }
+}

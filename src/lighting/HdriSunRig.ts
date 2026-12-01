@@ -104,9 +104,11 @@ export class HdriSunRig {
     this.sunLight.position = new Vector3(26, 32, 22);
     this.sunLight.intensity = 3.6;
     this.sunLight.shadowMinZ = 1;
-    this.sunLight.shadowMaxZ = 110;
-    this.sunLight.autoCalcShadowZBounds = true;
-    this.sunLight.shadowOrthoScale = 0.18;
+    this.sunLight.shadowMaxZ = 145;
+    // Fixed deterministic frustum prevents skinned character shadows from clipping or spiking in empty/new scenes!
+    this.sunLight.autoCalcShadowZBounds = false;
+    this.sunLight.shadowFrustumSize = 58;
+    this.sunLight.shadowOrthoScale = 0.14;
 
     this.hemiLight = new HemisphericLight('archHemiFill', new Vector3(0, 1, 0), scene);
     this.hemiLight.intensity = 0.48;

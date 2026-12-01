@@ -45,7 +45,7 @@ export class DynamicSkyCloudsSystem {
 
     this.dome = MeshBuilder.CreateSphere(
       'ArchvizDynamicCloudDome',
-      { diameter: 920, segments: 28, sideOrientation: Mesh.BACKSIDE },
+      { diameter: 2800, segments: 32, sideOrientation: Mesh.BACKSIDE },
       scene
     );
     this.dome.isPickable = false;
@@ -209,19 +209,57 @@ export class DynamicSkyCloudsSystem {
         float sunDisc = smoothstep(0.9991, 0.9997, sunDot) * 2.4;
         sky += uSunColor * (mieGlow + sunDisc) * dayVis;
 
-        // Starry night sky + soft moon disc when night factor is active!
-        if (uNightFactor > 0.12 && dir.y > 0.04) {
-          vec2 starCell = floor(dir.xz / max(0.18, dir.y + 0.15) * 95.0);
-          float sRand = hash21(starCell);
-          float star = smoothstep(0.992, 0.999, sRand);
-          float twinkle = 0.65 + 0.35 * sin(uTime * 2.8 + sRand * 62.0);
-          sky += vec3(0.82, 0.90, 1.0) * star * twinkle * uNightFactor * (1.0 - uStorminess * 0.85) * smoothstep(0.04, 0.26, dir.y) * 0.95;
+        // Realistic Moonlit Night Sky: fine pinpoint multi-magnitude stars + large detailed textured Moon with soft atmospheric glow!
+        if (uNightFactor > 0.08 && dir.y > 0.02) {
+          float nightClear = uNightFactor * (1.0 - uStorminess * 0.85) * smoothstep(0.02, 0.22, dir.y);
+          // 3-layer fine pinpoint starfield (tiny, crisp stars with subtle warm/cool stellar tint!)
+          vec2 stUv = dir.xz / max(0.22, dir.y + 0.18);
+          float starSum = 0.0;
+          vec3 starTint = vec3(0.88, 0.93, 1.0);
+          // Layer 1: bright crisp pinpoint stars
+          vec2 c1 = floor(stUv * 260.0);
+          vec2 f1 = fract(stUv * 260.0) - 0.5;
+          float r1 = hash21(c1);
+          if (r1 > 0.986) {
+            float d1 = length(f1 - (vec2(hash21(c1 + 3.1), hash21(c1 + 7.7)) - 0.5) * 0.55);
+            float p1 = smoothstep(0.22, 0.02, d1) * (0.65 + 0.35 * sin(uTime * 2.4 + r1 * 80.0));
+            starSum += p1 * 1.15;
+            starTint = mix(vec3(0.78, 0.88, 1.0), vec3(1.0, 0.92, 0.80), fract(r1 * 43.0));
+          }
+          // Layer 2: dense fine faint stars
+          vec2 c2 = floor(stUv * 480.0);
+          vec2 f2 = fract(stUv * 480.0) - 0.5;
+          float r2 = hash21(c2 + 19.3);
+          if (r2 > 0.982) {
+            float d2 = length(f2);
+            starSum += smoothstep(0.26, 0.02, d2) * 0.55;
+          }
+          sky += starTint * starSum * nightClear * 0.92;
 
-          vec3 moonDir = normalize(vec3(-0.35, 0.46, -0.82));
-          float moonDot = max(dot(dir, moonDir), 0.0);
-          float moonDisc = smoothstep(0.9986, 0.9993, moonDot) * 1.15;
-          float moonHalo = pow(moonDot, 48.0) * 0.24;
-          sky += vec3(0.78, 0.88, 1.0) * (moonDisc + moonHalo) * uNightFactor * (1.0 - uStorminess * 0.75);
+          // Large Photorealistic Full Moon with detailed Lunar Maria, soft limb edge & atmospheric moonbeam halo!
+          vec3 moonDir = normalize(vec3(-0.32, 0.36, -0.87));
+          vec3 moonRight = normalize(cross(vec3(0.0, 1.0, 0.0), moonDir));
+          vec3 moonUp = normalize(cross(moonDir, moonRight));
+          float moonDot = dot(dir, moonDir);
+          float moonAngularR = 0.044; // ~2.5° radius — dramatic, cinematic, clearly visible moon!
+          vec2 mLocal = vec2(dot(dir, moonRight), dot(dir, moonUp)) / moonAngularR;
+          float mDist = length(mLocal);
+          if (moonDot > 0.0 && mDist < 1.18) {
+            // Soft feathered outer moon edge + realistic lunar maria & crater albedo detail
+            float discMask = smoothstep(1.04, 0.90, mDist);
+            float limb = sqrt(max(0.0, 1.0 - min(1.0, mDist * mDist)));
+            vec2 lUv = mLocal * 2.4 + vec2(1.7, 2.3);
+            float maria = fbm(lUv * 1.45);
+            float craters = fbm(lUv * 4.8);
+            float lunarDetail = 0.72 + 0.28 * smoothstep(0.32, 0.72, maria) - 0.14 * (1.0 - craters);
+            // Soft limb darkening & warm silver-ivory moonlit color
+            vec3 moonCol = vec3(0.96, 0.95, 0.90) * lunarDetail * (0.68 + 0.32 * limb) * 1.55;
+            sky = mix(sky, moonCol, discMask * clamp(uNightFactor * 1.35, 0.0, 0.96) * (1.0 - uStorminess * 0.7));
+          }
+          // Wide soft atmospheric lunar halo & moonbeam glow
+          float mGlowInner = pow(max(moonDot, 0.0), 140.0) * 0.42;
+          float mGlowOuter = pow(max(moonDot, 0.0), 18.0) * 0.22;
+          sky += vec3(0.68, 0.80, 0.98) * (mGlowInner + mGlowOuter) * uNightFactor * (1.0 - uStorminess * 0.7);
         }
 
         // Lightning flash sky illumination

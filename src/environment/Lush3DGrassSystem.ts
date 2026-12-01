@@ -41,8 +41,8 @@ export class Lush3DGrassSystem {
   public config: LushGrassConfig = {
     enabled: false,
     lengthM: 0.14,
-    density: 6500,
-    radiusM: 34,
+    density: 11000,
+    radiusM: 32,
   };
 
   private exclusionRects: GrassExclusionRect[] = [];
@@ -211,11 +211,12 @@ export class Lush3DGrassSystem {
       return;
     }
     const mesh = this.ensureTuftMesh();
-    const count = Math.max(400, Math.min(9000, Math.round(this.config.density)));
+    const count = Math.max(800, Math.min(16000, Math.round(this.config.density)));
     const rad = Math.max(12, Math.min(95, this.config.radiusM));
     const baseLen = Math.max(0.06, Math.min(0.48, this.config.lengthM));
 
     const matrices = new Float32Array(count * 16);
+    const colors = new Float32Array(count * 4);
     let placed = 0;
     let seed = 1337;
     const rand = () => {
@@ -229,9 +230,9 @@ export class Lush3DGrassSystem {
     const mat = new Matrix();
 
     for (let i = 0; i < count * 2 && placed < count; i++) {
-      // Uniform organic carpet coverage around the estate with natural density!
+      // Twinmotion-style dense velvety coverage near house/patio + organic meadow tapering outward!
       const u = rand();
-      const r = Math.sqrt(u) * rad;
+      const r = Math.pow(u, 0.54) * rad;
       const theta = rand() * Math.PI * 2;
       const x = Math.cos(theta) * r;
       const z = Math.sin(theta) * r;
@@ -247,10 +248,11 @@ export class Lush3DGrassSystem {
       if (insideExcluded) continue;
 
       const y = this.sampleGroundY ? this.sampleGroundY(x, z) : -0.19;
-      // Natural organic meadow height waves so grass looks photographed, never artificial!
-      const wave = 0.78 + 0.44 * (Math.sin(x * 0.32 + Math.cos(z * 0.28)) * 0.5 + 0.5);
-      const hScale = baseLen * wave * (0.80 + rand() * 0.40);
-      const wScale = 0.68 + rand() * 0.46;
+      // Natural organic meadow height waves & Twinmotion-style warm-sunlit vs emerald tonal variation!
+      const patch = Math.sin(x * 0.22 + Math.cos(z * 0.19)) * 0.5 + 0.5;
+      const wave = 0.78 + 0.42 * patch;
+      const hScale = baseLen * wave * (0.82 + rand() * 0.36);
+      const wScale = 0.78 + rand() * 0.42;
 
       pos.set(x, y - 0.015, z);
       scl.set(wScale, hScale, wScale);
@@ -266,10 +268,19 @@ export class Lush3DGrassSystem {
       Quaternion.FromEulerAnglesToRef(pitch, rand() * Math.PI * 2, roll, q);
       Matrix.ComposeToRef(scl, q, pos, mat);
       mat.copyToArray(matrices, placed * 16);
+
+      // Per-instance sunlit lime-green <-> lush emerald color variation (zero flat plastic look!)
+      const cMix = patch * 0.7 + rand() * 0.3;
+      const cOff = placed * 4;
+      colors[cOff + 0] = 0.72 + cMix * 0.34; // Warm sunlit yellow-green lift
+      colors[cOff + 1] = 0.86 + cMix * 0.24; // Rich chlorophyll green
+      colors[cOff + 2] = 0.52 + cMix * 0.20; // Natural botanical depth
+      colors[cOff + 3] = 1.0;
       placed++;
     }
 
     mesh.thinInstanceSetBuffer('matrix', matrices.subarray(0, placed * 16), 16, true);
+    mesh.thinInstanceSetBuffer('color', colors.subarray(0, placed * 4), 4, true);
     mesh.thinInstanceCount = placed;
     mesh.isVisible = placed > 0;
   }

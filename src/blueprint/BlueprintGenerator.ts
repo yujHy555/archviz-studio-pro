@@ -1288,8 +1288,8 @@ export class BlueprintGenerator {
         const gH = 3.25;
         const gT = 0.28;
 
-        const gFloor = MeshBuilder.CreateBox('Garage_Concrete_Floor', { width: gW, height: 0.16, depth: gD }, this.scene);
-        gFloor.position.set(gCx, -0.015, gCz); // Bottom -0.095m (cleanly above lawn -0.20m & void-cut apron!), Top +0.065m
+        const gFloor = MeshBuilder.CreateBox('Garage_Concrete_Floor', { width: gW - 0.04, height: 0.16, depth: gD - 0.04 }, this.scene);
+        gFloor.position.set(gCx + 0.02, 0.002, gCz); // Cleanly stratified (+0.082m top, ZERO Z-fighting with house slab or driveway!)
         gFloor.material = this.matMgr.getMaterial('arch_concrete');
         gFloor.parent = s0;
         gFloor.receiveShadows = true;

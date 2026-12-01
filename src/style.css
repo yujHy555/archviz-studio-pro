@@ -3518,8 +3518,8 @@ body.game-view-mode #cubeGridHud {
   align-items: center;
   justify-content: center;
   background: rgba(3, 7, 16, 0.42);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .terrain-pie-overlay.hidden {
   display: none;

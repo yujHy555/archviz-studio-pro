@@ -34,10 +34,10 @@ export class HorizonBackdropSystem {
   }
 
   private createInfiniteGroundSkirt(): void {
-    // Radius = 820m (extends cleanly past the 750m-radius horizon backdrop cylinder so ZERO grey skybox gap ever appears!)
+    // Radius = 1200m (extends far past the 750m-radius horizon backdrop cylinder so ZERO gap ever appears!)
     const disc = MeshBuilder.CreateDisc(
       'Horizon_Infinite_Ground_Skirt',
-      { radius: 820, tessellation: 72 },
+      { radius: 1200, tessellation: 72 },
       this.scene
     );
     disc.rotation.x = Math.PI * 0.5;
@@ -48,6 +48,7 @@ export class HorizonBackdropSystem {
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.85;
     mat.specularIntensity = 0.1;
+    mat.fogEnabled = true;
     disc.material = mat;
     disc.isPickable = false;
     disc.receiveShadows = true;
@@ -90,9 +91,9 @@ export class HorizonBackdropSystem {
       const tiled = new Texture(sourceMat.albedoTexture.url, this.scene);
       tiled.wrapU = Texture.WRAP_ADDRESSMODE;
       tiled.wrapV = Texture.WRAP_ADDRESSMODE;
-      // Match the exact ~4.2m/tile world-space scale of the center estate lawn (diameter 1640m / 4.2m ≈ 390 repeats)
-      tiled.uScale = 390;
-      tiled.vScale = 390;
+      // Match the exact ~4.2m/tile world-space scale of the center estate lawn (diameter 2400m / 4.2m ≈ 571 repeats)
+      tiled.uScale = 571;
+      tiled.vScale = 571;
       tiled.anisotropicFilteringLevel = 8;
       this.infiniteGroundMat.albedoTexture = tiled;
     }
@@ -167,16 +168,17 @@ export class HorizonBackdropSystem {
     tex.anisotropicFilteringLevel = 8;
     this.cylinderTex = tex;
 
-    // Strictly OPEN-ENDED 360° panoramic horizon cylinder (ZERO top/bottom caps!) resting on horizon (Y = -6m..+104m)
+    // Strictly OPEN-ENDED 360° panoramic horizon cylinder (ZERO top/bottom caps!) sunk deeply below ground (Y = -13m..+97m)
     const cyl = this.createOpenCylinderMesh('Horizon_Backdrop_Cylinder', 750, 110, 96);
-    cyl.position.y = 49;
+    cyl.position.y = 42;
     const mat = new StandardMaterial('HorizonBackdropMat', this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;
     mat.useAlphaFromDiffuseTexture = true;
     mat.disableLighting = true;
     mat.backFaceCulling = false;
-    mat.fogEnabled = false;
+    // Enable fog so Cloud 9 atmospheric mist & twilight fog blend the distant mountains/treeline/city seamlessly!
+    mat.fogEnabled = true;
     cyl.material = mat;
     cyl.isPickable = false;
     cyl.receiveShadows = false;

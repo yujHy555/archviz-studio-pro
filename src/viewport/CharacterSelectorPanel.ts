@@ -500,7 +500,7 @@ export class CharacterSelectorPanel {
     void this.loadCharacterOnTurntable(this.selectedChar);
   }
 
-  /** Switches Character Selector lighting + crisp visible 360° HDRI skybox cleanly between Daylight Airport & Night Hansaplatz! */
+  /** Switches Character Selector lighting + ultra-crisp 1024-cubemap Archviz HDRI skybox (Sunlit Archviz Day <-> Luxury Blue Hour Dusk)! */
   public applyStudioHdriMode(isNight: boolean): void {
     this.isNightMode = isNight;
     if (!this.scene) return;
@@ -508,36 +508,36 @@ export class CharacterSelectorPanel {
 
     if (isNight) {
       if (!this.nightHdrTex) {
-        this.nightHdrTex = new HDRCubeTexture('/assets/hdri/hansaplatz_2k.hdr', scene, 512, false, true, false, true);
+        this.nightHdrTex = new HDRCubeTexture('/assets/hdri/blue_hour_dusk_2k.hdr', scene, 1024, false, true, false, true);
         this.nightHdrTex.anisotropicFilteringLevel = 16;
       }
       scene.environmentTexture = this.nightHdrTex;
-      scene.environmentIntensity = 0.92;
-      scene.imageProcessingConfiguration.exposure = 1.16;
+      scene.environmentIntensity = 0.96;
+      scene.imageProcessingConfiguration.exposure = 1.18;
       if (this.hemiLight) {
-        this.hemiLight.intensity = 0.28;
-        this.hemiLight.diffuse = new Color3(0.68, 0.78, 1.0);
-        this.hemiLight.groundColor = new Color3(0.18, 0.16, 0.14);
+        this.hemiLight.intensity = 0.34;
+        this.hemiLight.diffuse = new Color3(0.72, 0.82, 1.0);
+        this.hemiLight.groundColor = new Color3(0.20, 0.18, 0.16);
       }
       if (this.keyLight) {
-        this.keyLight.intensity = 0.88;
-        this.keyLight.diffuse = new Color3(1.0, 0.84, 0.62); // Warm Hansaplatz streetlamp key
+        this.keyLight.intensity = 0.96;
+        this.keyLight.diffuse = new Color3(1.0, 0.86, 0.68); // Warm architectural golden-dusk key
       }
     } else {
       if (!this.dayHdrTex) {
-        this.dayHdrTex = new HDRCubeTexture('/assets/hdri/rostock_laage_airport_2k.hdr', scene, 512, false, true, false, true);
+        this.dayHdrTex = new HDRCubeTexture('/assets/hdri/jhb_partly_cloudy_2k.hdr', scene, 1024, false, true, false, true);
         this.dayHdrTex.anisotropicFilteringLevel = 16;
       }
       scene.environmentTexture = this.dayHdrTex;
-      scene.environmentIntensity = 0.85;
-      scene.imageProcessingConfiguration.exposure = 1.05;
+      scene.environmentIntensity = 0.92;
+      scene.imageProcessingConfiguration.exposure = 1.06;
       if (this.hemiLight) {
-        this.hemiLight.intensity = 0.42;
-        this.hemiLight.diffuse = new Color3(0.94, 0.97, 1.0);
-        this.hemiLight.groundColor = new Color3(0.28, 0.30, 0.34);
+        this.hemiLight.intensity = 0.48;
+        this.hemiLight.diffuse = new Color3(0.95, 0.98, 1.0);
+        this.hemiLight.groundColor = new Color3(0.30, 0.32, 0.36);
       }
       if (this.keyLight) {
-        this.keyLight.intensity = 1.45;
+        this.keyLight.intensity = 1.42;
         this.keyLight.diffuse = new Color3(1.0, 0.97, 0.92);
       }
     }
@@ -875,6 +875,19 @@ export class CharacterSelectorPanel {
     const myGen = ++this.loadGeneration;
     if (this.statusEl) this.statusEl.textContent = `Loading ${spec.name}...`;
 
+    // Show clean studio preloader overlay so HDRI + Character GLB reveal together with ZERO staggered pop-in!
+    let preloader = this.stageWrap.querySelector<HTMLDivElement>('#charStagePreloader');
+    if (!preloader) {
+      preloader = document.createElement('div');
+      preloader.id = 'charStagePreloader';
+      preloader.style.cssText =
+        'position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#0b1120;color:#e2e8f0;font-size:12px;font-weight:600;transition:opacity 0.25s ease;';
+      this.stageWrap.appendChild(preloader);
+    }
+    preloader.innerHTML = `<div style="width:28px;height:28px;border:3px solid rgba(56,189,248,0.25);border-top-color:#38bdf8;border-radius:999px;animation:spin 0.8s linear infinite"></div><div>Preparing ${spec.name} &amp; Archviz Studio HDRI...</div>`;
+    preloader.style.display = 'flex';
+    preloader.style.opacity = '1';
+
     for (const ag of this.animGroups) ag.dispose();
     this.animGroups = [];
     this.idleAnim = null;
@@ -955,6 +968,26 @@ export class CharacterSelectorPanel {
       this.currentClip = this.lockedWalkMode && this.walkAnim ? 'Walk' : 'Idle';
       this.switchClip(this.currentClip);
 
+      // Wait for active HDRI cubemap to finish uploading (up to 1.8s max) so background & character reveal together cleanly!
+      const activeHdr = this.isNightMode ? this.nightHdrTex : this.dayHdrTex;
+      if (activeHdr && !activeHdr.isReady()) {
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => { if (!done) { done = true; resolve(); } };
+          activeHdr.onLoadObservable.addOnce(finish);
+          setTimeout(finish, 1800);
+        });
+      }
+      // Render 2 clean frames before dismissing preloader
+      this.scene?.render();
+      this.scene?.render();
+      if (preloader && myGen === this.loadGeneration) {
+        preloader.style.opacity = '0';
+        setTimeout(() => {
+          if (preloader && preloader.style.opacity === '0') preloader.style.display = 'none';
+        }, 260);
+      }
+
       const animNames = this.animGroups.map((a) => a.name).join(' • ') || 'Static';
       if (this.statusEl) {
         this.statusEl.textContent = `${spec.name} • Drag to rotate 360° • Clips: ${animNames}`;
@@ -962,6 +995,7 @@ export class CharacterSelectorPanel {
     } catch (err) {
       console.warn('[CharacterSelectorPanel] Failed to load character:', err);
       if (this.statusEl) this.statusEl.textContent = `Could not load ${spec.fileName}`;
+      if (preloader) preloader.style.display = 'none';
     }
   }
 }
