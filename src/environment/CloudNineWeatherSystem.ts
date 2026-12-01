@@ -272,14 +272,12 @@ export class CloudNineWeatherSystem {
     this.lightningFlash = 0;
 
     if (mode === 'drizzle' || mode === 'thunderstorm') {
-      const { streaks, mist } = this.ensureRainSystem();
+      const { streaks } = this.ensureRainSystem();
       const heavy = mode === 'thunderstorm';
       streaks.emitRate = Math.round((heavy ? 1250 : 480) * this.weatherIntensity);
       streaks.direction1.set(heavy ? -4.2 : -1.2, heavy ? -24 : -15, heavy ? -1.6 : -0.4);
       streaks.direction2.set(heavy ? -2.2 : -0.4, heavy ? -30 : -19, heavy ? -0.6 : 0.2);
       streaks.start();
-      mist.emitRate = Math.round((heavy ? 44 : 18) * this.weatherIntensity);
-      mist.start();
     } else if (mode === 'snow') {
       const ps = this.ensureSnowSystem();
       ps.emitRate = Math.round(360 * this.weatherIntensity);
@@ -287,13 +285,13 @@ export class CloudNineWeatherSystem {
     }
 
     if (mode === 'mist') {
-      this.fogDensity = Math.max(0.014, 0.024 * this.weatherIntensity);
+      this.fogDensity = Math.max(0.0018, 0.0036 * this.weatherIntensity);
     } else if (mode === 'thunderstorm') {
-      this.fogDensity = Math.max(0.008, 0.014 * this.weatherIntensity);
+      this.fogDensity = Math.max(0.0022, 0.0042 * this.weatherIntensity);
     } else if (mode === 'drizzle') {
-      this.fogDensity = Math.max(0.003, 0.007 * this.weatherIntensity);
+      this.fogDensity = Math.max(0.0010, 0.0022 * this.weatherIntensity);
     } else if (mode === 'snow') {
-      this.fogDensity = Math.max(0.006, 0.011 * this.weatherIntensity);
+      this.fogDensity = Math.max(0.0016, 0.0032 * this.weatherIntensity);
     } else {
       this.fogDensity = 0.0;
     }

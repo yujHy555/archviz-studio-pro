@@ -4,11 +4,22 @@ import {
   PBRMaterial,
   DynamicTexture,
   Texture,
+  HDRCubeTexture,
   Color3,
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
-export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'pro_glass';
+export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'pro_wood' | 'pro_glass';
+
+export interface SuperDuperWoodParams {
+  style: 'vertical_slats' | 'wide_planks' | 'herringbone' | 'fluted_acoustic';
+  slatCount: number;       // 4..28
+  grooveContrast: number;  // 0..1
+  pbrShowThrough: number;  // 0..1
+  uvScale: number;         // 0.25..40
+  roughness: number;       // 0.18..0.92
+  stainTint: string;       // hex
+}
 
 export interface SuperDuperGrassParams {
   style: 'stripes' | 'boxes' | 'diagonal' | 'organic';
@@ -47,6 +58,7 @@ interface SuperDuperInstance {
   glassPlugin?: UE5ThinGlassPlugin;
   grass?: SuperDuperGrassParams;
   concrete?: SuperDuperConcreteParams;
+  wood?: SuperDuperWoodParams;
   glass?: SuperDuperGlassParams;
 }
 
@@ -54,14 +66,16 @@ interface SuperDuperInstance {
  * Super Duper Materials Engine + Draggable Zero-Blur Radial Pie Menu:
  * - Hybrid Real 2K PBR + Live Procedural Architectural Shaders for:
  *     1) 🌿 Super Duper Mown Grass (Stripes / Boxes / Diagonal / Organic + Real PBR Show-Through)
- *     2) 🧱 Super Duper Architectural Concrete (Board-Formed / Cast Panels / Trowel / Brutalist + Real PBR)
- *     3) 🪟 Super Duper Pro Glass (Fake Reflections, Fake Refraction/Distortion, Fresnel, IOR, Opacity, Tint)
+ *     2) 🧱 Super Duper Architectural Concrete (Grey Tones / Cast Panels / Board-Formed / Trowel / Brutalist + Real PBR)
+ *     3) 🪵 Super Duper Architectural Wood (Vertical Slats / Wide Planks / Herringbone / Fluted + Real 2K PBR)
+ *     4) 🪟 Super Duper Pro Glass (Canary Wharf 2K HDRI Fake Reflections, Fake Refraction/Distortion, Fresnel, IOR)
  * - ZERO background blur & fully draggable center hub so you observe the live 3D view completely unobstructed!
  */
 export class SuperDuperMaterialSystem {
   private scene: Scene;
   private instances = new WeakMap<AbstractMesh, SuperDuperInstance>();
   private pbrImgCache = new Map<string, HTMLImageElement>();
+  private glassFakeHdri: HDRCubeTexture | null = null;
   private pieEl: HTMLDivElement | null = null;
   private piePos = { x: 0, y: 0, initialized: false };
 
@@ -69,6 +83,15 @@ export class SuperDuperMaterialSystem {
     this.scene = scene;
     this.preloadPbrImage('/assets/textures/garden_lawn_pbr/diffuse.jpg');
     this.preloadPbrImage('/assets/textures/arch_concrete/diffuse.jpg');
+    this.preloadPbrImage('/assets/textures/natural_oak/diffuse.jpg');
+  }
+
+  private getCanaryWharfFakeReflHdri(): HDRCubeTexture {
+    if (!this.glassFakeHdri) {
+      this.glassFakeHdri = new HDRCubeTexture('/assets/hdri/canary_wharf_2k.hdr', this.scene, 512, false, true, false, true);
+      this.glassFakeHdri.anisotropicFilteringLevel = 8;
+    }
+    return this.glassFakeHdri;
   }
 
   private preloadPbrImage(url: string): Promise<HTMLImageElement | null> {
@@ -149,21 +172,52 @@ export class SuperDuperMaterialSystem {
         };
         this.instances.set(mesh, inst);
         void this.renderConcreteTexture(inst);
+      } else if (kind === 'pro_wood') {
+        const dynTex = new DynamicTexture(`SD_Wood_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_WoodMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.metallic = 0.0;
+        mat.roughness = 0.56;
+        mat.environmentIntensity = 0.92;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          wood: {
+            style: 'vertical_slats',
+            slatCount: 14,
+            grooveContrast: 0.65,
+            pbrShowThrough: 0.85,
+            uvScale: 2.5,
+            roughness: 0.56,
+            stainTint: '#b87a44',
+          },
+        };
+        this.instances.set(mesh, inst);
+        void this.renderWoodTexture(inst);
       } else {
         const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
         created.material.backFaceCulling = false;
+        created.material.reflectionTexture = this.getCanaryWharfFakeReflHdri();
+        created.material.clearCoat.isEnabled = true;
+        created.material.clearCoat.roughness = 0.02;
+        created.material.clearCoat.indexOfRefraction = 1.54;
         mesh.material = created.material;
         inst = {
           kind,
           material: created.material,
           glassPlugin: created.plugin,
           glass: {
-            fakeReflection: 1.05,
+            fakeReflection: 1.35,
             fakeRefraction: 0.35,
-            fresnelPower: 2.2,
-            baseOpacity: 0.18,
+            fresnelPower: 2.0,
+            baseOpacity: 0.22,
             ior: 1.52,
-            roughness: 0.025,
+            roughness: 0.02,
             tint: '#c8e4ea',
           },
         };
@@ -317,9 +371,86 @@ export class SuperDuperMaterialSystem {
     inst.material.albedoColor = Color3.FromHexString(p.tint);
   }
 
+  private async renderWoodTexture(inst: SuperDuperInstance): Promise<void> {
+    if (!inst.dynTex || !inst.wood) return;
+    const p = inst.wood;
+    const ctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+    const S = 1024;
+
+    ctx.fillStyle = p.stainTint;
+    ctx.fillRect(0, 0, S, S);
+
+    const pbrImg = await this.preloadPbrImage('/assets/textures/natural_oak/diffuse.jpg');
+    if (pbrImg && p.pbrShowThrough > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.pbrShowThrough));
+      ctx.drawImage(pbrImg, 0, 0, S, S);
+      ctx.restore();
+    }
+
+    const slats = Math.max(4, Math.round(p.slatCount));
+    const step = S / slats;
+    const c = Math.max(0, Math.min(1, p.grooveContrast));
+
+    ctx.save();
+    if (p.style === 'vertical_slats') {
+      for (let i = 0; i < slats; i++) {
+        const shade = ((i * 37) % 10) / 10 - 0.5;
+        ctx.fillStyle = shade > 0 ? `rgba(255,230,195,${Math.abs(shade) * c * 0.24})` : `rgba(28,16,8,${Math.abs(shade) * c * 0.28})`;
+        ctx.fillRect(i * step, 0, step, S);
+        ctx.fillStyle = `rgba(14,8,4,${c * 0.72})`;
+        ctx.fillRect(i * step, 0, Math.max(2, step * 0.07), S);
+      }
+    } else if (p.style === 'wide_planks') {
+      for (let i = 0; i < slats; i++) {
+        const shade = ((i * 53) % 10) / 10 - 0.5;
+        ctx.fillStyle = shade > 0 ? `rgba(255,235,205,${Math.abs(shade) * c * 0.22})` : `rgba(24,14,6,${Math.abs(shade) * c * 0.24})`;
+        ctx.fillRect(0, i * step, S, step);
+        ctx.fillStyle = `rgba(18,10,5,${c * 0.62})`;
+        ctx.fillRect(0, i * step, S, 3);
+        const buttX = ((i * 347) % S);
+        ctx.fillRect(buttX, i * step, 3, step);
+      }
+    } else if (p.style === 'herringbone') {
+      ctx.strokeStyle = `rgba(20,11,5,${c * 0.58})`;
+      ctx.lineWidth = 3;
+      for (let y = -S; y < S * 2; y += step) {
+        for (let x = -S; x < S * 2; x += step * 2) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + step, y + step);
+          ctx.lineTo(x + step * 2, y);
+          ctx.stroke();
+        }
+      }
+    } else {
+      // Fluted Acoustic Wood Slats (deep dark felt backing between warm timber ribs!)
+      for (let i = 0; i < slats * 1.5; i++) {
+        const fw = S / (slats * 1.5);
+        ctx.fillStyle = `rgba(12,12,14,${c * 0.88})`;
+        ctx.fillRect(i * fw, 0, fw * 0.34, S);
+        ctx.fillStyle = `rgba(255,235,210,${c * 0.16})`;
+        ctx.fillRect(i * fw + fw * 0.34, 0, fw * 0.14, S);
+      }
+    }
+    ctx.restore();
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.dynTex.update(true);
+    inst.material.roughness = p.roughness;
+    inst.material.albedoColor = Color3.FromHexString(p.stainTint).scale(0.45).add(new Color3(0.55, 0.55, 0.55));
+  }
+
   private applyGlassParams(inst: SuperDuperInstance): void {
     if (!inst.glass || !inst.glassPlugin) return;
     const g = inst.glass;
+    const hdr = this.getCanaryWharfFakeReflHdri();
+    inst.material.reflectionTexture = hdr;
+    hdr.level = Math.max(0.05, g.fakeReflection * 1.45);
+    inst.material.environmentIntensity = Math.max(0.15, g.fakeReflection * 1.65);
+    inst.material.clearCoat.isEnabled = g.fakeReflection > 0.05;
+    inst.material.clearCoat.intensity = Math.min(1.0, g.fakeReflection * 0.85);
     inst.glassPlugin.fakeReflectionStrength = g.fakeReflection;
     inst.glassPlugin.fresnelPower = g.fresnelPower;
     inst.glassPlugin.baseOpacity = g.baseOpacity;
@@ -368,7 +499,9 @@ export class SuperDuperMaterialSystem {
         ? '🌿 MOWN GRASS'
         : activeInst.kind === 'arch_concrete'
         ? '🧱 PRO CONCRETE'
-        : '🪟 PRO GLASS';
+        : activeInst.kind === 'pro_wood'
+        ? '🪵 PRO WOOD'
+        : '🪟 PRO GLASS (HDRI)';
     hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
 
     const closeBtn = document.createElement('button');
@@ -430,13 +563,31 @@ export class SuperDuperMaterialSystem {
     } else if (activeInst.kind === 'arch_concrete' && activeInst.concrete) {
       const c = activeInst.concrete;
       const styles: Array<SuperDuperConcreteParams['style']> = ['cast_panels', 'board_formed', 'polished_trowel', 'brutalist'];
+      const greyPresets: Array<{ label: string; hex: string }> = [
+        { label: 'LIGHT GREY', hex: '#d4d8dc' },
+        { label: 'MID GREY', hex: '#9ca3ab' },
+        { label: 'CHARCOAL GREY', hex: '#525860' },
+        { label: 'WARM GREIGE', hex: '#c8c2b8' },
+      ];
+      const curGrey = greyPresets.find((g) => g.hex.toLowerCase() === c.tint.toLowerCase()) || greyPresets[0];
       pods.push(
         {
           kind: 'cycle',
-          label: 'Style',
+          label: 'Concrete Style',
           value: c.style.replace('_', ' ').toUpperCase(),
           onClick: () => {
             c.style = styles[(styles.indexOf(c.style) + 1) % styles.length];
+            void this.renderConcreteTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        {
+          kind: 'cycle',
+          label: 'Grey Tone',
+          value: curGrey.label,
+          onClick: () => {
+            const idx = greyPresets.indexOf(curGrey);
+            c.tint = greyPresets[(idx + 1) % greyPresets.length].hex;
             void this.renderConcreteTexture(activeInst);
             this.openDraggablePie(mesh, activeInst);
           },
@@ -446,6 +597,27 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'Real PBR Show', min: 0, max: 1, step: 0.05, val: c.pbrShowThrough, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { c.pbrShowThrough = v; void this.renderConcreteTexture(activeInst); } },
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: c.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { c.uvScale = v; void this.renderConcreteTexture(activeInst); } },
         { kind: 'range', label: 'Roughness', min: 0.15, max: 0.98, step: 0.03, val: c.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { c.roughness = v; void this.renderConcreteTexture(activeInst); } }
+      );
+    } else if (activeInst.kind === 'pro_wood' && activeInst.wood) {
+      const w = activeInst.wood;
+      const styles: Array<SuperDuperWoodParams['style']> = ['vertical_slats', 'wide_planks', 'herringbone', 'fluted_acoustic'];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Wood Pattern',
+          value: w.style.replace('_', ' ').toUpperCase(),
+          onClick: () => {
+            w.style = styles[(styles.indexOf(w.style) + 1) % styles.length];
+            void this.renderWoodTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Slat / Plank', min: 4, max: 28, step: 1, val: w.slatCount, fmt: (v) => `${v}×`, onChange: (v) => { w.slatCount = v; void this.renderWoodTexture(activeInst); } },
+        { kind: 'range', label: 'Groove Depth', min: 0, max: 1, step: 0.05, val: w.grooveContrast, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { w.grooveContrast = v; void this.renderWoodTexture(activeInst); } },
+        { kind: 'range', label: 'Real PBR Oak', min: 0, max: 1, step: 0.05, val: w.pbrShowThrough, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { w.pbrShowThrough = v; void this.renderWoodTexture(activeInst); } },
+        { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: w.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { w.uvScale = v; void this.renderWoodTexture(activeInst); } },
+        { kind: 'range', label: 'Varnish Rough', min: 0.14, max: 0.92, step: 0.03, val: w.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { w.roughness = v; void this.renderWoodTexture(activeInst); } },
+        { kind: 'color', label: 'Wood Stain', val: w.stainTint, onChange: (hex) => { w.stainTint = hex; void this.renderWoodTexture(activeInst); } }
       );
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;

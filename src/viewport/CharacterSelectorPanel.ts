@@ -508,7 +508,7 @@ export class CharacterSelectorPanel {
 
     if (isNight) {
       if (!this.nightHdrTex) {
-        this.nightHdrTex = new HDRCubeTexture('/assets/hdri/blue_hour_dusk_2k.hdr', scene, 1024, false, true, false, true);
+        this.nightHdrTex = new HDRCubeTexture('/assets/hdri/hansaplatz_2k.hdr', scene, 1024, false, true, false, true);
         this.nightHdrTex.anisotropicFilteringLevel = 16;
       }
       scene.environmentTexture = this.nightHdrTex;
@@ -521,11 +521,11 @@ export class CharacterSelectorPanel {
       }
       if (this.keyLight) {
         this.keyLight.intensity = 0.96;
-        this.keyLight.diffuse = new Color3(1.0, 0.86, 0.68); // Warm architectural golden-dusk key
+        this.keyLight.diffuse = new Color3(1.0, 0.86, 0.68);
       }
     } else {
       if (!this.dayHdrTex) {
-        this.dayHdrTex = new HDRCubeTexture('/assets/hdri/jhb_partly_cloudy_2k.hdr', scene, 1024, false, true, false, true);
+        this.dayHdrTex = new HDRCubeTexture('/assets/hdri/rostock_laage_airport_2k.hdr', scene, 1024, false, true, false, true);
         this.dayHdrTex.anisotropicFilteringLevel = 16;
       }
       scene.environmentTexture = this.dayHdrTex;

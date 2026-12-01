@@ -5207,6 +5207,7 @@ class ArchvizStudioProApp {
     };
     document.getElementById('btnSdGrass')?.addEventListener('click', () => applySuperDuperToSelected('mown_grass'));
     document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
+    document.getElementById('btnSdWood')?.addEventListener('click', () => applySuperDuperToSelected('pro_wood'));
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
     document.getElementById('btnSdOpenPie')?.addEventListener('click', () => {
       const targetMesh =
@@ -7198,30 +7199,30 @@ class ArchvizStudioProApp {
           this.sunRig.setTimeOfDay(13.5);
           this.skyClouds.applyPreset('archviz_cumulus');
           this.skyClouds.cirrusAmount = 0.62;
-          applySkyVisibility('cloud_nine_only');
+          applySkyVisibility('both');
           applyWeatherMode('clear');
           this.sunRig.setCloudNinePostProcess({ exposure: 1.08, contrast: 1.18, bloomWeight: 0.08, sharpenAmount: 0.28, saturation: 6, warmth: 4 });
         } else if (id === 'dawn_mist') {
           this.sunRig.applyPreset('golden');
-          this.sunRig.setTimeOfDay(6.25);
+          this.sunRig.setTimeOfDay(6.45);
           this.skyClouds.applyPreset('golden_cirrus');
-          applySkyVisibility('cloud_nine_only');
+          applySkyVisibility('both');
           applyWeatherMode('mist');
-          this.sunRig.setCloudNinePostProcess({ exposure: 1.04, contrast: 1.12, bloomWeight: 0.14, sharpenAmount: 0.22, saturation: 8, warmth: 18 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.06, contrast: 1.14, bloomWeight: 0.14, sharpenAmount: 0.22, saturation: 8, warmth: 16 });
         } else if (id === 'golden_sunset') {
           this.sunRig.applyPreset('golden');
           this.sunRig.setTimeOfDay(17.45);
           this.skyClouds.applyPreset('golden_cirrus');
           this.skyClouds.coverage = 0.46;
           this.skyClouds.sunScatter = 1.9;
-          applySkyVisibility('cloud_nine_only');
+          applySkyVisibility('both');
           applyWeatherMode('clear');
           this.sunRig.setCloudNinePostProcess({ exposure: 1.06, contrast: 1.2, bloomWeight: 0.15, sharpenAmount: 0.24, saturation: 12, warmth: 24 });
         } else if (id === 'blue_twilight') {
           this.sunRig.applyPreset('night');
           this.sunRig.setTimeOfDay(18.75);
           this.skyClouds.applyPreset('golden_cirrus');
-          applySkyVisibility('cloud_nine_only');
+          applySkyVisibility('both');
           applyWeatherMode('clear');
           this.sunRig.setCloudNinePostProcess({ exposure: 1.14, contrast: 1.18, bloomWeight: 0.18, sharpenAmount: 0.22, saturation: 4, warmth: -18 });
         } else if (id === 'starry_night') {
@@ -7236,7 +7237,7 @@ class ArchvizStudioProApp {
           this.sunRig.applyPreset('overcast');
           this.sunRig.setTimeOfDay(15.6);
           this.skyClouds.applyPreset('dramatic_overcast');
-          applySkyVisibility('cloud_nine_only');
+          applySkyVisibility('both');
           applyWeatherMode('thunderstorm');
           this.sunRig.setCloudNinePostProcess({ exposure: 0.96, contrast: 1.24, bloomWeight: 0.12, sharpenAmount: 0.26, saturation: -8, warmth: -12 });
         }
@@ -7560,13 +7561,12 @@ class ArchvizStudioProApp {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        const label = btn.textContent?.trim() || 'Atmosphere';
-        void this.applyEnvironmentWithPreloader(`Applying ${label}`, 'Loading 2K HDRI sky & recalibrating sun lighting...', () => {
-          this.sunRig.applyPreset(btn.dataset.preset as LightingPresetId);
-          (document.getElementById('timeOfDaySlider') as HTMLInputElement).value = String(this.sunRig.timeHour);
-          updateDialVisual(this.sunRig.timeHour);
-          this.renderHdriLibraryUI();
-        });
+        // Instant non-blocking atmosphere switch (ZERO preloader, ZERO hang!)
+        this.sunRig.applyPreset(btn.dataset.preset as LightingPresetId);
+        (document.getElementById('timeOfDaySlider') as HTMLInputElement).value = String(this.sunRig.timeHour);
+        updateDialVisual(this.sunRig.timeHour);
+        this.renderHdriLibraryUI();
+        this.toast(`☀ Atmosphere → ${btn.textContent?.trim() || 'Updated'}`);
       });
     });
 

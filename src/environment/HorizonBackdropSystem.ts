@@ -168,9 +168,9 @@ export class HorizonBackdropSystem {
     tex.anisotropicFilteringLevel = 8;
     this.cylinderTex = tex;
 
-    // Strictly OPEN-ENDED 360° panoramic horizon cylinder (ZERO top/bottom caps!) sunk deeply below ground (Y = -13m..+97m)
-    const cyl = this.createOpenCylinderMesh('Horizon_Backdrop_Cylinder', 750, 110, 96);
-    cyl.position.y = 42;
+    // Strictly OPEN-ENDED 360° panoramic horizon cylinder (ZERO top/bottom caps!) sunk deeply below ground (Y = -13.5m..+161.5m)
+    const cyl = this.createOpenCylinderMesh('Horizon_Backdrop_Cylinder', 750, 175, 96);
+    cyl.position.y = 74;
     const mat = new StandardMaterial('HorizonBackdropMat', this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;
