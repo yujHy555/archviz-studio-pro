@@ -163,11 +163,11 @@ export class HorizonBackdropSystem {
     tex.hasAlpha = true;
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-    // Per-preset cinematic aspect & distance calibration on the 1150m outer rim (ZERO empty grass visible past the city!):
+    // Per-preset cinematic height & distance calibration on the 1150m outer rim:
     const presetCfg: Record<Exclude<HorizonBackdropPreset, 'off'>, { h: number; y: number; uScale: number }> = {
-      mountains: { h: 320, y: 144, uScale: 1.6 }, // Big, majestic, natural daylight mountain range!
-      treeline: { h: 145, y: 58, uScale: 3.2 },   // Crisp, unstretched lush daylight forest treeline!
-      city: { h: 195, y: 82, uScale: 2.4 },       // Distant neutral-toned architectural city skyline!
+      mountains: { h: 460, y: 218, uScale: 1.65 }, // Big, majestic, clearly visible mountain range!
+      treeline: { h: 195, y: 88, uScale: 4.0 },    // Ultra-crisp, unstretched high-res forest treeline!
+      city: { h: 295, y: 138, uScale: 2.6 },       // Raised prominent architectural city skyline!
     };
     const cfg = presetCfg[preset];
     tex.uScale = cfg.uScale;

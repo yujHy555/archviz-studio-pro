@@ -157,6 +157,7 @@
         <button id="btnToolSculptPie" class="chip-btn" title="Open Next-Gen Terrain Sculpt Pie Menu [Shift+S] (Raise, Lower, Flatten, Smooth)">⛰️ Sculpt [⇧S]</button>
         <button id="btnToolPaintPie" class="chip-btn" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
         <button id="btnToolScatter" class="chip-btn" title="Open Per-Object Scatter Pie Menu [Shift+X] — adapts automatically to selected object">🌿 Scatter [⇧X]</button>
+        <button id="btnPlaceSuperDuperPool" class="chip-btn accent-cyan" title="Place a Super Duper Parametric Swimming Pool (recessed downwards into ground/terrain with live Pie Menu!)">🏊 Super Duper Pool</button>
         <button id="btnToggleSlopeAlign" class="chip-btn" title="Toggle Object Placement Slope Alignment (Upright vs Align to Terrain Normal)">📐 Slope Align</button>
         <button id="btnToggle1mGrid" class="chip-btn" title="Toggle White 1m × 1m Metric Grid Overlay in 3D Views, Sculpt &amp; Paint">⊞ 1m Grid</button>
         <button id="btnToolMeasure" class="chip-btn" title="3D Metric Measure">Measure</button>
@@ -1505,6 +1506,34 @@
             <span>Cinematic Depth of Field</span>
             <input id="togDof" type="checkbox" />
           </label>
+          <label class="toggle-item" title="Automatically focus DoF on the active camera target / player distance">
+            <span>DoF Auto-Focus Target</span>
+            <input id="togDofAuto" type="checkbox" checked />
+          </label>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>DoF Focus Distance</span>
+            <strong id="valDofFocus">12.0 m</strong>
+          </div>
+          <input id="slDofFocus" type="range" min="1.5" max="80" step="0.5" value="12" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>DoF Aperture (f-Stop)</span>
+            <strong id="valDofFstop">f/2.8</strong>
+          </div>
+          <input id="slDofFstop" type="range" min="1.4" max="16" step="0.2" value="2.8" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>DoF Focal Length</span>
+            <strong id="valDofFocal">50 mm</strong>
+          </div>
+          <input id="slDofFocal" type="range" min="24" max="135" step="1" value="50" />
         </div>
 
         <div class="slider-group">

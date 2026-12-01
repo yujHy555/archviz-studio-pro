@@ -2,6 +2,7 @@ import {
   Scene,
   Mesh,
   VertexData,
+  VertexBuffer,
   Vector3,
   PBRMaterial,
   DynamicTexture,
@@ -178,6 +179,41 @@ export class MapNgTerrainSystem {
     ring.isVisible = false;
     ring.renderingGroupId = 1;
     this.brushRing = ring;
+  }
+
+  /**
+   * CubeGrid-style Terrain Excavation: cleanly depresses terrain vertices downwards inside a rectangular
+   * footprint (e.g., for Super Duper Parametric Swimming Pools!) so the basin sits recessed inside the ground!
+   */
+  public carveRectPit(cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY = 0): void {
+    if (!this.isActive || !this.terrainMesh) return;
+    const gridW = this.res + 1;
+    const hw = widthM * 0.5;
+    const hl = lengthM * 0.5;
+    const targetY = surfaceY - depthM;
+    let changed = false;
+
+    for (let j = 0; j < gridW; j++) {
+      const z = (j / this.res - 0.5) * this.depthM;
+      if (z < cz - hl - 0.8 || z > cz + hl + 0.8) continue;
+      for (let i = 0; i < gridW; i++) {
+        const x = (i / this.res - 0.5) * this.widthM;
+        if (x < cx - hw - 0.8 || x > cx + hw + 0.8) continue;
+        const idx = j * gridW + i;
+        if (x >= cx - hw && x <= cx + hw && z >= cz - hl && z <= cz + hl) {
+          this.heights[idx] = Math.min(this.heights[idx], targetY);
+          this.positions[idx * 3 + 1] = this.heights[idx];
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      VertexData.ComputeNormals(this.positions, this.terrainMesh.getIndices()!, this.normals);
+      this.terrainMesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
+      this.terrainMesh.updateVerticesData(VertexBuffer.NormalKind, this.normals);
+      this.terrainMesh.refreshBoundingInfo();
+      this.onTerrainChanged?.();
+    }
   }
 
   public disposeTerrain(): void {

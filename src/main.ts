@@ -55,6 +55,7 @@ import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/Hori
 import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
 import { AmbientBirdsSystem, BirdBehaviorPreset } from './environment/AmbientBirdsSystem';
 import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
+import { SuperDuperPoolSystem } from './materials/SuperDuperPoolSystem';
 import { ScatterBrushSystem } from './viewport/ScatterBrushSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
@@ -271,6 +272,8 @@ class ArchvizStudioProApp {
   private lushGrass!: Lush3DGrassSystem;
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
+  private superDuperPools!: SuperDuperPoolSystem;
+  private poolPlaceMode = false;
   private scatterBrush!: ScatterBrushSystem;
   private cadUnderlay!: CadVectorUnderlayStudio;
   private newPlotMode: 'flat' | 'mapng' = 'flat';
@@ -539,6 +542,10 @@ class ArchvizStudioProApp {
     this.horizonBackdrop = new HorizonBackdropSystem(this.scene);
     this.ambientBirds = new AmbientBirdsSystem(this.scene);
     this.superDuperMats = new SuperDuperMaterialSystem(this.scene);
+    this.superDuperPools = new SuperDuperPoolSystem(this.scene, this.matMgr);
+    this.superDuperPools.onCarveTerrain = (cx, cz, w, l, d, surfY) => {
+      this.terrainSystem?.carveRectPit(cx, cz, w, l, d, surfY);
+    };
     this.lushGrass = new Lush3DGrassSystem(this.scene);
     this.lushGrass.sampleGroundY = (x, z) => {
       const ty = this.terrainSystem?.getHeightAt(x, z);
@@ -1639,6 +1646,11 @@ class ArchvizStudioProApp {
     }
 
     this.activeDesign = design;
+    if (!skipHistory) {
+      // Cleanly isolate Undo/Redo history per scene so working in a New File NEVER jumps back to the default property!
+      this.historyMgr.clear();
+      this.superDuperPools?.clearAll();
+    }
     const groundMatId = design.isEmptyPlot ? (design.plotGroundMaterial || 'garden_lawn_pbr') : 'garden_lawn_pbr';
     this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial(groundMatId), Boolean(design.isEmptyPlot));
     this.activeStorey = 'all';
@@ -5209,6 +5221,40 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
     document.getElementById('btnSdWood')?.addEventListener('click', () => applySuperDuperToSelected('pro_wood'));
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
+
+    // 3D. Super Duper Parametric Swimming Pool (click button -> drop recessed pool into scene/terrain with live Pie Menu!)
+    const btnPoolTop = document.getElementById('btnPlaceSuperDuperPool');
+    btnPoolTop?.addEventListener('click', () => {
+      this.poolPlaceMode = !this.poolPlaceMode;
+      btnPoolTop.classList.toggle('active', this.poolPlaceMode);
+      if (this.poolPlaceMode) {
+        this.scatterBrush.setActive(false);
+        this.terrainSystem.activeTool = 'none';
+        this.toast('🏊 Super Duper Pool Mode ON — click anywhere on the ground/terrain to recess a parametric pool!');
+      } else {
+        this.toast('🏊 Pool Placement Mode OFF');
+      }
+    });
+    this.canvas.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || this.charController.active) return;
+      if (this.poolPlaceMode) {
+        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
+        const pt = pick?.hit && pick.pickedPoint ? pick.pickedPoint.clone() : new Vector3(0, 0, 8);
+        const gy = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(pt.x, pt.z) ?? pt.y) : pt.y;
+        pt.y = gy;
+        this.superDuperPools.spawnPoolAt(pt);
+        this.poolPlaceMode = false;
+        btnPoolTop?.classList.remove('active');
+        this.toast('🏊 Placed Super Duper Parametric Pool recessed into ground — drag the Pie Menu to customize!');
+        return;
+      }
+      // Clicking any placed Super Duper Pool re-opens its draggable Pie Menu!
+      const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
+      const hitPool = pick?.pickedMesh ? this.superDuperPools.getPoolByMesh(pick.pickedMesh) : null;
+      if (hitPool && ev.detail >= 2) {
+        this.superDuperPools.openDraggablePie(hitPool);
+      }
+    });
     document.getElementById('btnSdOpenPie')?.addEventListener('click', () => {
       const targetMesh =
         this.selectedNode instanceof AbstractMesh
@@ -5968,6 +6014,13 @@ class ArchvizStudioProApp {
     // Smoothly animate interactive doors + next-gen GLSL pool water + volumetric clouds + luxury elevator + 3rd-person player!
     this.bpGen.updateInteractiveDoors(dt);
     this.bpGen.updateAnimatedWater(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    this.superDuperPools?.update(dt, this.sunRig.sunLight.direction.scale(-1).normalize(), this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    if (this.sunRig.dofEnabled && this.sunRig.dofAutoFocus) {
+      const distM = this.charController?.active
+        ? Vector3.Distance(this.charController.camera.globalPosition, this.charController.position)
+        : this.orbitCam.radius;
+      this.sunRig.updateAutoFocusDistance(distM);
+    }
     this.cloudNineWeather?.update(dt, this.sunRig.timeHour);
     this.skyClouds.storminess = this.cloudNineWeather?.getStorminess() ?? 0;
     this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
@@ -6759,9 +6812,26 @@ class ArchvizStudioProApp {
     (document.getElementById('togSsr') as HTMLInputElement).addEventListener('change', (e) => {
       this.sunRig.setSsrEnabled((e.target as HTMLInputElement).checked);
     });
-    (document.getElementById('togDof') as HTMLInputElement).addEventListener('change', (e) => {
-      this.sunRig.setDepthOfField((e.target as HTMLInputElement).checked);
+    const syncDofFromUi = () => {
+      const on = (document.getElementById('togDof') as HTMLInputElement | null)?.checked ?? false;
+      const auto = (document.getElementById('togDofAuto') as HTMLInputElement | null)?.checked ?? true;
+      const dist = Number((document.getElementById('slDofFocus') as HTMLInputElement | null)?.value ?? 12);
+      const fstop = Number((document.getElementById('slDofFstop') as HTMLInputElement | null)?.value ?? 2.8);
+      const focal = Number((document.getElementById('slDofFocal') as HTMLInputElement | null)?.value ?? 50);
+      const vd = document.getElementById('valDofFocus'); if (vd) vd.textContent = `${dist.toFixed(1)} m`;
+      const vf = document.getElementById('valDofFstop'); if (vf) vf.textContent = `f/${fstop.toFixed(1)}`;
+      const vfl = document.getElementById('valDofFocal'); if (vfl) vfl.textContent = `${Math.round(focal)} mm`;
+      this.sunRig.setDepthOfField(on, { focusDistanceM: dist, fStop: fstop, focalLengthMm: focal, autoFocus: auto });
+    };
+    document.getElementById('togDof')?.addEventListener('change', syncDofFromUi);
+    document.getElementById('togDofAuto')?.addEventListener('change', syncDofFromUi);
+    document.getElementById('slDofFocus')?.addEventListener('input', () => {
+      const autoEl = document.getElementById('togDofAuto') as HTMLInputElement | null;
+      if (autoEl) autoEl.checked = false;
+      syncDofFromUi();
     });
+    document.getElementById('slDofFstop')?.addEventListener('input', syncDofFromUi);
+    document.getElementById('slDofFocal')?.addEventListener('input', syncDofFromUi);
 
     bindRange('slSsaoStr', 'valSsaoStr', (v) => v.toFixed(2), (v) => {
       this.sunRig.updateSsaoParams(v, this.sunRig.ssaoRadius);

@@ -68,6 +68,11 @@ export class ProjectHistoryManager {
     }
   }
 
+  public clear(): void {
+    this.undoStack = [];
+    this.redoStack = [];
+  }
+
   public canUndo(): boolean {
     return this.undoStack.length > 1;
   }
