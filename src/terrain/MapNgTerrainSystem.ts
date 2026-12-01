@@ -100,7 +100,7 @@ export class MapNgTerrainSystem {
   // High-resolution 1024x1024 2-Material Real PBR Splat Painting (zero blockiness!)
   private readonly texSize = 2048;
   private readonly tileSize = 256;
-  private splatWeights: Float32Array = new Float32Array(1024 * 1024);
+  private splatWeights: Float32Array = new Float32Array(2048 * 2048);
   private layerA: TerrainPaintMaterialId = 'grass';
   private layerB: TerrainPaintMaterialId = 'soil';
   public uvScaleA = 14.0;

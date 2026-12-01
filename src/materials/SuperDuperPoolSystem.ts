@@ -136,28 +136,24 @@ export class SuperDuperPoolSystem {
       return b;
     };
 
-    const copH = 0.14;
-    const copY = 0.035 - copH * 0.5;
+    const copH = 0.16;
+    const copY = 0.08 - copH * 0.5;
     addBox(`${pool.id}_CopN`, W + C * 2, copH, C, 0, copY, L * 0.5 + C * 0.5, copingMat);
     addBox(`${pool.id}_CopS`, W + C * 2, copH, C, 0, copY, -L * 0.5 - C * 0.5, copingMat);
     addBox(`${pool.id}_CopW`, C, copH, L, -W * 0.5 - C * 0.5, copY, 0, copingMat);
     addBox(`${pool.id}_CopE`, C, copH, L, W * 0.5 + C * 0.5, copY, 0, copingMat);
 
-    // 3. Recessed Underwater Mosaic Basin going DOWNWARDS (-D below ground level!) + Shallow Sun-Shelf Steps!
+    // 3. Recessed Underwater Mosaic Basin going DOWNWARDS (-D below ground level!) + Visible Mosaic Floor Deck!
     const wallT = 0.12;
-    addBox(`${pool.id}_Floor`, W + wallT * 2, 0.14, L + wallT * 2, 0, -D, 0, basinMat);
-    addBox(`${pool.id}_WallN`, W + wallT * 2, D + 0.04, wallT, 0, -D * 0.5, L * 0.5 + wallT * 0.5, basinMat);
-    addBox(`${pool.id}_WallS`, W + wallT * 2, D + 0.04, wallT, 0, -D * 0.5, -L * 0.5 - wallT * 0.5, basinMat);
-    addBox(`${pool.id}_WallW`, wallT, D + 0.04, L, -W * 0.5 - wallT * 0.5, -D * 0.5, 0, basinMat);
-    addBox(`${pool.id}_WallE`, wallT, D + 0.04, L, W * 0.5 + wallT * 0.5, -D * 0.5, 0, basinMat);
+    addBox(`${pool.id}_FloorDeep`, W + wallT * 2, 0.14, L + wallT * 2, 0, -D, 0, basinMat);
+    // Crisp mosaic liner right beneath water (+0.02m) so even on un-carved flat planes the pool NEVER clips green grass!
+    addBox(`${pool.id}_FloorLiner`, W - 0.02, 0.02, L - 0.02, 0, 0.022, 0, basinMat);
+    addBox(`${pool.id}_WallN`, W + wallT * 2, D + 0.08, wallT, 0, -D * 0.5 + 0.04, L * 0.5 + wallT * 0.5, basinMat);
+    addBox(`${pool.id}_WallS`, W + wallT * 2, D + 0.08, wallT, 0, -D * 0.5 + 0.04, -L * 0.5 - wallT * 0.5, basinMat);
+    addBox(`${pool.id}_WallW`, wallT, D + 0.08, L, -W * 0.5 - wallT * 0.5, -D * 0.5 + 0.04, 0, basinMat);
+    addBox(`${pool.id}_WallE`, wallT, D + 0.08, L, W * 0.5 + wallT * 0.5, -D * 0.5 + 0.04, 0, basinMat);
 
-    // Recessed underwater entry steps & shallow Baja sun-shelf along North end
-    const shelfD = Math.min(1.6, L * 0.22);
-    addBox(`${pool.id}_SunShelf`, W - 0.04, D - 0.38, shelfD, 0, -D + (D - 0.38) * 0.5, L * 0.5 - shelfD * 0.5, basinMat);
-    addBox(`${pool.id}_Step1`, W * 0.45, D - 0.72, 0.38, 0, -D + (D - 0.72) * 0.5, L * 0.5 - shelfD - 0.19, basinMat);
-    addBox(`${pool.id}_Step2`, W * 0.45, D - 1.06, 0.38, 0, -D + (D - 1.06) * 0.5, L * 0.5 - shelfD - 0.57, basinMat);
-
-    // 4. Animated Next-Gen Beer-Lambert + Voronoi Caustics Water Surface (recessed flush at -0.025m inside coping!)
+    // 4. Animated Next-Gen Beer-Lambert + Voronoi Caustics Water Surface (flush inside the coping lip at +0.065m!)
     const waterMat = new ShaderMaterial(
       `${pool.id}_WaterShader`,
       this.scene,
@@ -177,7 +173,7 @@ export class SuperDuperPoolSystem {
     waterMat.setFloat('uNightFactor', p.nightLedsOn ? 0.18 : 0.0);
 
     const water = MeshBuilder.CreateGround(`${pool.id}_Water`, { width: W - 0.02, height: L - 0.02, subdivisions: 24 }, this.scene);
-    water.position.set(0, -0.025, 0);
+    water.position.set(0, 0.065, 0);
     water.material = waterMat;
     water.parent = pool.root;
     water.alphaIndex = 12;

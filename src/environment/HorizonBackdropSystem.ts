@@ -163,11 +163,11 @@ export class HorizonBackdropSystem {
     tex.hasAlpha = true;
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-    // Per-preset cinematic height & distance calibration on the 1150m outer rim:
+    // Per-preset cinematic height & EXACT INTEGER uScale (strictly integer uScale guarantees ZERO 360° seam cliff jump!):
     const presetCfg: Record<Exclude<HorizonBackdropPreset, 'off'>, { h: number; y: number; uScale: number }> = {
-      mountains: { h: 460, y: 218, uScale: 1.65 }, // Big, majestic, clearly visible mountain range!
-      treeline: { h: 195, y: 88, uScale: 4.0 },    // Ultra-crisp, unstretched high-res forest treeline!
-      city: { h: 295, y: 138, uScale: 2.6 },       // Raised prominent architectural city skyline!
+      mountains: { h: 420, y: 196, uScale: 2.0 }, // Majestic seamless mountain range (exact 2x wrap = zero seam!)
+      treeline: { h: 135, y: 58, uScale: 3.0 },   // Lower, natural forest treeline with open sky clearings (exact 3x wrap!)
+      city: { h: 295, y: 138, uScale: 3.0 },      // Prominent architectural city skyline (exact 3x wrap!)
     };
     const cfg = presetCfg[preset];
     tex.uScale = cfg.uScale;

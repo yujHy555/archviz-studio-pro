@@ -19,6 +19,7 @@ import {
   TransformNode,
   HighlightLayer,
   PBRMaterial,
+  StandardMaterial,
   Material,
   Texture,
   Tools,
@@ -1019,10 +1020,10 @@ class ArchvizStudioProApp {
       });
     }
 
-    // 2. Load the flagship 4-Bed Double-Storey Villa, furniture, HDRI AND Mixamo characters IN PARALLEL!
-    this.setScenePreloader(48, 'Loading 3D Scene & Characters', 'Staging architecture, PBR furniture, 2K HDRI & Mixamo rigs...');
+    // 2. Load the user's new bespoke Villa Solis (.GLB) as the Default Villa + Mixamo characters IN PARALLEL!
+    this.setScenePreloader(48, 'Loading Villa Solis & Characters', 'Staging bespoke Villa Solis architecture, 2K HDRI & Mixamo rigs...');
     await Promise.all([
-      this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true),
+      this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence'),
       this.charController.preloadCharacters(CHARACTER_ROSTER),
     ]);
 
@@ -2329,9 +2330,10 @@ class ArchvizStudioProApp {
           restoredPlot.id = snap.blueprintId;
           await this.loadBlueprint(restoredPlot, false, true);
         }
-      } else {
-        const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId) || RESIDENTIAL_4BED_DOUBLE_BLUEPRINT;
-        if (preset.id !== this.activeDesign.id) {
+      } else if (snap.blueprintId !== this.activeDesign.id) {
+        // NEVER fall back to RESIDENTIAL_4BED_DOUBLE_BLUEPRINT when undoing inside an imported Blender Building or New Scene!
+        const preset = BLUEPRINT_PRESETS.find((b) => b.id === snap.blueprintId);
+        if (preset) {
           await this.loadBlueprint(preset, false, true);
         }
       }
@@ -5222,38 +5224,97 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdWood')?.addEventListener('click', () => applySuperDuperToSelected('pro_wood'));
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
 
-    // 3D. Super Duper Parametric Swimming Pool (click button -> drop recessed pool into scene/terrain with live Pie Menu!)
+    // 3D. Super Duper Parametric Swimming Pool — Interactive Click-and-Drag Square Placement on Ground/Terrain!
     const btnPoolTop = document.getElementById('btnPlaceSuperDuperPool');
+    let poolDragStart: Vector3 | null = null;
+    let poolDragPreview: Mesh | null = null;
+    let poolDragMat: StandardMaterial | null = null;
+
+    const raycastGroundPlane = (): Vector3 | null => {
+      const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => {
+        if (!m || !m.isVisible || !m.isPickable) return false;
+        return m === this.terrainSystem?.terrainMesh || m.name.toLowerCase().includes('lawn') || m.name.toLowerCase().includes('floor') || m.name.toLowerCase().includes('ground');
+      });
+      if (pick?.hit && pick.pickedPoint) return pick.pickedPoint.clone();
+      // Fallback analytic ground plane Y = -0.18 so dragging works seamlessly ANYWHERE on the infinite ground!
+      const ray = this.scene.createPickingRay(this.scene.pointerX, this.scene.pointerY, Matrix.Identity(), this.scene.activeCamera);
+      if (Math.abs(ray.direction.y) < 1e-4) return null;
+      const t = (-0.18 - ray.origin.y) / ray.direction.y;
+      if (t <= 0 || t > 600) return null;
+      return ray.origin.add(ray.direction.scale(t));
+    };
+
+    const clearPoolDragPreview = () => {
+      if (poolDragPreview) { poolDragPreview.dispose(); poolDragPreview = null; }
+      if (poolDragMat) { poolDragMat.dispose(); poolDragMat = null; }
+      poolDragStart = null;
+    };
+
     btnPoolTop?.addEventListener('click', () => {
       this.poolPlaceMode = !this.poolPlaceMode;
       btnPoolTop.classList.toggle('active', this.poolPlaceMode);
       if (this.poolPlaceMode) {
         this.scatterBrush.setActive(false);
         this.terrainSystem.activeTool = 'none';
-        this.toast('🏊 Super Duper Pool Mode ON — click anywhere on the ground/terrain to recess a parametric pool!');
+        this.toast('🏊 Pool Drag Mode ON — Click & DRAG a rectangle on the ground to create your parametric pool!');
       } else {
-        this.toast('🏊 Pool Placement Mode OFF');
+        clearPoolDragPreview();
+        this.toast('🏊 Pool Drag Mode OFF');
       }
     });
+
     this.canvas.addEventListener('pointerdown', (ev) => {
       if (ev.button !== 0 || this.charController.active) return;
       if (this.poolPlaceMode) {
-        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
-        const pt = pick?.hit && pick.pickedPoint ? pick.pickedPoint.clone() : new Vector3(0, 0, 8);
-        const gy = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(pt.x, pt.z) ?? pt.y) : pt.y;
-        pt.y = gy;
-        this.superDuperPools.spawnPoolAt(pt);
-        this.poolPlaceMode = false;
-        btnPoolTop?.classList.remove('active');
-        this.toast('🏊 Placed Super Duper Parametric Pool recessed into ground — drag the Pie Menu to customize!');
+        const pt = raycastGroundPlane();
+        if (!pt) return;
+        this.orbitCam.detachControl();
+        poolDragStart = pt;
+        poolDragMat = new StandardMaterial('SDPoolDragPreviewMat', this.scene);
+        poolDragMat.diffuseColor = Color3.FromHexString('#06b6d4');
+        poolDragMat.emissiveColor = Color3.FromHexString('#22d3ee');
+        poolDragMat.alpha = 0.42;
+        poolDragMat.disableLighting = true;
+        poolDragPreview = MeshBuilder.CreateBox('SDPoolDragPreview', { width: 1, height: 0.08, depth: 1 }, this.scene);
+        poolDragPreview.material = poolDragMat;
+        poolDragPreview.position.set(pt.x, pt.y + 0.05, pt.z);
+        poolDragPreview.isPickable = false;
         return;
       }
-      // Clicking any placed Super Duper Pool re-opens its draggable Pie Menu!
       const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
       const hitPool = pick?.pickedMesh ? this.superDuperPools.getPoolByMesh(pick.pickedMesh) : null;
       if (hitPool && ev.detail >= 2) {
         this.superDuperPools.openDraggablePie(hitPool);
       }
+    });
+
+    this.canvas.addEventListener('pointermove', () => {
+      if (!this.poolPlaceMode || !poolDragStart || !poolDragPreview) return;
+      const cur = raycastGroundPlane();
+      if (!cur) return;
+      const cx = (poolDragStart.x + cur.x) * 0.5;
+      const cz = (poolDragStart.z + cur.z) * 0.5;
+      const w = Math.max(1.5, Math.abs(cur.x - poolDragStart.x));
+      const l = Math.max(1.5, Math.abs(cur.z - poolDragStart.z));
+      poolDragPreview.position.set(cx, poolDragStart.y + 0.05, cz);
+      poolDragPreview.scaling.set(w, 1, l);
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!this.poolPlaceMode || !poolDragStart) return;
+      const end = raycastGroundPlane() || poolDragStart.clone().add(new Vector3(5.5, 0, 10));
+      const cx = (poolDragStart.x + end.x) * 0.5;
+      const cz = (poolDragStart.z + end.z) * 0.5;
+      const w = Math.max(3.0, Math.min(20, Math.round(Math.abs(end.x - poolDragStart.x) * 2) / 2 || 5.5));
+      const l = Math.max(3.5, Math.min(26, Math.round(Math.abs(end.z - poolDragStart.z) * 2) / 2 || 10.5));
+      const gy = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(cx, cz) ?? poolDragStart.y) : poolDragStart.y;
+      clearPoolDragPreview();
+      this.poolPlaceMode = false;
+      btnPoolTop?.classList.remove('active');
+      if (!this.charController.active) this.orbitCam.attachControl(false, true, 2);
+      const pool = this.superDuperPools.spawnPoolAt(new Vector3(cx, gy, cz), { widthM: w, lengthM: l });
+      this.selectedNode = pool.root;
+      this.toast(`🏊 Created ${w.toFixed(1)}m × ${l.toFixed(1)}m Super Duper Pool! Customize live in the Pie Menu!`);
     });
     document.getElementById('btnSdOpenPie')?.addEventListener('click', () => {
       const targetMesh =
@@ -6347,7 +6408,7 @@ class ArchvizStudioProApp {
     });
     document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
       setProjChip('btnLoad4BedDouble');
-      void this.loadBlueprint(RESIDENTIAL_4BED_DOUBLE_BLUEPRINT, true);
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence');
     });
     document.getElementById('btnLoadCorp4')?.addEventListener('click', () => {
       setProjChip('btnLoadCorp4');
