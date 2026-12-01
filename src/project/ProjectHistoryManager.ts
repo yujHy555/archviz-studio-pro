@@ -31,6 +31,9 @@ export interface ProjectSnapshot {
   furniture: SavedFurnitureEntry[];
   iesLights: SavedIesLightEntry[];
   meshMaterialOverrides: Record<string, string>;
+  superDuperMaterialOverrides?: Record<string, { kind: string; params: Record<string, unknown> }>;
+  meshPbrTweaks?: Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }>;
+  superDuperPools?: Array<{ pos: [number, number, number]; params: Record<string, unknown> }>;
   hiddenArchMeshNames?: string[];
   customPlotSpec?: {
     name: string;

@@ -74,6 +74,7 @@ interface SuperDuperInstance {
 export class SuperDuperMaterialSystem {
   private scene: Scene;
   private instances = new WeakMap<AbstractMesh, SuperDuperInstance>();
+  private instanceByMeshName = new Map<string, SuperDuperInstance>();
   private pbrImgCache = new Map<string, HTMLImageElement>();
   private glassFakeHdri: HDRCubeTexture | null = null;
   private pieEl: HTMLDivElement | null = null;
@@ -225,7 +226,44 @@ export class SuperDuperMaterialSystem {
         this.applyGlassParams(inst);
       }
     }
+    if (inst) this.instanceByMeshName.set(mesh.name, inst);
     if (openPie) this.openDraggablePie(mesh, inst);
+  }
+
+  public exportOverrides(): Record<string, { kind: string; params: Record<string, unknown> }> {
+    const out: Record<string, { kind: string; params: Record<string, unknown> }> = {};
+    for (const [meshName, inst] of this.instanceByMeshName.entries()) {
+      const p = inst.grass || inst.concrete || inst.wood || inst.glass;
+      if (p) {
+        out[meshName] = { kind: inst.kind, params: { ...(p as unknown as Record<string, unknown>) } };
+      }
+    }
+    return out;
+  }
+
+  public restoreOverrides(overrides?: Record<string, { kind: string; params: Record<string, unknown> }>): void {
+    if (!overrides) return;
+    for (const [meshName, entry] of Object.entries(overrides)) {
+      const mesh = this.scene.getMeshByName(meshName);
+      if (!mesh) continue;
+      const kind = entry.kind as SuperDuperMaterialKind;
+      this.applyToMesh(mesh, kind, false);
+      const inst = this.instances.get(mesh);
+      if (!inst || !entry.params) continue;
+      if (kind === 'mown_grass' && inst.grass) {
+        Object.assign(inst.grass, entry.params);
+        void this.renderGrassTexture(inst);
+      } else if (kind === 'arch_concrete' && inst.concrete) {
+        Object.assign(inst.concrete, entry.params);
+        void this.renderConcreteTexture(inst);
+      } else if (kind === 'pro_wood' && inst.wood) {
+        Object.assign(inst.wood, entry.params);
+        void this.renderWoodTexture(inst);
+      } else if (kind === 'pro_glass' && inst.glass) {
+        Object.assign(inst.glass, entry.params);
+        this.applyGlassParams(inst);
+      }
+    }
   }
 
   private async renderGrassTexture(inst: SuperDuperInstance): Promise<void> {

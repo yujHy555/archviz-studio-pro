@@ -2305,6 +2305,9 @@ class ArchvizStudioProApp {
         angleDeg: l.angleDeg,
       })),
       meshMaterialOverrides: { ...this.meshMaterialOverrides },
+      superDuperMaterialOverrides: this.superDuperMats?.exportOverrides() || {},
+      meshPbrTweaks: this.captureMeshPbrTweaks(),
+      superDuperPools: this.superDuperPools?.exportAll() || [],
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
       customPlotSpec: this.activeDesign.isEmptyPlot
         ? {
@@ -2316,6 +2319,26 @@ class ArchvizStudioProApp {
           }
         : undefined,
     };
+  }
+
+  private captureMeshPbrTweaks(): Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }> {
+    const out: Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }> = {};
+    if (!this.activeResult) return out;
+    for (const m of this.activeResult.root.getChildMeshes()) {
+      if (!(m.material instanceof PBRMaterial)) continue;
+      const mat = m.material;
+      const uvScale = mat.albedoTexture instanceof Texture ? mat.albedoTexture.uScale : 1.0;
+      out[m.name] = {
+        roughness: mat.roughness ?? 0.5,
+        metallic: mat.metallic ?? 0.0,
+        bumpLevel: mat.bumpTexture ? mat.bumpTexture.level : 0.8,
+        uvScale,
+        albedoHex: mat.albedoColor ? mat.albedoColor.toHexString() : '#ffffff',
+        pomEnabled: Boolean(mat.useParallaxOcclusion),
+        pomDepth: mat.parallaxScaleBias ?? 0.045,
+      };
+    }
+    return out;
   }
 
   private recordUndoState(): void {
@@ -2446,7 +2469,32 @@ class ArchvizStudioProApp {
           } else if (this.archDefaultMaterials.has(m.name)) {
             m.material = this.archDefaultMaterials.get(m.name) || m.material;
           }
+          const tw = snap.meshPbrTweaks?.[m.name];
+          if (tw && m.material instanceof PBRMaterial) {
+            m.material.roughness = tw.roughness;
+            m.material.metallic = tw.metallic;
+            if (m.material.bumpTexture) m.material.bumpTexture.level = tw.bumpLevel;
+            if (tw.albedoHex) m.material.albedoColor = Color3.FromHexString(tw.albedoHex);
+            for (const t of [m.material.albedoTexture, m.material.bumpTexture, m.material.metallicTexture]) {
+              if (t instanceof Texture) {
+                t.wrapU = Texture.WRAP_ADDRESSMODE;
+                t.wrapV = Texture.WRAP_ADDRESSMODE;
+                t.uScale = tw.uvScale;
+                t.vScale = tw.uvScale;
+              }
+            }
+            if (tw.pomEnabled) this.matMgr.packPomHeightIntoNormal(m.material);
+            m.material.useParallax = tw.pomEnabled;
+            m.material.useParallaxOcclusion = tw.pomEnabled;
+            m.material.parallaxScaleBias = tw.pomDepth;
+          }
         }
+      }
+
+      // Restore Super Duper Materials (Mown Grass, Concrete, Pro Wood, Pro Glass) & Super Duper Parametric Pools!
+      this.superDuperMats?.restoreOverrides(snap.superDuperMaterialOverrides);
+      if (snap.superDuperPools) {
+        this.superDuperPools?.restoreAll(snap.superDuperPools);
       }
 
       if (Math.abs(this.sunRig.timeHour - snap.timeHour) > 0.01) {

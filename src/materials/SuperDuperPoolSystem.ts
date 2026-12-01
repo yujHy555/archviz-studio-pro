@@ -364,6 +364,31 @@ export class SuperDuperPoolSystem {
     this.pieEl = wrap;
   }
 
+  public exportAll(): Array<{ pos: [number, number, number]; params: Record<string, unknown> }> {
+    return this.pools
+      .filter((p) => p.root.isEnabled())
+      .map((p) => ({
+        pos: [
+          Math.round(p.root.position.x * 1000) / 1000,
+          Math.round(p.root.position.y * 1000) / 1000,
+          Math.round(p.root.position.z * 1000) / 1000,
+        ],
+        params: { ...(p.params as unknown as Record<string, unknown>) },
+      }));
+  }
+
+  public restoreAll(saved?: Array<{ pos: [number, number, number]; params: Record<string, unknown> }>): void {
+    this.clearAll();
+    if (!saved || saved.length === 0) return;
+    for (const item of saved) {
+      const p = this.spawnPoolAt(
+        new Vector3(item.pos[0], item.pos[1], item.pos[2]),
+        item.params as Partial<SuperDuperPoolParams>
+      );
+      if (p) this.closePie();
+    }
+  }
+
   public clearAll(): void {
     this.closePie();
     for (const pool of this.pools) {
