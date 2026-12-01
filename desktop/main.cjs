@@ -454,9 +454,18 @@ function revealMainStudioWindow() {
     revealFallbackTimer = null;
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.maximize();
     mainWindow.show();
+    mainWindow.maximize();
     mainWindow.focus();
+    // Force a clean WebGPU/DX12 swapchain resize & repaint after maximize so the window NEVER freezes at pre-maximize bounds!
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.invalidate();
+          void mainWindow.webContents.executeJavaScript('window.dispatchEvent(new Event("resize"));');
+        } catch {}
+      }
+    }, 180);
   }
   if (splashWindow && !splashWindow.isDestroyed()) {
     splashWindow.close();
@@ -523,10 +532,10 @@ async function createMainWindow() {
 
   buildAppMenu();
 
-  // Keep splash screen open until the renderer finishes preloading ALL assets, textures, HDRI & warmup frames!
+  // Keep splash screen open until renderer finishes preloading (capped at 14s so startup NEVER hangs!)
   revealFallbackTimer = setTimeout(() => {
     revealMainStudioWindow();
-  }, 45000);
+  }, 14000);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
