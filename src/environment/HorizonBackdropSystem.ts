@@ -84,9 +84,9 @@ export class HorizonBackdropSystem {
     const drawLayer = (points: number[], fillStyle: string | CanvasGradient) => {
       ctx.beginPath();
       ctx.moveTo(0, H);
-      for (let x = 0; x < W; x += 4) {
-        const y = points[x];
-        ctx.lineTo(x, y);
+      for (let x = 0; x <= W; x += 2) {
+        const idx = x >= W ? 0 : x;
+        ctx.lineTo(x, points[idx]);
       }
       ctx.lineTo(W, H);
       ctx.closePath();
@@ -185,16 +185,17 @@ export class HorizonBackdropSystem {
       }
     }
 
-    tex.update(false);
+    // invertY = true so canvas bottom (y = H) sits firmly ON the horizon line (not upside down in the sky!)
+    tex.update(true);
     this.cylinderTex = tex;
 
-    // Open-ended 360° panoramic horizon cylinder (backFaceCulling=false, viewed from inside!)
+    // Open-ended 360° panoramic horizon cylinder resting cleanly below horizon (Y = -8m..+132m)
     const cyl = MeshBuilder.CreateCylinder(
       'Horizon_Backdrop_Cylinder',
-      { diameter: 1400, height: 260, tessellation: 64, hasRings: false, enclose: false },
+      { diameter: 1400, height: 140, tessellation: 64, hasRings: false, enclose: false },
       this.scene
     );
-    cyl.position.y = 95;
+    cyl.position.y = 62;
     const mat = new StandardMaterial('HorizonBackdropMat', this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;
@@ -210,5 +211,17 @@ export class HorizonBackdropSystem {
 
     this.cylinderMesh = cyl;
     this.cylinderMat = mat;
+  }
+
+  /** Loads any custom 360° wraparound transparent-background PNG panorama onto the horizon cylinder! */
+  public setCustomBackdropImageUrl(imageUrl: string): void {
+    this.setBackdropPreset('mountains');
+    if (!this.cylinderMat) return;
+    const customTex = new Texture(imageUrl, this.scene, false, true);
+    customTex.hasAlpha = true;
+    customTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    customTex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    this.cylinderMat.diffuseTexture = customTex;
+    this.cylinderMat.emissiveTexture = customTex;
   }
 }

@@ -390,6 +390,7 @@
               <button class="wh-cat-btn" data-cadcat="Windows">Windows</button>
               <button class="wh-cat-btn" data-cadcat="Doors">Doors</button>
               <button class="wh-cat-btn" data-cadcat="Rocks">Rocks</button>
+              <button class="wh-cat-btn" data-cadcat="PlantFactory">🌿 PlantFactory</button>
               <button class="wh-cat-btn" data-cadcat="Imported">Imported</button>
             </div>
             <div id="cadModelStatus" class="wh-status">Drag any model into the 3D Viewport or Click to Place!</div>
@@ -1579,6 +1580,10 @@
             <option value="city">🏙️ Metropolitan City Skyline</option>
             <option value="off">Off — Open Horizon</option>
           </select>
+          <label class="chip-btn full-w" for="inpCustomHorizonPng" style="margin-top: 5px; justify-content: center; cursor: pointer" title="Load a 360° wraparound transparent-background PNG panorama (Mountains, Treeline, City Skyline)">
+            🖼️ Load 360° Transparent PNG Backdrop
+            <input id="inpCustomHorizonPng" type="file" accept="image/png,image/webp" class="hidden" />
+          </label>
           <label class="toggle-row" style="margin-top: 5px">
             <span>Infinite Horizon Ground Skirt</span>
             <input id="chkInfiniteHorizon" type="checkbox" checked />

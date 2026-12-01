@@ -4885,6 +4885,15 @@ class ArchvizStudioProApp {
       this.horizonBackdrop.setBackdropPreset(p);
       this.toast(`🌄 Horizon Backdrop → ${p.toUpperCase()}`);
     });
+    const inpCustomHorizon = document.getElementById('inpCustomHorizonPng') as HTMLInputElement | null;
+    inpCustomHorizon?.addEventListener('change', () => {
+      const f = inpCustomHorizon.files?.[0];
+      if (!f) return;
+      const url = URL.createObjectURL(f);
+      this.horizonBackdrop.setCustomBackdropImageUrl(url);
+      this.toast(`🖼️ Applied 360° Transparent PNG Horizon Backdrop: "${f.name}"`);
+      inpCustomHorizon.value = '';
+    });
     chkInfHorizon?.addEventListener('change', () => {
       this.horizonBackdrop.setInfiniteHorizonEnabled(chkInfHorizon.checked);
     });
