@@ -757,7 +757,6 @@ function buildCorporate4StoreyBlueprint(): BlueprintDesign {
 export const CORPORATE_4STOREY_TOWER_BLUEPRINT: BlueprintDesign = buildCorporate4StoreyBlueprint();
 
 export const BLUEPRINT_PRESETS: BlueprintDesign[] = [
-  RESIDENTIAL_3BED_BLUEPRINT,
   RESIDENTIAL_4BED_DOUBLE_BLUEPRINT,
   CORPORATE_4STOREY_TOWER_BLUEPRINT,
 ];
