@@ -65,6 +65,34 @@ export class HorizonBackdropSystem {
     }
   }
 
+  /**
+   * Automatically matches the Infinite Horizon Ground Skirt's 2K PBR texture & color tint
+   * to the active center plot / estate lawn so the horizon extends seamlessly like Lumion!
+   */
+  public syncGroundMaterialFromSource(sourceMat: PBRMaterial | null, isEmptyPlot: boolean): void {
+    if (!this.infiniteGroundMat || !this.infiniteGroundMesh) return;
+    this.infiniteGroundMesh.position.y = isEmptyPlot ? -0.025 : -0.225;
+    if (!sourceMat) return;
+
+    this.infiniteGroundMat.albedoColor = sourceMat.albedoColor ? sourceMat.albedoColor.clone() : Color3.FromHexString('#587842');
+    this.infiniteGroundMat.roughness = Math.max(0.82, sourceMat.roughness ?? 0.92);
+    this.infiniteGroundMat.metallic = 0.0;
+    this.infiniteGroundMat.environmentIntensity = sourceMat.environmentIntensity ?? 0.85;
+    this.infiniteGroundMat.directIntensity = sourceMat.directIntensity ?? 1.1;
+
+    if (sourceMat.albedoTexture instanceof Texture && sourceMat.albedoTexture.url) {
+      const prevTex = this.infiniteGroundMat.albedoTexture;
+      if (prevTex && prevTex !== sourceMat.albedoTexture) prevTex.dispose();
+      const tiled = new Texture(sourceMat.albedoTexture.url, this.scene);
+      tiled.wrapU = Texture.WRAP_ADDRESSMODE;
+      tiled.wrapV = Texture.WRAP_ADDRESSMODE;
+      tiled.uScale = 460;
+      tiled.vScale = 460;
+      tiled.anisotropicFilteringLevel = 8;
+      this.infiniteGroundMat.albedoTexture = tiled;
+    }
+  }
+
   public setBackdropPreset(preset: HorizonBackdropPreset): void {
     this.currentPreset = preset;
     if (this.cylinderMesh) { this.cylinderMesh.dispose(); this.cylinderMesh = null; }

@@ -1604,6 +1604,8 @@ class ArchvizStudioProApp {
     }
 
     this.activeDesign = design;
+    const groundMatId = design.isEmptyPlot ? (design.plotGroundMaterial || 'garden_lawn_pbr') : 'garden_lawn_pbr';
+    this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial(groundMatId), Boolean(design.isEmptyPlot));
     this.activeStorey = 'all';
     this.explodedStoreys = false;
     // Keep all 4 Outliner main headings cleanly folded closed by default on load for every example & empty scene!
