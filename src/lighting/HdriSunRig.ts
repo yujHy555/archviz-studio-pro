@@ -108,10 +108,10 @@ export class HdriSunRig {
     this.sunLight.position = new Vector3(26, 32, 22);
     this.sunLight.intensity = 3.6;
     this.sunLight.shadowMinZ = 1;
-    this.sunLight.shadowMaxZ = 145;
-    // Fixed deterministic frustum prevents skinned character shadows from clipping or spiking in empty/new scenes!
+    this.sunLight.shadowMaxZ = 220;
+    // Wide deterministic frustum + frustumEdgeFalloff prevents long clamped shadow streaks across the lawn!
     this.sunLight.autoCalcShadowZBounds = false;
-    this.sunLight.shadowFrustumSize = 58;
+    this.sunLight.shadowFrustumSize = 110;
     this.sunLight.shadowOrthoScale = 0.14;
 
     this.hemiLight = new HemisphericLight('archHemiFill', new Vector3(0, 1, 0), scene);
@@ -148,6 +148,7 @@ export class HdriSunRig {
     // Keep transparencyShadow OFF so 65-bone skinned Mixamo characters & ALL furniture cast 100% instant, rock-solid shadows!
     sg.transparencyShadow = false;
     sg.enableSoftTransparentShadow = false;
+    sg.frustumEdgeFalloff = 1.0;
     sg.setDarkness(this.shadowDarkness);
 
     const rig = { storey: 0, light, sg };
@@ -167,6 +168,7 @@ export class HdriSunRig {
     // Keep transparencyShadow OFF so skinned glTF characters NEVER stall ShadowGenerator.isReady() or hide receiveShadows meshes!
     sg.transparencyShadow = false;
     sg.enableSoftTransparentShadow = false;
+    sg.frustumEdgeFalloff = 1.0;
     sg.setDarkness(this.shadowDarkness);
     return sg;
   }

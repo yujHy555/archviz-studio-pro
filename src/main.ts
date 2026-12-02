@@ -3352,6 +3352,65 @@ class ArchvizStudioProApp {
     const gridOn = this.snapEnabled && (this.snapMode === 'grid' || this.snapMode === 'both');
     const vertsOn = this.snapEnabled && (this.snapMode === 'vertices' || this.snapMode === 'both');
 
+    const captureAffectedTransforms = (): Array<{
+      node: TransformNode | AbstractMesh;
+      pos: Vector3;
+      rot: Vector3;
+      scl: Vector3;
+    }> => {
+      const nodes = new Set<TransformNode | AbstractMesh>();
+      const primary = this.selectedNode as TransformNode | AbstractMesh | null;
+      if (primary && 'position' in primary) nodes.add(primary);
+      for (const m of this.multiSelectedNodes) {
+        if (m && 'position' in m) nodes.add(m);
+      }
+      const out: Array<{ node: TransformNode | AbstractMesh; pos: Vector3; rot: Vector3; scl: Vector3 }> = [];
+      for (const node of nodes) {
+        const rot = node.rotationQuaternion ? node.rotationQuaternion.toEulerAngles() : node.rotation.clone();
+        out.push({ node, pos: node.position.clone(), rot, scl: node.scaling.clone() });
+      }
+      return out;
+    };
+
+    const pushTransformUndo = (
+      label: string,
+      before: Array<{ node: TransformNode | AbstractMesh; pos: Vector3; rot: Vector3; scl: Vector3 }>
+    ) => {
+      if (before.length === 0) return;
+      const after = before.map((b) => ({
+        node: b.node,
+        pos: b.node.position.clone(),
+        rot: b.node.rotationQuaternion ? b.node.rotationQuaternion.toEulerAngles() : b.node.rotation.clone(),
+        scl: b.node.scaling.clone(),
+      }));
+      const changed = before.some((b, i) =>
+        Vector3.DistanceSquared(b.pos, after[i].pos) > 1e-6 ||
+        Vector3.DistanceSquared(b.rot, after[i].rot) > 1e-6 ||
+        Vector3.DistanceSquared(b.scl, after[i].scl) > 1e-6
+      );
+      if (!changed) return;
+      const applySet = (list: typeof before) => {
+        for (const item of list) {
+          if (item.node.isDisposed()) continue;
+          item.node.position.copyFrom(item.pos);
+          item.node.rotationQuaternion = null;
+          item.node.rotation.copyFrom(item.rot);
+          item.node.scaling.copyFrom(item.scl);
+          const p = this.superDuperPools?.getPoolByMesh(item.node);
+          if (p) this.superDuperPools.syncPoolPosition(p);
+        }
+        this.syncSelectedInspectors();
+        this.syncBlueprintOverlayCanvas();
+      };
+      this.quickUndoStack.push({
+        label: before.length > 1 ? `${label} (${before.length} objects)` : label,
+        undo: () => applySet(before),
+        redo: () => applySet(after),
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+    };
+
     if (posG) {
       posG.snapDistance = gridOn ? this.snapGridM : 0;
       posG.onDragStartObservable.clear();
@@ -3359,9 +3418,11 @@ class ArchvizStudioProApp {
       posG.onDragEndObservable.clear();
 
       let lastPos: Vector3 | null = null;
+      let startSnap: ReturnType<typeof captureAffectedTransforms> = [];
       posG.onDragStartObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
         lastPos = n && 'position' in n ? n.position.clone() : null;
+        startSnap = captureAffectedTransforms();
       });
       posG.onDragObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
@@ -3421,9 +3482,11 @@ class ArchvizStudioProApp {
           this.selectedFurniture.storey = s;
           this.selectedFurniture.baseLocalY = p.y - s * this.activeDesign.storeyHeightM;
         }
+        pushTransformUndo('Move', startSnap);
+        startSnap = [];
         lastPos = null;
+        this.syncSelectedInspectors();
         this.syncBlueprintOverlayCanvas();
-        this.recordUndoState();
       });
     }
     if (rotG) {
@@ -3433,6 +3496,7 @@ class ArchvizStudioProApp {
       rotG.onDragEndObservable.clear();
 
       let lastRot: Vector3 | null = null;
+      let startSnap: ReturnType<typeof captureAffectedTransforms> = [];
       rotG.onDragStartObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
         if (n && 'rotation' in n) {
@@ -3442,6 +3506,7 @@ class ArchvizStudioProApp {
           }
           lastRot = n.rotation.clone();
         }
+        startSnap = captureAffectedTransforms();
       });
       rotG.onDragObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
@@ -3462,9 +3527,11 @@ class ArchvizStudioProApp {
         lastRot = curRot.clone();
       });
       rotG.onDragEndObservable.add(() => {
+        pushTransformUndo('Rotate', startSnap);
+        startSnap = [];
         lastRot = null;
+        this.syncSelectedInspectors();
         this.syncBlueprintOverlayCanvas();
-        this.recordUndoState();
       });
     }
     if (sclG) {
@@ -3474,9 +3541,11 @@ class ArchvizStudioProApp {
       sclG.onDragEndObservable.clear();
 
       let lastScl: Vector3 | null = null;
+      let startSnap: ReturnType<typeof captureAffectedTransforms> = [];
       sclG.onDragStartObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
         lastScl = n && 'scaling' in n ? n.scaling.clone() : null;
+        startSnap = captureAffectedTransforms();
       });
       sclG.onDragObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
@@ -3494,9 +3563,11 @@ class ArchvizStudioProApp {
         lastScl = n.scaling.clone();
       });
       sclG.onDragEndObservable.add(() => {
+        pushTransformUndo('Scale', startSnap);
+        startSnap = [];
         lastScl = null;
+        this.syncSelectedInspectors();
         this.syncBlueprintOverlayCanvas();
-        this.recordUndoState();
       });
     }
     this.bpOverlay.snap = { enabled: gridOn, gridStepM: this.snapGridM };
@@ -5620,6 +5691,7 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
     document.getElementById('btnSdMetal')?.addEventListener('click', () => applySuperDuperToSelected('pro_metal'));
     document.getElementById('btnSdWater')?.addEventListener('click', () => applySuperDuperToSelected('pro_water'));
+    document.getElementById('btnSdSoil')?.addEventListener('click', () => applySuperDuperToSelected('pro_soil'));
 
     // Drag-and-Drop any Super Duper Material Preset (including Pro Metal & AAA Water!) directly onto ANY 3D surface/object!
     document.querySelectorAll<HTMLElement>('[data-sd-kind]').forEach((btn) => {

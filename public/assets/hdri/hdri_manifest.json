@@ -41,10 +41,10 @@
   },
   {
     "id": "karoo_mountains_2k",
-    "sourceId": "goegap",
-    "name": "Karoo Mountains (2K)",
-    "mood": "Karoo Sun",
-    "url": "/assets/hdri/karoo_mountains_2k.hdr",
+    "sourceId": "kloofendal_48d_partly_cloudy_puresky_2k",
+    "name": "Kloofendal Partly Cloudy PureSky (2K)",
+    "mood": "Partly Cloudy",
+    "url": "/assets/hdri/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
     "thumb": "/assets/hdri/karoo_mountains_2k.png"
   }
 ]

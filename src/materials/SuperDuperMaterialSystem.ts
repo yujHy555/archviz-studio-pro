@@ -11,7 +11,17 @@ import {
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
-export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_concrete_2' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water';
+export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_concrete_2' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water' | 'pro_soil';
+
+export interface SuperDuperSoilParams {
+  variation: 'rich_dark_loam' | 'damp_peat' | 'bark_mulch' | 'highveld_clay';
+  moisture: number;         // 0..1 (darkens soil & lowers roughness for realistic dampness!)
+  clodDetail: number;       // 0..1 (organic granules, pebbles & mulch fibers)
+  bumpDepth: number;        // 0..2.0
+  uvScale: number;          // 0.25..40
+  roughness: number;        // 0.35..0.98
+  tint: string;             // hex
+}
 
 export interface SuperDuperMetalParams {
   finish: 'brushed_steel' | 'anodized_black' | 'champagne_brass' | 'arch_bronze' | 'mirror_chrome';
@@ -89,6 +99,7 @@ interface SuperDuperInstance {
   glass?: SuperDuperGlassParams;
   metal?: SuperDuperMetalParams;
   water?: SuperDuperWaterParams;
+  soil?: SuperDuperSoilParams;
 }
 
 /**
@@ -232,10 +243,10 @@ export class SuperDuperMaterialSystem {
           material: mat,
           dynTex,
           concrete: {
-            style: 'polished_trowel',
+            style: 'cast_panels',
             panelSize: 4,
-            seamContrast: 0.25,
-            pbrShowThrough: 0.92,
+            seamContrast: 0.45,
+            pbrShowThrough: 0.88,
             bumpDepth: 0.85,
             uvScale: 2.5,
             roughness: 0.78,
@@ -368,6 +379,39 @@ export class SuperDuperMaterialSystem {
         };
         this.instances.set(mesh, inst);
         this.applyWaterParams(inst);
+      } else if (kind === 'pro_soil') {
+        const dynTex = new DynamicTexture(`SD_SoilDiff_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const normTex = new DynamicTexture(`SD_SoilNorm_${mesh.name}_${Date.now()}`, { width: 512, height: 512 }, this.scene, true);
+        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normTex.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_ProSoilMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.bumpTexture = normTex;
+        mat.metallic = 0.0;
+        mat.roughness = 0.82;
+        mat.environmentIntensity = 0.75;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          normTex,
+          soil: {
+            variation: 'rich_dark_loam',
+            moisture: 0.45,
+            clodDetail: 0.72,
+            bumpDepth: 1.15,
+            uvScale: 4.0,
+            roughness: 0.82,
+            tint: '#2e2117',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.renderSoilTexture(inst);
       } else {
         const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
         created.material.backFaceCulling = false;
@@ -401,7 +445,7 @@ export class SuperDuperMaterialSystem {
   public exportOverrides(): Record<string, { kind: string; params: Record<string, unknown> }> {
     const out: Record<string, { kind: string; params: Record<string, unknown> }> = {};
     for (const [meshName, inst] of this.instanceByMeshName.entries()) {
-      const p = inst.grass || inst.concrete || inst.wood || inst.glass || inst.metal || inst.water;
+      const p = inst.grass || inst.concrete || inst.wood || inst.glass || inst.metal || inst.water || inst.soil;
       if (p) {
         out[meshName] = { kind: inst.kind, params: { ...(p as unknown as Record<string, unknown>) } };
       }
@@ -436,6 +480,9 @@ export class SuperDuperMaterialSystem {
       } else if (kind === 'pro_water' && inst.water) {
         Object.assign(inst.water, entry.params);
         this.applyWaterParams(inst);
+      } else if (kind === 'pro_soil' && inst.soil) {
+        Object.assign(inst.soil, entry.params);
+        this.renderSoilTexture(inst);
       }
     }
   }
@@ -630,6 +677,141 @@ export class SuperDuperMaterialSystem {
     }
   }
 
+  /**
+   * Generates a photorealistic 1024x1024 rich dark organic soil diffuse + 512x512 clod/pebble normal map!
+   */
+  private renderSoilTexture(inst: SuperDuperInstance): void {
+    if (!inst.dynTex || !inst.normTex || !inst.soil) return;
+    const p = inst.soil;
+    const S = 1024;
+    const dctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+
+    const base = Color3.FromHexString(p.tint);
+    const moistDark = 1.0 - p.moisture * 0.42;
+    const br = Math.round(base.r * 255 * moistDark);
+    const bg = Math.round(base.g * 255 * moistDark);
+    const bb = Math.round(base.b * 255 * moistDark);
+    dctx.fillStyle = `rgb(${br},${bg},${bb})`;
+    dctx.fillRect(0, 0, S, S);
+
+    // 1. Macro organic moisture & humus tonal patches (zero tiling feel!)
+    const hash = (n: number) => {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    for (let i = 0; i < 65; i++) {
+      const cx = hash(i * 3.1) * S;
+      const cy = hash(i * 5.7) * S;
+      const rad = 55 + hash(i * 7.3) * 140;
+      const dark = i % 2 === 0;
+      const g = dctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+      const a = 0.14 + p.moisture * 0.16;
+      g.addColorStop(0, dark ? `rgba(10, 7, 4, ${a})` : `rgba(${Math.min(255, br + 28)}, ${Math.min(255, bg + 22)}, ${Math.min(255, bb + 15)}, ${a * 0.85})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = g;
+      dctx.fillRect(0, 0, S, S);
+    }
+
+    // 2. Dense organic soil clods, humus crumbs & fine mineral grains
+    const clodCount = Math.round(1200 + p.clodDetail * 2600);
+    for (let i = 0; i < clodCount; i++) {
+      const x = hash(i * 11.3 + 1) * S;
+      const y = hash(i * 17.9 + 2) * S;
+      const r = 1.5 + Math.pow(hash(i * 23.1 + 3), 2.2) * (5 + p.clodDetail * 9);
+      const v = (hash(i * 29.7) - 0.45) * 44;
+      const cr = Math.max(0, Math.min(255, Math.round(br + v)));
+      const cg = Math.max(0, Math.min(255, Math.round(bg + v * 0.85)));
+      const cb = Math.max(0, Math.min(255, Math.round(bb + v * 0.7)));
+      dctx.fillStyle = `rgba(${cr},${cg},${cb},0.82)`;
+      dctx.beginPath();
+      dctx.ellipse(x, y, r, r * (0.65 + hash(i * 31.3) * 0.5), hash(i * 37.1) * Math.PI, 0, Math.PI * 2);
+      dctx.fill();
+    }
+
+    // 3. Subtle mineral grit / tiny pebbles & organic mulch twigs/fibers
+    const pebbleCount = Math.round(90 + p.clodDetail * 260);
+    for (let i = 0; i < pebbleCount; i++) {
+      const x = hash(i * 41.7 + 19) * S;
+      const y = hash(i * 53.3 + 23) * S;
+      if (p.variation === 'bark_mulch' && i % 2 === 0) {
+        dctx.save();
+        dctx.translate(x, y);
+        dctx.rotate(hash(i * 61.1) * Math.PI);
+        dctx.fillStyle = i % 4 === 0 ? 'rgba(84, 54, 34, 0.88)' : 'rgba(48, 30, 18, 0.88)';
+        dctx.fillRect(-10, -2.5, 20, 5);
+        dctx.restore();
+      } else {
+        const pr = 1.2 + hash(i * 67.7) * 3.2;
+        const tone = 82 + Math.round(hash(i * 71.3) * 58);
+        dctx.fillStyle = `rgba(${tone},${tone - 6},${tone - 14},0.52)`;
+        dctx.beginPath();
+        dctx.arc(x, y, pr, 0, Math.PI * 2);
+        dctx.fill();
+      }
+    }
+
+    // 4. Matching 512x512 organic clod/granule heightfield → Sobel Normal Map
+    const N = 512;
+    const nctx = inst.normTex.getContext() as unknown as CanvasRenderingContext2D;
+    const img = nctx.createImageData(N, N);
+    const hBuf = new Float32Array(N * N);
+    const hash2 = (ix: number, iy: number, per: number, sd: number) => {
+      const wx = ((ix % per) + per) % per;
+      const wy = ((iy % per) + per) % per;
+      const q = Math.sin(wx * 127.1 + wy * 311.7 + sd * 59.3) * 43758.5453;
+      return q - Math.floor(q);
+    };
+    const vN = (u: number, v: number, per: number, sd: number) => {
+      const x = u * per, y = v * per;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx = x - ix, fy = y - iy;
+      const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+      const a = hash2(ix, iy, per, sd), b = hash2(ix + 1, iy, per, sd);
+      const c = hash2(ix, iy + 1, per, sd), d = hash2(ix + 1, iy + 1, per, sd);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    };
+    for (let y = 0; y < N; y++) {
+      const v = y / N;
+      for (let x = 0; x < N; x++) {
+        const u = x / N;
+        hBuf[y * N + x] =
+          vN(u, v, 8, 1) * 0.45 +
+          vN(u, v, 24, 2) * 0.35 +
+          vN(u, v, 64, 3) * (0.20 + p.clodDetail * 0.25);
+      }
+    }
+    const slope = 2.8 + p.clodDetail * 3.4;
+    for (let y = 0; y < N; y++) {
+      const ym = (y - 1 + N) % N, yp = (y + 1) % N;
+      for (let x = 0; x < N; x++) {
+        const xm = (x - 1 + N) % N, xp = (x + 1) % N;
+        const dx = (hBuf[y * N + xp] - hBuf[y * N + xm]) * slope;
+        const dy = (hBuf[yp * N + x] - hBuf[ym * N + x]) * slope;
+        const len = Math.hypot(-dx, -dy, 1.0);
+        const idx = (y * N + x) * 4;
+        img.data[idx] = Math.max(0, Math.min(255, Math.round(((-dx / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(((-dy / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(((1.0 / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 3] = 255;
+      }
+    }
+    nctx.putImageData(img, 0, 0);
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.dynTex.update(true);
+    inst.normTex.uScale = p.uvScale;
+    inst.normTex.vScale = p.uvScale;
+    inst.normTex.level = p.bumpDepth;
+    inst.normTex.update(true);
+
+    // Wet soil gets lower roughness + subtle specular damp sheen
+    inst.material.roughness = Math.max(0.28, p.roughness - p.moisture * 0.32);
+    inst.material.clearCoat.isEnabled = p.moisture > 0.45;
+    inst.material.clearCoat.intensity = Math.max(0, (p.moisture - 0.45) * 0.55);
+    inst.material.clearCoat.roughness = 0.28;
+  }
+
   private async renderGrassTexture(inst: SuperDuperInstance): Promise<void> {
     if (!inst.dynTex || !inst.grass) return;
     const p = inst.grass;
@@ -757,6 +939,17 @@ export class SuperDuperMaterialSystem {
         g.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, S, S);
+      }
+      // Subtle expansion control joints so Panel Size slider works visibly in Polished Trowel mode too!
+      if (c > 0.04) {
+        ctx.strokeStyle = `rgba(18, 22, 28, ${c * 0.38})`;
+        ctx.lineWidth = 2.0;
+        for (let i = 0; i < panels; i++) {
+          ctx.beginPath();
+          ctx.moveTo(i * step, 0); ctx.lineTo(i * step, S);
+          ctx.moveTo(0, i * step); ctx.lineTo(S, i * step);
+          ctx.stroke();
+        }
       }
     } else {
       // Raw Brutalist horizontal pour lifts + subtle aggregate speckles
@@ -921,6 +1114,8 @@ export class SuperDuperMaterialSystem {
         ? '⚙️ PRO METAL'
         : activeInst.kind === 'pro_water'
         ? '🌊 AAA WATER'
+        : activeInst.kind === 'pro_soil'
+        ? '🌱 RICH DARK SOIL'
         : '🪟 PRO GLASS (HDRI)';
     hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
 
@@ -1088,6 +1283,33 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'Ripple Speed', min: 0, max: 2.2, step: 0.05, val: w.rippleSpeed, fmt: (v) => `${v.toFixed(2)}×`, onChange: (v) => { w.rippleSpeed = v; } },
         { kind: 'color', label: 'Water Tint', val: w.tint, onChange: (hex) => { w.tint = hex; this.applyWaterParams(activeInst); } }
       );
+    } else if (activeInst.kind === 'pro_soil' && activeInst.soil) {
+      const s = activeInst.soil;
+      const vars: Array<{ id: SuperDuperSoilParams['variation']; label: string; tint: string }> = [
+        { id: 'rich_dark_loam', label: 'RICH DARK LOAM', tint: '#2e2117' },
+        { id: 'damp_peat', label: 'DAMP PEAT', tint: '#1e1610' },
+        { id: 'bark_mulch', label: 'BARK MULCH', tint: '#3b2618' },
+        { id: 'highveld_clay', label: 'HIGHVELD CLAY', tint: '#4a2b1c' },
+      ];
+      const curV = vars.find((v) => v.id === s.variation) || vars[0];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Soil Type',
+          value: curV.label,
+          onClick: () => {
+            const nxt = vars[(vars.indexOf(curV) + 1) % vars.length];
+            s.variation = nxt.id; s.tint = nxt.tint;
+            this.renderSoilTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Moisture / Wet', min: 0, max: 1, step: 0.05, val: s.moisture, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { s.moisture = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'range', label: 'Clod & Pebbles', min: 0, max: 1, step: 0.05, val: s.clodDetail, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { s.clodDetail = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.0, step: 0.05, val: s.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: s.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'color', label: 'Soil Tint', val: s.tint, onChange: (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); } }
+      );
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       pods.push(
@@ -1174,6 +1396,8 @@ export class SuperDuperMaterialSystem {
         ? '⚙️ SUPER DUPER PRO METAL'
         : activeInst.kind === 'pro_water'
         ? '🌊 SUPER DUPER AAA WATER'
+        : activeInst.kind === 'pro_soil'
+        ? '🌱 SUPER DUPER RICH SOIL'
         : '🪟 SUPER DUPER PRO GLASS (HDRI)';
 
     const head = document.createElement('div');
@@ -1379,6 +1603,36 @@ export class SuperDuperMaterialSystem {
       addSlider('Wave Scale (Zero Tile)', 3, 24, 0.5, w.rippleScale, (v) => `${v.toFixed(1)}m`, (v) => { w.rippleScale = v; this.applyWaterParams(activeInst); });
       addSlider('Ripple Speed', 0.0, 2.2, 0.05, w.rippleSpeed, (v) => `${v.toFixed(2)}×`, (v) => { w.rippleSpeed = v; });
       addSlider('Surface Roughness', 0.01, 0.25, 0.01, w.roughness, (v) => v.toFixed(2), (v) => { w.roughness = v; this.applyWaterParams(activeInst); });
+    } else if (activeInst.kind === 'pro_soil' && activeInst.soil) {
+      const s = activeInst.soil;
+      const soilPresets: Record<SuperDuperSoilParams['variation'], string> = {
+        rich_dark_loam: '#2e2117',
+        damp_peat: '#1e1610',
+        bark_mulch: '#3b2618',
+        highveld_clay: '#4a2b1c',
+      };
+      addSelect(
+        'Soil Variation',
+        [
+          { id: 'rich_dark_loam', label: 'Rich Dark Garden Loam' },
+          { id: 'damp_peat', label: 'Damp Organic Peat' },
+          { id: 'bark_mulch', label: 'Garden Bark & Humus Mulch' },
+          { id: 'highveld_clay', label: 'Warm Highveld Clay Soil' },
+        ],
+        s.variation,
+        (v) => {
+          const k = v as SuperDuperSoilParams['variation'];
+          s.variation = k; s.tint = soilPresets[k];
+          this.renderSoilTexture(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addSlider('Moisture / Wetness', 0, 1, 0.05, s.moisture, (v) => `${Math.round(v * 100)}%`, (v) => { s.moisture = v; this.renderSoilTexture(activeInst); });
+      addSlider('Clod & Pebble Detail', 0, 1, 0.05, s.clodDetail, (v) => `${Math.round(v * 100)}%`, (v) => { s.clodDetail = v; this.renderSoilTexture(activeInst); });
+      addSlider('Normal / Bump Depth', 0, 2.0, 0.05, s.bumpDepth, (v) => v.toFixed(2), (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, s.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); });
+      addSlider('Roughness', 0.35, 0.98, 0.02, s.roughness, (v) => v.toFixed(2), (v) => { s.roughness = v; this.renderSoilTexture(activeInst); });
+      addColor('Custom Soil Tint', s.tint, (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       addSlider('HDRI Fake Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });

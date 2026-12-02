@@ -248,6 +248,7 @@ export class ThirdPersonCharacterController {
       // Ground / walkable floor / stair / pool coping / CubeGrid top surfaces (so player walks solidly on CubeGrid floors & stairs!)
       if (
         m.metadata?.isCubeGrid ||
+        m.metadata?.isSuperDuperPool ||
         archType === 'floor' ||
         archType === 'exterior' ||
         archType === 'poolRim' ||
@@ -256,12 +257,19 @@ export class ThirdPersonCharacterController {
         archType === 'stairRamp' ||
         lname.includes('floor_') ||
         lname.includes('site_aaa') ||
+        lname.includes('poolcut_lawn') ||
+        lname.includes('lawn') ||
+        lname.includes('terrain') ||
+        lname.includes('ground') ||
         lname.includes('plot_land') ||
         lname.includes('patio') ||
+        lname.includes('terrace') ||
+        lname.includes('slab') ||
+        lname.includes('deck') ||
         lname.includes('driveway') ||
         lname.includes('balcony')
       ) {
-        if (m.getTotalVertices() > 0) this.cachedGroundSet.add(m);
+        if (m.getTotalVertices() > 0 && !lname.includes('horizon_infinite_ground')) this.cachedGroundSet.add(m);
       }
 
       // Ceiling / roof meshes (including CubeGrid overhangs & ceilings)
@@ -518,8 +526,9 @@ export class ThirdPersonCharacterController {
   }
 
   public setPositionAndLook(pos: Vector3, lookAt: Vector3): void {
-    this.position.set(pos.x, Math.max(-0.25, pos.y - 1.55), pos.z);
-    const groundY = this.probeFloorHeight(this.position.x, this.position.y + 1.8, this.position.z);
+    this.refreshArchitectureCache();
+    this.position.set(pos.x, Math.max(0.0, pos.y - 1.55), pos.z);
+    const groundY = this.probeFloorHeight(this.position.x, this.position.y + 3.2, this.position.z);
     if (groundY !== null) this.position.y = groundY;
     this.smoothCamFollowY = this.position.y;
     this.smoothArmDist = this.followDistance;
@@ -729,8 +738,8 @@ export class ThirdPersonCharacterController {
       if (Number.isFinite(minY) && Number.isFinite(maxY) && maxY - minY > 0.1) {
         const sc = spec.heightM / (maxY - minY);
         pivot.scaling.setAll(sc);
-        // Seat sneakers 100% flush onto grass/cobbles/floors (compensates for Mixamo T-pose vs Idle sole height!)
-        pivot.position.y = -minY * sc + (spec.groundOffsetM || 0) - 0.028;
+        // Seat sneakers 100% flush ON TOP of grass/cobbles/floors (never sunk into the ground!)
+        pivot.position.y = -minY * sc + (spec.groundOffsetM || 0) + 0.005;
       }
       if (spec.facingOffsetRad) {
         pivot.rotation.y = spec.facingOffsetRad;
@@ -1350,11 +1359,11 @@ export class ThirdPersonCharacterController {
     } else {
       // Smooth ground tracking (O(1) analytic stair OR throttled floor check when standing still!)
       if (desiredFloorY === null) {
-        const groundSurf = this.probeSurfaceAt(this.position.x, this.position.y + 0.65, this.position.z, 2.2);
+        const groundSurf = this.probeSurfaceAt(this.position.x, this.position.y + 1.4, this.position.z, 3.2);
         if (groundSurf && !groundSurf.isPoolWater) {
           this.currentSurface = groundSurf.surface;
           this.currentlyOnStair = groundSurf.isStair;
-          if (groundSurf.y - this.position.y <= 0.56 && this.position.y - groundSurf.y <= 1.5) {
+          if (groundSurf.y - this.position.y <= 1.2 && this.position.y - groundSurf.y <= 1.8) {
             desiredFloorY = groundSurf.y;
           }
         }
