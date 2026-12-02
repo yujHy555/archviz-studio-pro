@@ -22,6 +22,7 @@ import {
   StandardMaterial,
   Material,
   Texture,
+  DynamicTexture,
   Tools,
   SceneLoader,
 } from '@babylonjs/core';
@@ -2034,8 +2035,30 @@ class ArchvizStudioProApp {
     const cloneScaledForPlane = (name: string, scaleX: number, scaleY: number, offX = 0, offY = 0): PBRMaterial => {
       const c = srcMat.clone(`${name}_${Date.now()}`);
       const fixTex = (t: unknown) => {
+        if (t instanceof DynamicTexture) {
+          // DynamicTexture.clone() can return null in Babylon.js — copy its live canvas pixels cleanly instead!
+          const sz = t.getSize();
+          const w = Math.max(64, sz.width || 512);
+          const h = Math.max(64, sz.height || 512);
+          const copy = new DynamicTexture(`${name}_dyn_${Date.now()}`, { width: w, height: h }, this.scene, true);
+          const srcCanvas = (t.getContext() as unknown as CanvasRenderingContext2D)?.canvas;
+          const dstCtx = copy.getContext() as unknown as CanvasRenderingContext2D;
+          if (srcCanvas && dstCtx) {
+            dstCtx.drawImage(srcCanvas, 0, 0, w, h);
+          }
+          copy.wrapU = Texture.WRAP_ADDRESSMODE;
+          copy.wrapV = Texture.WRAP_ADDRESSMODE;
+          copy.uScale = scaleX;
+          copy.vScale = scaleY;
+          copy.uOffset = offX;
+          copy.vOffset = offY;
+          copy.anisotropicFilteringLevel = 8;
+          copy.update(true);
+          return copy;
+        }
         if (t instanceof Texture) {
-          const clonedTex = t.clone();
+          const clonedTex = t.clone() || (t.url ? new Texture(t.url, this.scene) : null);
+          if (!clonedTex) return t;
           clonedTex.wrapU = Texture.WRAP_ADDRESSMODE;
           clonedTex.wrapV = Texture.WRAP_ADDRESSMODE;
           clonedTex.uScale = scaleX;

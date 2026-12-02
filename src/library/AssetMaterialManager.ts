@@ -1002,11 +1002,17 @@ export class AssetMaterialManager {
   public applyMaterialToMesh(mesh: AbstractMesh, matId: string): void {
     const baseMat = this.getMaterial(matId);
     const prevMat = mesh.material instanceof PBRMaterial ? mesh.material : null;
+    const isGroundPlane = mesh.metadata?.archType === 'groundPlane';
 
     if (prevMat && prevMat.lightmapTexture) {
       const cloned = baseMat.clone(`${baseMat.name}_lm_${mesh.name}`);
       cloned.lightmapTexture = prevMat.lightmapTexture;
       cloned.useLightmapAsShadowmap = true;
+      if (isGroundPlane) cloned.backFaceCulling = false;
+      mesh.material = cloned;
+    } else if (isGroundPlane) {
+      const cloned = baseMat.clone(`${baseMat.name}_gp_${mesh.name}_${Date.now()}`);
+      cloned.backFaceCulling = false;
       mesh.material = cloned;
     } else {
       mesh.material = baseMat;

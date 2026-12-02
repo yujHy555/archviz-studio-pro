@@ -177,6 +177,7 @@ export class SuperDuperMaterialSystem {
     let inst = this.instances.get(mesh);
     if (!inst || inst.kind !== kind) {
       if (kind === 'mown_grass') {
+        const isWorldUvGround = mesh.metadata?.groundZone === 'outer_collar' || mesh.metadata?.groundZone === 'horizon_ring';
         const dynTex = new DynamicTexture(`SD_MownGrass_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
         dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
         dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -187,6 +188,7 @@ export class SuperDuperMaterialSystem {
         mat.roughness = 0.88;
         mat.environmentIntensity = 0.85;
         mat.directIntensity = 1.05;
+        mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
           kind,
@@ -197,7 +199,7 @@ export class SuperDuperMaterialSystem {
             patternSize: 6,
             mowContrast: 0.42,
             pbrShowThrough: 0.85,
-            uvScale: 6.0,
+            uvScale: isWorldUvGround ? 0.35 : 6.0,
             roughness: 0.88,
             lushTint: '#7ab03d',
           },
@@ -214,6 +216,7 @@ export class SuperDuperMaterialSystem {
         mat.metallic = 0.0;
         mat.roughness = 0.68;
         mat.environmentIntensity = 0.9;
+        mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
           kind,
@@ -254,6 +257,7 @@ export class SuperDuperMaterialSystem {
         mat.metallic = 0.0;
         mat.roughness = 0.78;
         mat.environmentIntensity = 0.92;
+        mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
           kind,
@@ -282,6 +286,7 @@ export class SuperDuperMaterialSystem {
         mat.metallic = 0.0;
         mat.roughness = 0.56;
         mat.environmentIntensity = 0.92;
+        mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
           kind,
@@ -317,6 +322,7 @@ export class SuperDuperMaterialSystem {
         mat.clearCoat.intensity = 0.35;
         mat.clearCoat.roughness = 0.14;
         mat.environmentIntensity = 1.35;
+        mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
           kind,
@@ -1633,7 +1639,7 @@ export class SuperDuperMaterialSystem {
       addSlider('Pattern Size', 2, 20, 1, g.patternSize, (v) => `${v}×`, (v) => { g.patternSize = v; void this.renderGrassTexture(activeInst); });
       addSlider('Mow Contrast', 0, 1, 0.05, g.mowContrast, (v) => `${Math.round(v * 100)}%`, (v) => { g.mowContrast = v; void this.renderGrassTexture(activeInst); });
       addSlider('Real 2K PBR Grass', 0, 1, 0.05, g.pbrShowThrough, (v) => `${Math.round(v * 100)}%`, (v) => { g.pbrShowThrough = v; void this.renderGrassTexture(activeInst); });
-      addSlider('UV Scale', 0.25, 40, 0.25, g.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { g.uvScale = v; void this.renderGrassTexture(activeInst); });
+      addSlider('UV Scale', 0.05, 40, 0.05, g.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { g.uvScale = v; void this.renderGrassTexture(activeInst); });
       addSlider('Roughness', 0.55, 1.0, 0.02, g.roughness, (v) => v.toFixed(2), (v) => { g.roughness = v; void this.renderGrassTexture(activeInst); });
       addColor('Lush Grass Tint', g.lushTint, (hex) => { g.lushTint = hex; void this.renderGrassTexture(activeInst); });
     } else if ((activeInst.kind === 'arch_concrete' || activeInst.kind === 'arch_concrete_2') && activeInst.concrete) {
