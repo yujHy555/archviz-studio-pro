@@ -95,7 +95,7 @@ export class ThirdPersonCharacterController {
   private charYaw = 0;
   private camYaw = 0;
   private camPitch = 0.2;
-  public followDistance = 2.95; // Generous cinematic space behind character
+  public followDistance = 5.0; // Generous 5m cinematic follow distance behind character
   public shoulderOffsetAbs = 0.44;
   public cameraDamping = 13.5;
   public walkSpeedMultiplier = 1.0;
@@ -505,7 +505,7 @@ export class ThirdPersonCharacterController {
       (e) => {
         if (!this.active) return;
         e.preventDefault();
-        this.followDistance = Math.max(1.55, Math.min(4.8, this.followDistance + Math.sign(e.deltaY) * 0.25));
+        this.followDistance = Math.max(1.55, Math.min(9.0, this.followDistance + Math.sign(e.deltaY) * 0.25));
       },
       { passive: false }
     );

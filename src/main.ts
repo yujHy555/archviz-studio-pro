@@ -680,17 +680,7 @@ class ArchvizStudioProApp {
     };
     this.aerialHeroClouds = new AerialHeroCloudSystem(this.scene, this.sunRig.shadowGen);
     this.archInkPostProcess = new ArchInkPostProcessSystem(this.scene, [this.orbitCam, this.walkCam, this.charController.camera], () => {
-      const out: AbstractMesh[] = [...this.charController.getPlayerMeshes()];
-      // Also preserve Lowpoly Male Standing reference figure in standard PBR when in Editor World-Only Ink Mode!
-      for (const m of this.scene.meshes) {
-        if (!m || m.isDisposed()) continue;
-        const n = (m.name || '').toLowerCase();
-        const lbl = String(m.metadata?.label || '').toLowerCase();
-        if (n.includes('lowpoly_male') || lbl.includes('lowpoly male')) {
-          out.push(m);
-        }
-      }
-      return out;
+      return [...this.charController.getPlayerMeshes()];
     });
     this.scatterBrush = new ScatterBrushSystem(this.scene, this.matMgr);
     this.scatterBrush.sampleGroundY = (x, z) => {
@@ -1779,10 +1769,11 @@ class ArchvizStudioProApp {
     this.orbitCam.detachControl();
     this.walkCam.detachControl();
     await this.charController.activate(spec, spawnPos, lookTarget, this.activeDesign.storeyHeightM);
+    this.scene.activeCamera = this.charController.camera;
+    this.archInkPostProcess.setMainCamera(this.charController.camera);
     if (this.archInkPostProcess.settings.mode !== 'world_only') {
       this.scene.activeCameras = null;
     }
-    this.scene.activeCamera = this.charController.camera;
     this.sunRig.updateSunAndHdri();
     this.applyAdaptiveResolution(true);
 
@@ -2678,11 +2669,18 @@ class ArchvizStudioProApp {
   }
 
   private applyDefaultLowpolyManStyle(): void {
-    const man = this.scene.getMeshByName('Lowpoly Male Standing');
-    if (man && man.material instanceof PBRMaterial) {
-      man.material.albedoColor = Color3.FromHexString('#CF0202');
-      man.material.roughness = 0.12;
-      man.material.metallic = 0.0;
+    // User requested removing Lowpoly Male Standing completely from the app
+    const toRemove = this.scene.meshes.filter((m) => {
+      if (!m || m.isDisposed()) return false;
+      const n = (m.name || '').toLowerCase();
+      return n.includes('lowpoly male') || n.includes('lowpoly_male');
+    });
+    for (const m of toRemove) {
+      if (this.activeResult?.bakeableMeshes) {
+        const idx = this.activeResult.bakeableMeshes.indexOf(m as Mesh);
+        if (idx >= 0) this.activeResult.bakeableMeshes.splice(idx, 1);
+      }
+      m.dispose();
     }
   }
 
@@ -10483,6 +10481,7 @@ class ArchvizStudioProApp {
     }
     this.walkCam.detachControl();
     this.scene.activeCamera = this.orbitCam;
+    this.archInkPostProcess?.setMainCamera(this.orbitCam);
     this.orbitCam.attachControl(false, true, 2);
     document.getElementById('btnCamOrbit')?.classList.add('active');
     document.getElementById('btnCamWalk')?.classList.remove('active');

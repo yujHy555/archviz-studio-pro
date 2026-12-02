@@ -94,6 +94,7 @@ export class ArchInkPostProcessSystem {
   private getPlayerMeshes: () => AbstractMesh[];
   private postProcesses = new Map<Camera, PostProcess>();
   private playerOverlayCam: FreeCamera | null = null;
+  private currentMainCam: Camera;
   private taggedPlayerMeshes = new Set<AbstractMesh>();
   private frameCounter = 0;
 
@@ -108,6 +109,7 @@ export class ArchInkPostProcessSystem {
   constructor(scene: Scene, cameras: Camera[], getPlayerMeshes: () => AbstractMesh[]) {
     this.scene = scene;
     this.cameras = cameras;
+    this.currentMainCam = cameras[0];
     this.getPlayerMeshes = getPlayerMeshes;
 
     if (!Effect.ShadersStore['tiangJalarInkFragmentShader']) {
@@ -115,6 +117,14 @@ export class ArchInkPostProcessSystem {
     }
 
     this.scene.onBeforeRenderObservable.add(() => this.syncPerFrame());
+  }
+
+  /** Explicitly notifies the Ink system when the active main camera changes (Orbit / Walk / 3rd-Person Follow). */
+  public setMainCamera(cam: Camera): void {
+    this.currentMainCam = cam;
+    if (this.settings.mode === 'world_only' && this.playerOverlayCam) {
+      this.scene.activeCameras = [cam, this.playerOverlayCam];
+    }
   }
 
   public setSettings(patch: Partial<ArchInkSettings>): void {
@@ -222,10 +232,12 @@ export class ArchInkPostProcessSystem {
   private syncPerFrame(): void {
     if (this.settings.mode !== 'world_only' || !this.playerOverlayCam) return;
 
-    const baseCam =
-      this.scene.activeCamera && this.scene.activeCamera !== this.playerOverlayCam
-        ? this.scene.activeCamera
-        : this.cameras[0];
+    // Track whichever non-overlay camera is active without EVER falling back to orbitCam
+    // when Babylon sets scene.activeCamera = activeCameras[1] (playerOverlayCam) at frame end!
+    if (this.scene.activeCamera && this.scene.activeCamera !== this.playerOverlayCam) {
+      this.currentMainCam = this.scene.activeCamera;
+    }
+    const baseCam = this.currentMainCam;
     if (!baseCam) return;
 
     // Throttle mesh-list rescan to ~4Hz (every 15 frames) for locked 120 FPS in 3rd-person game mode!
@@ -240,17 +252,12 @@ export class ArchInkPostProcessSystem {
       }
     }
 
-    // Lock overlay camera to exact live transform & FOV of whichever camera is active (Orbit, Walk, OR 3rd-Person Follow!)
+    // Lock overlay camera pixel-for-pixel to exact live transform & FOV of Orbit, Walk, OR 3rd-Person Follow camera!
     this.playerOverlayCam.position.copyFrom(baseCam.globalPosition);
     if (baseCam instanceof ArcRotateCamera) {
       this.playerOverlayCam.setTarget(baseCam.target);
     } else if (baseCam instanceof FreeCamera) {
-      this.playerOverlayCam.rotation.copyFrom(baseCam.rotation);
-      if (baseCam.rotationQuaternion) {
-        this.playerOverlayCam.rotationQuaternion = baseCam.rotationQuaternion.clone();
-      } else {
-        this.playerOverlayCam.rotationQuaternion = undefined as never;
-      }
+      this.playerOverlayCam.setTarget(baseCam.getTarget());
     }
     this.playerOverlayCam.fov = baseCam.fov;
     this.playerOverlayCam.minZ = baseCam.minZ;

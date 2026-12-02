@@ -507,7 +507,7 @@ export class AssetMaterialManager {
         rootUrl: '/assets/models/plant_factory/',
         fileName: 'date_palm_phoenix.glb',
         thumb: '/assets/models/plant_factory/date_palm_phoenix.png',
-        defaultScale: 1.0,
+        defaultScale: 2.5,
       },
       {
         id: 'tropical_palm_tree',
