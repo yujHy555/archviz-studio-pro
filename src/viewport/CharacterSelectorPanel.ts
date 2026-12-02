@@ -64,6 +64,18 @@ export const CHARACTER_ROSTER: CharacterSpec[] = [
     groundOffsetM: 0.002,
     matteSpecular: true,
   },
+  {
+    id: 'trooper_01',
+    name: 'Super Trooper — Next-Gen Sprint',
+    subtitle: 'Mixamo A-Pose Rig • Idle, Walk & Run (Shift / Gamepad L3) • AAA Slope IK',
+    badge: '🪖',
+    rootUrl: '/assets/characters/',
+    fileName: 'trooper_01.glb',
+    heightM: 1.84,
+    facingOffsetRad: 0,
+    groundOffsetM: 0,
+    matteSpecular: false,
+  },
 ];
 
 /**

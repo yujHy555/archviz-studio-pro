@@ -469,12 +469,13 @@ export class HdriSunRig {
       this.hdriCache.set(id, tex);
     }
 
-    // Dedicated RAW un-blurred HDRI cubemap (noMipmap=true, prefilterOnLoad=false) for razor-sharp visual skybox clouds!
+    // Dedicated 1:1 native-resolution HDRI skybox cubemap (512px = exact 2048/4 per 90° face -> ZERO 2x2 nearest-neighbor blockiness!)
+    // with Trilinear mipmaps & subtle 0.018 anti-aliasing smoothing for silky, crisp photographic clouds!
     let skyTex = this.skyboxHdriCache.get(id);
     if (!skyTex) {
-      skyTex = new HDRCubeTexture(item.url, this.scene, 1024, true, true, false, false);
+      skyTex = new HDRCubeTexture(item.url, this.scene, 512, false, true, false, false);
       skyTex.anisotropicFilteringLevel = 16;
-      skyTex.updateSamplingMode(Texture.BILINEAR_SAMPLINGMODE);
+      skyTex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
       this.skyboxHdriCache.set(id, skyTex);
     }
 
@@ -487,8 +488,7 @@ export class HdriSunRig {
       this.skyboxMesh.dispose();
       this.skyboxMesh = null;
     }
-    // Zero-blur (0.0) visual skybox on raw un-prefiltered HDRI -> crisp, photographic architectural clouds!
-    this.skyboxMesh = this.scene.createDefaultSkybox(skyTex, true, 3600, 0.0, false);
+    this.skyboxMesh = this.scene.createDefaultSkybox(skyTex, true, 3600, 0.018, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
       this.skyboxMesh.isVisible = this.skyboxVisibleByUser && (this.shadingMode === 'rendered' || this.shadingMode === 'material');

@@ -86,7 +86,9 @@ export class ThirdPersonCharacterController {
   private animGroups: AnimationGroup[] = [];
   private idleAnim: AnimationGroup | null = null;
   private walkAnim: AnimationGroup | null = null;
-  private currentClip: 'Idle' | 'Walk' = 'Idle';
+  private runAnim: AnimationGroup | null = null;
+  private currentClip: 'Idle' | 'Walk' | 'Run' = 'Idle';
+  private baseFovRad = 0.86;
 
   // Kinematic & Camera State (live-tunable via Camera Director!)
   public position = new Vector3(0, 0.09, 2.0);
@@ -587,13 +589,19 @@ export class ThirdPersonCharacterController {
     this.switchClip('Idle', 1.0);
   }
 
-  private switchClip(target: 'Idle' | 'Walk', speedRatio = 1.0): void {
+  private switchClip(target: 'Idle' | 'Walk' | 'Run', speedRatio = 1.0): void {
     this.currentClip = target;
-    if (target === 'Walk' && this.walkAnim) {
+    if (target === 'Run' && this.runAnim) {
       this.idleAnim?.stop();
+      this.walkAnim?.stop();
+      this.runAnim.start(true, speedRatio, this.runAnim.from, this.runAnim.to, false);
+    } else if (target === 'Walk' && this.walkAnim) {
+      this.idleAnim?.stop();
+      this.runAnim?.stop();
       this.walkAnim.start(true, speedRatio, this.walkAnim.from, this.walkAnim.to, false);
     } else if (this.idleAnim) {
       this.walkAnim?.stop();
+      this.runAnim?.stop();
       this.idleAnim.start(true, 1.0, this.idleAnim.from, this.idleAnim.to, false);
     }
   }
@@ -617,6 +625,7 @@ export class ThirdPersonCharacterController {
     this.animGroups = [];
     this.idleAnim = null;
     this.walkAnim = null;
+    this.runAnim = null;
     for (const m of this.playerMeshes) {
       if (!m.isDisposed()) m.dispose();
     }
@@ -763,6 +772,8 @@ export class ThirdPersonCharacterController {
         this.animGroups.find((a) => a.name.toLowerCase().includes('idle')) || this.animGroups[0] || null;
       this.walkAnim =
         this.animGroups.find((a) => a.name.toLowerCase().includes('walk')) || this.animGroups[1] || null;
+      this.runAnim =
+        this.animGroups.find((a) => a.name.toLowerCase().includes('run') || a.name.toLowerCase().includes('sprint')) || null;
 
       return true;
     } catch (err) {
@@ -1245,7 +1256,7 @@ export class ThirdPersonCharacterController {
     const mag = Math.min(1.0, Math.hypot(inX, inZ));
     // Snappy Triple-AAA responsive acceleration + stride-locked speed (ZERO sluggishness & ZERO foot sliding!)
     const baseWalk = 1.62 * this.walkSpeedMultiplier;
-    const baseSprint = 2.95 * this.walkSpeedMultiplier;
+    const baseSprint = (this.runAnim ? 4.25 : 2.95) * this.walkSpeedMultiplier;
     const targetSpeedMps = mag > 0.04 ? (sprint ? baseSprint : baseWalk) * mag : 0;
     const accelRate = targetSpeedMps > this.smoothSpeedMps ? 24.0 : 28.0;
     this.smoothSpeedMps += (targetSpeedMps - this.smoothSpeedMps) * (1 - Math.exp(-accelRate * clampedDt));
@@ -1385,32 +1396,42 @@ export class ThirdPersonCharacterController {
     this.playerRoot.rotation.y = this.charYaw;
 
     const actualSpeedMps = actualMovedDist / clampedDt;
-    const isWalking = actualSpeedMps > 0.14 && Boolean(this.walkAnim);
-    const strideLockedRatio = Math.max(0.6, Math.min(2.1, actualSpeedMps / 1.48));
+    const isRunning = sprint && actualSpeedMps > 2.05 && Boolean(this.runAnim);
+    const isWalking = !isRunning && actualSpeedMps > 0.14 && Boolean(this.walkAnim);
+    const isMoving = isRunning || isWalking;
+    const strideLockedRatio = isRunning
+      ? Math.max(0.75, Math.min(1.75, actualSpeedMps / 3.85))
+      : Math.max(0.6, Math.min(2.1, actualSpeedMps / 1.48));
 
-    // Smoothly blend procedural Mixamo stair foot-lift IK when walking on stairs (ZERO shin intersection!)
-    const targetIk = this.currentlyOnStair && isWalking ? 1.0 : this.currentlyOnStair ? 0.35 : 0.0;
+    // Smoothly blend procedural Mixamo stair foot-lift IK when moving on stairs (ZERO shin intersection!)
+    const targetIk = this.currentlyOnStair && isMoving ? 1.0 : this.currentlyOnStair ? 0.35 : 0.0;
     this.stairIkBlend += (targetIk - this.stairIkBlend) * (1 - Math.exp(-12 * clampedDt));
-    if (isWalking) {
-      this.stridePhaseRad = (this.stridePhaseRad + actualMovedDist * (Math.PI / 0.72)) % (Math.PI * 2);
+    if (isMoving) {
+      this.stridePhaseRad = (this.stridePhaseRad + actualMovedDist * (Math.PI / (isRunning ? 1.1 : 0.72))) % (Math.PI * 2);
     }
 
-    const desiredClip: 'Idle' | 'Walk' = isWalking ? 'Walk' : 'Idle';
+    const desiredClip: 'Idle' | 'Walk' | 'Run' = isRunning ? 'Run' : isWalking ? 'Walk' : 'Idle';
     if (desiredClip !== this.currentClip) {
       this.switchClip(desiredClip, strideLockedRatio);
       if (desiredClip === 'Idle') {
         this.strideAccumM = 0;
       }
+    } else if (this.currentClip === 'Run' && this.runAnim) {
+      this.runAnim.speedRatio = strideLockedRatio;
     } else if (this.currentClip === 'Walk' && this.walkAnim) {
       this.walkAnim.speedRatio = strideLockedRatio;
     }
 
-    if (isWalking) {
+    // Subtle Next-Gen dynamic Sprint FOV kick (+5 deg smooth ease while sprinting!)
+    const targetFov = isRunning ? this.baseFovRad + 0.09 : this.baseFovRad;
+    this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-7 * clampedDt));
+
+    if (isMoving) {
       this.strideAccumM += actualMovedDist;
-      const stepLengthM = sprint ? 0.85 : 0.72;
+      const stepLengthM = isRunning ? 1.15 : sprint ? 0.85 : 0.72;
       if (this.strideAccumM >= stepLengthM) {
         this.strideAccumM -= stepLengthM;
-        this.footsteps.playStep(this.currentSurface, sprint);
+        this.footsteps.playStep(this.currentSurface, sprint || isRunning);
       }
     }
 
