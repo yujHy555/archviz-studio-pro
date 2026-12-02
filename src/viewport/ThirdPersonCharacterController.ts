@@ -449,6 +449,11 @@ export class ThirdPersonCharacterController {
     this.siteBounds = { minX: -padX, maxX: padX, minZ: -padZ, maxZ: padZ };
   }
 
+  /** Confines 3rd-person player movement strictly within an enclosed interior (e.g. Shop Fitter Studio). */
+  public setStrictInteriorBounds(minX: number, maxX: number, minZ: number, maxZ: number): void {
+    this.siteBounds = { minX, maxX, minZ, maxZ };
+  }
+
   private bindInputs(): void {
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;

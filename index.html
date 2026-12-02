@@ -55,29 +55,32 @@
       </div>
     </div>
 
-    <!-- DEVELOPER ZONE MODAL (SAVE CURRENT SCENE AS PERMANENT APP DEFAULT) -->
+    <!-- DEVELOPER ZONE MODAL (PER-TEMPLATE DEFAULT / STARTUP SCENE MANAGER) -->
     <div id="devZoneModal" class="controls-modal hidden" role="dialog" aria-label="Developer Zone">
-      <div class="controls-modal-card" style="max-width: 460px">
+      <div class="controls-modal-card" style="max-width: 480px">
         <div class="controls-modal-head">
           <div>
             <div class="controls-badge" style="color: #fbbf24">🛠️ DEVELOPER ZONE</div>
-            <h2>Default Startup Scene Manager</h2>
+            <h2>Template Default &amp; Startup Manager</h2>
           </div>
           <button id="btnCloseDevZoneModal" type="button" class="chip-btn">✕ Close</button>
         </div>
-        <div style="font-size: 11.5px; color: #cbd5e1; line-height: 1.5; margin-bottom: 12px">
-          Save your current 3D scene — including moved objects (like <strong>Lowpoly Male Standing</strong>), custom materials, Super Duper Materials, Pools, Flower Beds, Real Painted Grass, HDRI &amp; lighting — as the permanent default scene whenever Archviz Studio Pro opens.
+        <div style="font-size: 11.5px; color: #cbd5e1; line-height: 1.5; margin-bottom: 10px">
+          Save your current edits — custom materials, Super Duper Materials, lighting, HDRI, Hero Clouds, placed props &amp; studio setup — as the permanent <strong>Default / Start Scene</strong> for the active template.
         </div>
-        <div id="devZoneStatus" style="font-size: 11px; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a; margin-bottom: 12px">
+        <div id="devZoneActiveTemplate" style="font-size: 11.5px; font-weight: 700; padding: 7px 10px; border-radius: 8px; background: rgba(30, 58, 138, 0.45); border: 1px solid rgba(56, 189, 248, 0.4); color: #7dd3fc; margin-bottom: 8px">
+          Active Template: 🏛️ Villa Solis (4-Bed)
+        </div>
+        <div id="devZoneStatus" style="font-size: 11px; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a; margin-bottom: 12px; white-space: pre-line">
           Status: Factory Default Scene Active
         </div>
         <div style="display: flex; flex-direction: column; gap: 8px">
           <button id="btnDevSaveDefault" type="button" class="btn-primary-blue full-w" style="padding: 9px 12px">
-            💾 Save Current Scene as App Default
+            💾 Save Current Scene as Default for Active Template
           </button>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <button id="btnDevExportDefault" type="button" class="chip-btn accent-cyan" style="justify-content: center; padding: 7px">
-              📥 Export Default (.archviz)
+              📥 Export Template (.archviz)
             </button>
             <button id="btnDevResetDefault" type="button" class="chip-btn" style="justify-content: center; padding: 7px; border-color: rgba(248, 113, 113, 0.5); color: #fca5a5">
               ↺ Restore Factory Default

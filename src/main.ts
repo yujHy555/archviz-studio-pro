@@ -13,6 +13,9 @@ import {
   LinesMesh,
   Color3,
   PointLight,
+  SpotLight,
+  HemisphericLight,
+  Light,
   GizmoManager,
   Node,
   AbstractMesh,
@@ -292,8 +295,17 @@ class ArchvizStudioProApp {
   private realGrassPainter!: SuperDuperGrassPainterSystem;
   private aerialHeroClouds!: AerialHeroCloudSystem;
   private archInkPostProcess!: ArchInkPostProcessSystem;
-  private shopStudioLights: PointLight[] = [];
+  private shopStudioLights: Light[] = [];
   private isShopFitterScene = false;
+  private activeTemplateId: 'villa_solis' | 'shop_fitter' = 'villa_solis';
+  private shopInteriorBounds = { minX: -7.6, maxX: 7.4, minY: 0.45, maxY: 2.95, minZ: -4.4, maxZ: 5.6 };
+  private savedExteriorState: {
+    horizonPreset: HorizonBackdropPreset;
+    infiniteHorizon: boolean;
+    skyCloudsEnabled: boolean;
+    heroCloudsEnabled: boolean;
+    envIntensity: number;
+  } | null = null;
   private macroAntiTileTex: DynamicTexture | null = null;
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
@@ -1769,10 +1781,12 @@ class ArchvizStudioProApp {
     }
 
     // Always adapt Player spawn Y to live sculpted terrain / edited ground surface so player NEVER spawns buried or floating!
-    const liveSpawnY = this.spawnNpcSys.sampleGroundY?.(spawnPos.x, spawnPos.y + 12, spawnPos.z);
+    // In Shop Fitter enclosed interior, sample from eye height (Y = 1.6m) so the ray NEVER hits the 3.5m roof!
+    const sampleStartY = this.isShopFitterScene ? 1.6 : spawnPos.y + 12;
+    const liveSpawnY = this.spawnNpcSys.sampleGroundY?.(spawnPos.x, sampleStartY, spawnPos.z);
     if (liveSpawnY !== null && liveSpawnY !== undefined && Number.isFinite(liveSpawnY)) {
-      spawnPos.y = liveSpawnY;
-      lookTarget.y = Math.max(lookTarget.y, liveSpawnY + 1.2);
+      spawnPos.y = this.isShopFitterScene ? Math.min(liveSpawnY, 0.35) : liveSpawnY;
+      lookTarget.y = Math.max(lookTarget.y, spawnPos.y + 1.2);
     }
     this.spawnNpcSys.refreshAllSplinesToGround();
 
@@ -2688,31 +2702,169 @@ class ArchvizStudioProApp {
   }
 
   /**
-   * Dedicated Indoor Shop Fitter Studio Lighting Rig:
-   * - Installs a clean grid of warm-neutral 4000K boutique retail track lights at ceiling height (Y = 2.65m)
-   *   so shelves, counters, products & floors look studio-lit with rich architectural contrast!
+   * Dedicated Next-Gen Indoor Shop Fitter Studio Lighting Rig:
+   * - Clean Studio HDRI IBL + Sun Key for crisp architectural light & reflections
+   * - Indirect Hemispheric GI Bounce Fill (cool-white ceiling + warm floor bounce)
+   * - 2x3 Gallery Ceiling Track SpotLights (4000K high-CRI boutique downlights at Y = 3.15m)
+   * - 2x Warm 3400K Display-Wall Accent Lights for retail merchandising depth
    */
   private installShopStudioLighting(): void {
     this.clearShopStudioLighting();
-    const positions: Array<[number, number, number, number]> = [
-      [-4.2, 2.65, -2.0, 2.4],
-      [0.0,  2.65, -2.0, 2.8],
-      [4.2,  2.65, -2.0, 2.4],
-      [-4.2, 2.65,  2.2, 2.4],
-      [0.0,  2.65,  2.2, 2.8],
-      [4.2,  2.65,  2.2, 2.4],
+
+    // 1. Soft Indirect Studio GI Bounce (eliminates muddy black shadows inside enclosed shop)
+    const giBounce = new HemisphericLight('ShopStudio_GIBounce', new Vector3(0, 1, 0), this.scene);
+    giBounce.diffuse = new Color3(0.97, 0.98, 1.0);
+    giBounce.groundColor = new Color3(0.76, 0.71, 0.64);
+    giBounce.specular = new Color3(0.35, 0.35, 0.38);
+    giBounce.intensity = 0.44;
+    this.shopStudioLights.push(giBounce);
+
+    // 2. 6x Architectural Boutique Track SpotLights right below the 3.5m ceiling (Y = 3.15m)
+    const trackPositions: Array<[number, number, number, number]> = [
+      [-4.6, 3.15, -1.8, 3.2],
+      [0.0,  3.15, -1.8, 3.6],
+      [4.6,  3.15, -1.8, 3.2],
+      [-4.6, 3.15,  2.2, 3.2],
+      [0.0,  3.15,  2.2, 3.6],
+      [4.6,  3.15,  2.2, 3.2],
     ];
-    positions.forEach(([x, y, z, intensity], idx) => {
-      const pl = new PointLight(`ShopStudio_TrackLight_${idx + 1}`, new Vector3(x, y, z), this.scene);
-      pl.diffuse = new Color3(1.0, 0.96, 0.90); // Crisp 4000K architectural retail white
-      pl.specular = new Color3(1.0, 0.98, 0.94);
-      pl.intensity = intensity;
-      pl.range = 14.0;
-      pl.falloffType = PointLight.FALLOFF_PHYSICAL;
+    trackPositions.forEach(([x, y, z, intensity], idx) => {
+      const spot = new SpotLight(
+        `ShopStudio_TrackSpot_${idx + 1}`,
+        new Vector3(x, y, z),
+        new Vector3(0, -1, 0),
+        Math.PI * 0.62, // 112 deg wide gallery wash
+        1.8,
+        this.scene
+      );
+      spot.diffuse = new Color3(1.0, 0.965, 0.915); // High-CRI 4000K architectural retail white
+      spot.specular = new Color3(1.0, 0.98, 0.95);
+      spot.intensity = intensity;
+      spot.range = 12.0;
+      spot.falloffType = Light.FALLOFF_PHYSICAL;
+      this.shopStudioLights.push(spot);
+    });
+
+    // 3. 2x Warm 3400K Merchandising Wall-Wash Accent Lights
+    const accents: Array<[number, number, number]> = [
+      [-6.2, 2.35, 0.2],
+      [6.2,  2.35, 0.2],
+    ];
+    accents.forEach(([x, y, z], idx) => {
+      const pl = new PointLight(`ShopStudio_Accent_${idx + 1}`, new Vector3(x, y, z), this.scene);
+      pl.diffuse = new Color3(1.0, 0.91, 0.78); // Warm 3400K display accent
+      pl.specular = new Color3(1.0, 0.94, 0.85);
+      pl.intensity = 1.65;
+      pl.range = 9.5;
+      pl.falloffType = Light.FALLOFF_PHYSICAL;
       this.shopStudioLights.push(pl);
     });
+
+    // 4. Clean Studio HDRI IBL + Sun Key (no exterior haze)
+    this.scene.environmentIntensity = 1.18;
     this.sunRig.interiorLightsOn = true;
     this.sunRig.updateSunAndHdri();
+  }
+
+  /**
+   * Toggles Super-Optimized Interior Studio Mode for Shop Fitter:
+   * - Removes Horizons, Infinite Ground Ring, Outer Ground Plane 2, Dynamic Sky Clouds & Hero Clouds
+   * - Keeps ONLY Ground Plane 1 (centre plane) beneath the shop
+   * - Freezes static shop mesh world matrices for maximum FPS
+   * - Confines Orbit Camera, Walkthrough Camera & 3rd-Person Player strictly inside the shop interior!
+   */
+  private applyShopFitterStudioMode(enabled: boolean): void {
+    if (enabled) {
+      if (!this.savedExteriorState) {
+        this.savedExteriorState = {
+          horizonPreset: this.horizonBackdrop.currentPreset,
+          infiniteHorizon: this.horizonBackdrop.infiniteHorizonEnabled,
+          skyCloudsEnabled: this.skyClouds.enabled,
+          heroCloudsEnabled: this.aerialHeroClouds.enabled,
+          envIntensity: this.scene.environmentIntensity,
+        };
+      }
+      // 1. Strip Horizons, Clouds, Hero Clouds & Outer Ground Planes (keep ONLY centre plane!)
+      this.horizonBackdrop.setInfiniteHorizonEnabled(false);
+      this.horizonBackdrop.setBackdropPreset('off');
+      this.skyClouds.setEnabled(false);
+      this.aerialHeroClouds.setEnabled(false);
+      for (const m of this.scene.meshes) {
+        if (!m || m.isDisposed()) continue;
+        if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
+          m.setEnabled(false);
+          m.isVisible = false;
+        }
+      }
+
+      // 2. Compute clean interior bounds from the loaded shop & freeze static matrices for peak FPS
+      if (this.activeResult?.root) {
+        const meshes = this.activeResult.root.getChildMeshes().filter((m) => !m.isDisposed());
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxY = 3.4;
+        for (const m of meshes) {
+          m.computeWorldMatrix(true);
+          const bi = m.getBoundingInfo()?.boundingBox;
+          if (bi) {
+            minX = Math.min(minX, bi.minimumWorld.x);
+            maxX = Math.max(maxX, bi.maximumWorld.x);
+            minZ = Math.min(minZ, bi.minimumWorld.z);
+            maxZ = Math.max(maxZ, bi.maximumWorld.z);
+            maxY = Math.max(maxY, bi.maximumWorld.y);
+          }
+          // Freeze static shop matrices to eliminate per-frame matrix recomputation overhead!
+          m.freezeWorldMatrix();
+        }
+        if (Number.isFinite(minX) && Number.isFinite(maxX) && maxX - minX > 4) {
+          const pad = 0.65;
+          this.shopInteriorBounds = {
+            minX: minX + pad,
+            maxX: maxX - pad,
+            minY: 0.45,
+            maxY: Math.max(2.6, Math.min(3.15, maxY - 0.35)),
+            minZ: minZ + pad,
+            maxZ: maxZ - pad,
+          };
+        }
+      }
+
+      // 3. Confine 3rd-Person Player & Orbit Camera strictly INSIDE the shop!
+      const b = this.shopInteriorBounds;
+      this.charController.setStrictInteriorBounds(b.minX, b.maxX, b.minZ, b.maxZ);
+      this.orbitCam.lowerRadiusLimit = 0.55;
+      this.orbitCam.upperRadiusLimit = 5.6;
+      this.orbitCam.lowerBetaLimit = 0.72; // Stay under ceiling
+      this.orbitCam.upperBetaLimit = Math.PI * 0.49; // Stay above floor
+      const cx = (b.minX + b.maxX) * 0.5;
+      const cz = (b.minZ + b.maxZ) * 0.5;
+      this.orbitCam.setTarget(new Vector3(cx + 0.6, 1.38, cz));
+      this.orbitCam.alpha = -Math.PI * 0.68;
+      this.orbitCam.beta = Math.PI * 0.46;
+      this.orbitCam.radius = 3.2;
+
+      // 4. Install Next-Gen Studio Interior Lighting
+      this.installShopStudioLighting();
+    } else {
+      this.clearShopStudioLighting();
+      if (this.savedExteriorState) {
+        this.horizonBackdrop.setInfiniteHorizonEnabled(this.savedExteriorState.infiniteHorizon);
+        this.horizonBackdrop.setBackdropPreset(this.savedExteriorState.horizonPreset);
+        this.skyClouds.setEnabled(this.savedExteriorState.skyCloudsEnabled);
+        this.aerialHeroClouds.setEnabled(this.savedExteriorState.heroCloudsEnabled);
+        this.scene.environmentIntensity = this.savedExteriorState.envIntensity;
+        this.savedExteriorState = null;
+      }
+      for (const m of this.scene.meshes) {
+        if (!m || m.isDisposed()) continue;
+        if (m.name.startsWith('TerrainOuterCollar_')) {
+          m.setEnabled(true);
+          m.isVisible = true;
+        }
+      }
+      this.orbitCam.lowerRadiusLimit = 1.2;
+      this.orbitCam.upperRadiusLimit = 120;
+      this.orbitCam.lowerBetaLimit = 0.08;
+      this.orbitCam.upperBetaLimit = Math.PI * 0.495;
+    }
   }
 
   private applyDefaultLowpolyManStyle(): void {
@@ -2731,16 +2883,34 @@ class ArchvizStudioProApp {
     }
   }
 
-  private async tryRestoreDevDefaultScene(): Promise<void> {
+  private getDevDefaultStorageKey(templateId: 'villa_solis' | 'shop_fitter' = this.activeTemplateId): string {
+    return templateId === 'shop_fitter'
+      ? 'archviz_dev_default_shop_fitter_v1'
+      : 'archviz_dev_default_villa_solis_v1';
+  }
+
+  private getDevDefaultRaw(templateId: 'villa_solis' | 'shop_fitter' = this.activeTemplateId): string | null {
+    const primary = localStorage.getItem(this.getDevDefaultStorageKey(templateId));
+    if (primary) return primary;
+    if (templateId === 'villa_solis') {
+      return localStorage.getItem('archviz_studio_pro_dev_default_v1');
+    }
+    return null;
+  }
+
+  private async tryRestoreDevDefaultScene(templateId: 'villa_solis' | 'shop_fitter' = this.activeTemplateId): Promise<boolean> {
     try {
-      const raw = localStorage.getItem('archviz_studio_pro_dev_default_v1');
-      if (!raw) return;
+      const raw = this.getDevDefaultRaw(templateId);
+      if (!raw) return false;
       const snap = JSON.parse(raw) as ProjectSnapshot;
       if (snap && snap.version) {
         await this.restoreSnapshot(snap);
+        return true;
       }
+      return false;
     } catch (err) {
       console.warn('[DevZone] Could not restore Dev Default Scene:', err);
+      return false;
     }
   }
 
@@ -7489,9 +7659,26 @@ class ArchvizStudioProApp {
         : this.orbitCam.radius;
       this.sunRig.updateAutoFocusDistance(distM);
     }
-    this.cloudNineWeather?.update(dt, this.sunRig.timeHour);
-    this.skyClouds.storminess = this.cloudNineWeather?.getStorminess() ?? 0;
-    this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    if (!this.isShopFitterScene) {
+      this.cloudNineWeather?.update(dt, this.sunRig.timeHour);
+      this.skyClouds.storminess = this.cloudNineWeather?.getStorminess() ?? 0;
+      this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    } else {
+      // Strictly confine Orbit Camera & Walkthrough Camera inside the Shop Fitter interior!
+      const b = this.shopInteriorBounds;
+      const t = this.orbitCam.target;
+      const cx = Math.max(b.minX, Math.min(b.maxX, t.x));
+      const cy = Math.max(b.minY, Math.min(b.maxY, t.y));
+      const cz = Math.max(b.minZ, Math.min(b.maxZ, t.z));
+      if (cx !== t.x || cy !== t.y || cz !== t.z) {
+        this.orbitCam.target.set(cx, cy, cz);
+      }
+      if (this.scene.activeCamera === this.walkCam) {
+        this.walkCam.position.x = Math.max(b.minX, Math.min(b.maxX, this.walkCam.position.x));
+        this.walkCam.position.y = Math.max(0.85, Math.min(b.maxY, this.walkCam.position.y));
+        this.walkCam.position.z = Math.max(b.minZ, Math.min(b.maxZ, this.walkCam.position.z));
+      }
+    }
     if (this.selectedNode instanceof TransformNode && this.selectedNode.metadata?.playerPuppetKind) {
       this.spawnNpcSys?.syncFromGizmoNode(this.selectedNode);
     }
@@ -7842,27 +8029,39 @@ class ArchvizStudioProApp {
     });
     document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
       setProjChip('btnLoad4BedDouble');
+      this.activeTemplateId = 'villa_solis';
       this.isShopFitterScene = false;
+      this.applyShopFitterStudioMode(false);
       resetSceneForTemplate();
-      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(() => {
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(async () => {
         this.applyDefaultLowpolyManStyle();
-        this.toast('🏛️ Loaded fresh Villa Solis default scene (caches released for peak FPS)');
+        const restored = await this.tryRestoreDevDefaultScene('villa_solis');
+        this.toast(
+          restored
+            ? '🏛️ Loaded Villa Solis with your saved Dev Zone Default!'
+            : '🏛️ Loaded fresh Villa Solis default scene (caches released for peak FPS)'
+        );
       });
     });
     document.getElementById('btnLoadShopFitter')?.addEventListener('click', () => {
       setProjChip('btnLoadShopFitter');
+      this.activeTemplateId = 'shop_fitter';
       this.isShopFitterScene = true;
       resetSceneForTemplate();
-      void this.loadBlenderBuildingFromUrl('/assets/buildings/shop_fitter_default.glb', 'Shop Fitter — Indoor Retail Studio').then(() => {
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/shop_fitter_default.glb', 'Shop Fitter — Indoor Retail Studio').then(async () => {
         this.applyDefaultLowpolyManStyle();
-        this.installShopStudioLighting();
-        // Frame the indoor retail shop cleanly & set 3rd-Person spawn right at the 1:1 human-scale reference point!
-        this.orbitCam.setTarget(new Vector3(0.5, 1.35, 0.0));
-        this.orbitCam.alpha = -Math.PI * 0.42;
-        this.orbitCam.beta = Math.PI * 0.44;
-        this.orbitCam.radius = 8.2;
+        this.applyShopFitterStudioMode(true);
+        const restored = await this.tryRestoreDevDefaultScene('shop_fitter');
+        if (restored) {
+          // Ensure exterior clouds/horizons stay culled & interior bounds stay active after snapshot restore!
+          this.applyShopFitterStudioMode(true);
+        }
         this.charController?.refreshArchitectureCache();
-        this.toast('🏪 Shop Fitter Studio loaded (1:1 metric scale + Retail Studio Track Lighting + 3rd-Person Walkthrough Ready!)');
+        this.toast(
+          restored
+            ? '🏪 Loaded Shop Fitter Studio with your saved Dev Zone Default!'
+            : '🏪 Shop Fitter Studio loaded (65-draw-call optimized • Next-Gen Studio Lighting • Interior-Confined Walkthrough!)'
+        );
       });
     });
 
@@ -8679,22 +8878,34 @@ class ArchvizStudioProApp {
     };
     document.getElementById('btnShowControls')?.addEventListener('click', openControlsModal);
 
-    // Developer Zone Modal — Save Current Scene as Permanent Startup Default!
+    // Developer Zone Modal — Per-Template Default / Startup Scene Manager (Villa Solis & Shop Fitter)!
     const devModal = document.getElementById('devZoneModal');
     const devStatusEl = document.getElementById('devZoneStatus');
-    const syncDevZoneStatus = () => {
-      if (!devStatusEl) return;
-      const raw = localStorage.getItem('archviz_studio_pro_dev_default_v1');
+    const devActiveTplEl = document.getElementById('devZoneActiveTemplate');
+    const devSaveBtn = document.getElementById('btnDevSaveDefault');
+    const getTemplateLabel = (id: 'villa_solis' | 'shop_fitter') =>
+      id === 'shop_fitter' ? '🏪 Shop Fitter' : '🏛️ Villa Solis (4-Bed)';
+    const formatTplStatus = (id: 'villa_solis' | 'shop_fitter') => {
+      const raw = this.getDevDefaultRaw(id);
       if (raw) {
         try {
           const parsed = JSON.parse(raw) as ProjectSnapshot;
-          devStatusEl.textContent = `✅ Custom Dev Default Saved (${new Date(parsed.savedAt).toLocaleString()})`;
-          return;
+          return `${getTemplateLabel(id)}: ✅ Custom Default Saved (${new Date(parsed.savedAt).toLocaleString()})`;
         } catch {
           // ignore
         }
       }
-      devStatusEl.textContent = 'Status: Factory Default Scene Active';
+      return `${getTemplateLabel(id)}: Factory Default`;
+    };
+    const syncDevZoneStatus = () => {
+      if (devActiveTplEl) {
+        devActiveTplEl.textContent = `Active Template: ${getTemplateLabel(this.activeTemplateId)}`;
+      }
+      if (devSaveBtn) {
+        devSaveBtn.textContent = `💾 Save Current Scene as Default for ${getTemplateLabel(this.activeTemplateId)}`;
+      }
+      if (!devStatusEl) return;
+      devStatusEl.textContent = `${formatTplStatus('villa_solis')}\n${formatTplStatus('shop_fitter')}`;
     };
     document.getElementById('btnDevZone')?.addEventListener('click', () => {
       syncDevZoneStatus();
@@ -8705,34 +8916,53 @@ class ArchvizStudioProApp {
       if (e.target === e.currentTarget) devModal.classList.add('hidden');
     });
     document.getElementById('btnDevSaveDefault')?.addEventListener('click', () => {
+      const tpl = this.activeTemplateId;
       const snap = this.captureProjectSnapshot();
       try {
-        localStorage.setItem('archviz_studio_pro_dev_default_v1', JSON.stringify(snap));
+        localStorage.setItem(this.getDevDefaultStorageKey(tpl), JSON.stringify(snap));
+        if (tpl === 'villa_solis') {
+          localStorage.setItem('archviz_studio_pro_dev_default_v1', JSON.stringify(snap));
+        }
+        this.aerialHeroClouds?.saveSettings();
         syncDevZoneStatus();
-        this.toast('🛠️ Saved Current Scene as Permanent App Default! Next launch will open straight into this exact scene.');
+        this.toast(`🛠️ Saved Current Scene as Permanent Default for ${getTemplateLabel(tpl)}!`);
       } catch (err) {
         this.toast(`Could not save Dev Default: ${String(err)}`);
       }
     });
     document.getElementById('btnDevExportDefault')?.addEventListener('click', () => {
+      const tpl = this.activeTemplateId;
       const snap = this.captureProjectSnapshot();
       const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'dev_default_scene.archviz';
+      a.download = `dev_default_${tpl}.archviz`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      this.toast('📥 Exported dev_default_scene.archviz');
+      this.toast(`📥 Exported dev_default_${tpl}.archviz`);
     });
     document.getElementById('btnDevResetDefault')?.addEventListener('click', () => {
-      localStorage.removeItem('archviz_studio_pro_dev_default_v1');
+      const tpl = this.activeTemplateId;
+      localStorage.removeItem(this.getDevDefaultStorageKey(tpl));
+      if (tpl === 'villa_solis') {
+        localStorage.removeItem('archviz_studio_pro_dev_default_v1');
+      }
       syncDevZoneStatus();
       devModal?.classList.add('hidden');
-      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(() => {
-        this.applyDefaultLowpolyManStyle();
-      });
-      this.toast('↺ Restored Factory Default Scene');
+      if (tpl === 'shop_fitter') {
+        void this.loadBlenderBuildingFromUrl('/assets/buildings/shop_fitter_default.glb', 'Shop Fitter — Indoor Retail Studio').then(() => {
+          this.applyDefaultLowpolyManStyle();
+          this.applyShopFitterStudioMode(true);
+          this.charController?.refreshArchitectureCache();
+        });
+      } else {
+        this.applyShopFitterStudioMode(false);
+        void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(() => {
+          this.applyDefaultLowpolyManStyle();
+        });
+      }
+      this.toast(`↺ Restored Factory Default for ${getTemplateLabel(tpl)}`);
     });
     document.getElementById('btnGameControls')?.addEventListener('click', openControlsModal);
     document.getElementById('btnCloseControlsModal')?.addEventListener('click', closeControlsModal);
