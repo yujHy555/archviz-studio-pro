@@ -71,6 +71,7 @@ export interface InteractiveTvHandle {
  * is ever miscaled across Residential or Corporate scenes.
  */
 const TARGET_MAX_SPAN_M: Record<string, number> = {
+  pf_date_palm_phoenix: 12.5,
   jacaranda_tree: 7.4,
   island_tree_01: 6.4,
   tree_small_02: 4.8,
@@ -507,7 +508,7 @@ export class AssetMaterialManager {
         rootUrl: '/assets/models/plant_factory/',
         fileName: 'date_palm_phoenix.glb',
         thumb: '/assets/models/plant_factory/date_palm_phoenix.png',
-        defaultScale: 2.5,
+        defaultScale: 1.0,
       },
       {
         id: 'tropical_palm_tree',
