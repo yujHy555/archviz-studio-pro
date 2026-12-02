@@ -65,12 +65,16 @@ export class BakingRoomUvEditor {
       'wheel',
       (e) => {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.14 : 0.88;
-        this.zoom = Math.max(0.25, Math.min(6.0, this.zoom * factor));
+        const factor = e.deltaY < 0 ? 1.16 : 0.86;
+        // Allow zooming far out (0.015x -> ~65 UV tiles wide!) so even large world-space UV layouts fit in the window
+        this.zoom = Math.max(0.015, Math.min(12.0, this.zoom * factor));
         this.render();
       },
       { passive: false }
     );
+    this.canvas.addEventListener('dblclick', () => {
+      this.resetView();
+    });
     this.canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true;
       this.lastDrag = { x: e.clientX, y: e.clientY };
@@ -94,6 +98,33 @@ export class BakingRoomUvEditor {
     this.zoom = 0.82;
     this.panX = 0;
     this.panY = 0;
+    // Auto-zoom out if the active mesh's UVs extend outside [0..1] so the entire UV layout is visible!
+    if (this.targetMesh && !this.targetMesh.isDisposed()) {
+      const kind = this.uvChannel === 2 ? VertexBuffer.UV2Kind : VertexBuffer.UVKind;
+      const uvs = this.targetMesh.getVerticesData(kind) || this.targetMesh.getVerticesData(VertexBuffer.UVKind);
+      if (uvs && uvs.length >= 2) {
+        let minU = 0, maxU = 1, minV = 0, maxV = 1;
+        for (let i = 0; i < uvs.length; i += 2) {
+          const u = uvs[i];
+          const v = uvs[i + 1];
+          if (u < minU) minU = u;
+          if (u > maxU) maxU = u;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+        const span = Math.max(1.0, maxU - minU, maxV - minV);
+        if (span > 1.05) {
+          this.zoom = Math.max(0.015, Math.min(0.82, 0.85 / span));
+          const w = this.canvas.clientWidth || 400;
+          const h = this.canvas.clientHeight || 400;
+          const unitSize = Math.min(w, h) * 0.78 * this.zoom;
+          const midU = (minU + maxU) * 0.5;
+          const midV = (minV + maxV) * 0.5;
+          this.panX = (0.5 - midU) * unitSize;
+          this.panY = (midV - 0.5) * unitSize;
+        }
+      }
+    }
     this.render();
   }
 
