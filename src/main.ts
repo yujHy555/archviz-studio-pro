@@ -6205,6 +6205,7 @@ class ArchvizStudioProApp {
       }
       const prevMat = targetMesh.material;
       this.superDuperMats.applyToMesh(targetMesh, kind, true);
+      if (targetMesh instanceof Mesh) this.bakingEngine.applyLightmapToSingleMesh(targetMesh);
       const nextMat = targetMesh.material;
       if (targetMesh.metadata?.groundZone === 'outer_collar' && nextMat instanceof PBRMaterial) {
         this.terrainSystem.applyMaterialToOuterCollar(nextMat);
@@ -6332,6 +6333,7 @@ class ArchvizStudioProApp {
       }
       const prevMat = targetMesh.material;
       this.superDuperMats.applyToMesh(targetMesh, kind, true);
+      if (targetMesh instanceof Mesh) this.bakingEngine.applyLightmapToSingleMesh(targetMesh);
       const nextMat = targetMesh.material;
       this.selectedNode = targetMesh;
       this.syncSelectedInspectors();

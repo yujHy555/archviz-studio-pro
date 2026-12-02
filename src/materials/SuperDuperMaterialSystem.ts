@@ -91,6 +91,8 @@ export interface SuperDuperConcreteParams {
   tint: string;            // hex
 }
 
+export type GlassImperfectionMode = 'clean' | 'fingerprints' | 'rain_streaks' | 'dust_smudge' | 'frosted_etch';
+
 export interface SuperDuperGlassParams {
   fakeReflection: number;  // 0..1.8
   fakeRefraction: number;  // 0..1.0 (thermal bow + refraction distortion)
@@ -99,6 +101,9 @@ export interface SuperDuperGlassParams {
   ior: number;             // 1.1..2.2
   roughness: number;       // 0.01..0.42
   tint: string;            // hex
+  imperfectionMode?: GlassImperfectionMode;
+  imperfectionStrength?: number; // 0..1
+  imperfectionScale?: number;    // 0.5..8.0
 }
 
 interface SuperDuperInstance {
@@ -106,6 +111,7 @@ interface SuperDuperInstance {
   material: PBRMaterial;
   dynTex?: DynamicTexture;
   normTex?: DynamicTexture;
+  roughTex?: DynamicTexture;
   detailTex?: DynamicTexture;
   mirrorTex?: MirrorTexture;
   glassPlugin?: UE5ThinGlassPlugin;
@@ -173,7 +179,59 @@ export class SuperDuperMaterialSystem {
     return this.instances.get(mesh)?.kind ?? null;
   }
 
+  /**
+   * Ensures any building mesh (including imported GLB primitives with missing/collapsed UVs)
+   * has clean world-space tri-planar UVs so Super Duper Wood, Concrete, Metal & Glass Imperfections
+   * always display crisp detail and bake cleanly!
+   */
+  private ensureValidMeshUVs(mesh: AbstractMesh): void {
+    const pos = mesh.getVerticesData('position');
+    if (!pos || pos.length < 9) return;
+    const uvs = mesh.getVerticesData('uv');
+    let needsGen = !uvs || uvs.length < 2;
+    if (!needsGen && uvs) {
+      let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+      for (let i = 0; i < uvs.length; i += 2) {
+        const u = uvs[i];
+        const v = uvs[i + 1];
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+      if (!Number.isFinite(minU) || (maxU - minU < 0.005 && maxV - minV < 0.005)) {
+        needsGen = true;
+      }
+    }
+    if (!needsGen) return;
+
+    const norms = mesh.getVerticesData('normal');
+    const count = pos.length / 3;
+    const gen = new Float32Array(count * 2);
+    const invTile = 1 / 2.2;
+    for (let i = 0; i < count; i++) {
+      const x = pos[i * 3];
+      const y = pos[i * 3 + 1];
+      const z = pos[i * 3 + 2];
+      const nx = norms ? Math.abs(norms[i * 3]) : 0;
+      const ny = norms ? Math.abs(norms[i * 3 + 1]) : 1;
+      const nz = norms ? Math.abs(norms[i * 3 + 2]) : 0;
+      if (ny >= nx && ny >= nz) {
+        gen[i * 2] = x * invTile;
+        gen[i * 2 + 1] = z * invTile;
+      } else if (nz >= nx) {
+        gen[i * 2] = x * invTile;
+        gen[i * 2 + 1] = y * invTile;
+      } else {
+        gen[i * 2] = z * invTile;
+        gen[i * 2 + 1] = y * invTile;
+      }
+    }
+    mesh.setVerticesData('uv', gen, true);
+  }
+
   public applyToMesh(mesh: AbstractMesh, kind: SuperDuperMaterialKind, openPie = true): void {
+    this.ensureValidMeshUVs(mesh);
     let inst = this.instances.get(mesh);
     if (!inst || inst.kind !== kind) {
       if (kind === 'mown_grass') {
@@ -503,6 +561,9 @@ export class SuperDuperMaterialSystem {
             ior: 1.52,
             roughness: 0.02,
             tint: '#c8e4ea',
+            imperfectionMode: 'clean',
+            imperfectionStrength: 0.45,
+            imperfectionScale: 2.0,
           },
         };
         this.instances.set(mesh, inst);
@@ -1162,6 +1223,146 @@ export class SuperDuperMaterialSystem {
     inst.material.albedoColor = Color3.FromHexString(p.stainTint).scale(0.45).add(new Color3(0.55, 0.55, 0.55));
   }
 
+  /**
+   * Generates a 512×512 seamless procedural Roughness Imperfection Map for Pro Glass:
+   * R=255, B=255 (preserves metallic multiplier at 1.0), G = exact per-pixel roughness!
+   */
+  private renderGlassImperfectionTexture(inst: SuperDuperInstance): void {
+    if (!inst.glass) return;
+    const g = inst.glass;
+    const mode: GlassImperfectionMode = g.imperfectionMode || 'clean';
+    const str = Math.max(0, Math.min(1, g.imperfectionStrength ?? 0.45));
+    const scale = Math.max(0.5, Math.min(8.0, g.imperfectionScale ?? 2.0));
+
+    if (mode === 'clean' || str <= 0.01) {
+      inst.material.metallicTexture = null;
+      inst.material.roughness = g.roughness;
+      return;
+    }
+
+    if (!inst.roughTex) {
+      const rt = new DynamicTexture(`SD_GlassRough_${Date.now()}`, { width: 512, height: 512 }, this.scene, true);
+      rt.wrapU = Texture.WRAP_ADDRESSMODE;
+      rt.wrapV = Texture.WRAP_ADDRESSMODE;
+      rt.anisotropicFilteringLevel = 8;
+      inst.roughTex = rt;
+    }
+
+    const S = 512;
+    const ctx = inst.roughTex.getContext() as unknown as CanvasRenderingContext2D;
+    const img = ctx.createImageData(S, S);
+    const data = img.data;
+
+    // Seeded fast tileable value noise for organic smudges, dust & etch
+    const hash = (ix: number, iy: number, p: number, s: number) => {
+      const x = ((ix % p) + p) % p;
+      const y = ((iy % p) + p) % p;
+      const h = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453;
+      return h - Math.floor(h);
+    };
+    const vNoise = (u: number, v: number, p: number, s: number) => {
+      const x = u * p, y = v * p;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx = x - ix, fy = y - iy;
+      const sx = fx * fx * (3 - 2 * fx);
+      const sy = fy * fy * (3 - 2 * fy);
+      const a = hash(ix, iy, p, s);
+      const b = hash(ix + 1, iy, p, s);
+      const c = hash(ix, iy + 1, p, s);
+      const d = hash(ix + 1, iy + 1, p, s);
+      return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+    };
+
+    // Precompute deterministic fingerprint / water droplet blobs
+    const blobs: Array<{ x: number; y: number; rx: number; ry: number; rot: number; amp: number }> = [];
+    const blobCount = mode === 'fingerprints' ? 28 : mode === 'rain_streaks' ? 42 : 0;
+    for (let k = 0; k < blobCount; k++) {
+      blobs.push({
+        x: hash(k, 1, 97, 3.1),
+        y: hash(k, 2, 97, 5.7),
+        rx: mode === 'fingerprints' ? 0.038 + hash(k, 3, 97, 1.3) * 0.048 : 0.008 + hash(k, 3, 97, 2.1) * 0.014,
+        ry: mode === 'fingerprints' ? 0.052 + hash(k, 4, 97, 4.2) * 0.064 : 0.025 + hash(k, 4, 97, 6.4) * 0.09,
+        rot: (hash(k, 5, 97, 7.8) - 0.5) * 1.4,
+        amp: 0.45 + hash(k, 6, 97, 9.2) * 0.55,
+      });
+    }
+
+    const baseR = g.roughness;
+    for (let py = 0; py < S; py++) {
+      const v = py / S;
+      for (let px = 0; px < S; px++) {
+        const u = px / S;
+        let imp = 0;
+
+        if (mode === 'fingerprints') {
+          // Soft organic oil-smudge cloud + fine fingerprint ridge rings
+          const smudge = vNoise(u, v, 6, 1.1) * 0.55 + vNoise(u, v, 14, 2.3) * 0.30 + vNoise(u, v, 28, 4.7) * 0.15;
+          imp = Math.max(0, (smudge - 0.48) * 1.35);
+          for (let k = 0; k < blobs.length; k++) {
+            const b = blobs[k];
+            let dx = u - b.x;
+            let dy = v - b.y;
+            if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
+            if (dy > 0.5) dy -= 1; else if (dy < -0.5) dy += 1;
+            const c = Math.cos(b.rot), s = Math.sin(b.rot);
+            const lx = (dx * c - dy * s) / b.rx;
+            const ly = (dx * s + dy * c) / b.ry;
+            const d2 = lx * lx + ly * ly;
+            if (d2 < 1.0) {
+              const d = Math.sqrt(d2);
+              const ridge = 0.65 + 0.35 * Math.sin(d * 26.0 + smudge * 4.0);
+              imp = Math.max(imp, (1 - d2) * b.amp * ridge);
+            }
+          }
+        } else if (mode === 'rain_streaks') {
+          // Vertical gravity drip trails + mineral water-spot rings
+          const streak = vNoise(u * 4.5, v * 0.35, 16, 3.3) * 0.65 + vNoise(u * 9.0, v * 0.8, 24, 6.1) * 0.35;
+          imp = Math.max(0, (streak - 0.54) * 1.85);
+          for (let k = 0; k < blobs.length; k++) {
+            const b = blobs[k];
+            let dx = u - b.x;
+            let dy = v - b.y;
+            if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
+            if (dy > 0.5) dy -= 1; else if (dy < -0.5) dy += 1;
+            const d2 = (dx / b.rx) ** 2 + (dy / b.ry) ** 2;
+            if (d2 < 1.0) {
+              const ring = Math.exp(-Math.pow((Math.sqrt(d2) - 0.72) * 5.0, 2));
+              imp = Math.max(imp, ((1 - d2) * 0.45 + ring * 0.65) * b.amp);
+            }
+          }
+        } else if (mode === 'dust_smudge') {
+          // Subtle diagonal wiper haze + mottled dust speckles
+          const dust = vNoise(u, v, 8, 2.2) * 0.45 + vNoise(u, v, 20, 5.5) * 0.35 + vNoise(u, v, 48, 8.8) * 0.20;
+          const wipe = Math.sin((u * 0.8 + v * 0.6) * Math.PI * 12 + dust * 2.5) * 0.5 + 0.5;
+          imp = Math.max(0, (dust - 0.34) * 1.15) * (0.65 + 0.35 * wipe);
+        } else if (mode === 'frosted_etch') {
+          // Fine sandblasted / acid-etched privacy glass micro-grain
+          const grain = vNoise(u, v, 64, 1.7) * 0.55 + vNoise(u, v, 128, 4.9) * 0.45;
+          imp = 0.48 + grain * 0.48;
+        }
+
+        const finalRough = Math.max(0.015, Math.min(0.96, baseR + imp * str * 0.58));
+        const gByte = Math.round(finalRough * 255);
+        const idx = (py * S + px) * 4;
+        data[idx] = 255;     // R = 1.0 (keeps mat.metallic untouched)
+        data[idx + 1] = gByte; // G = exact per-pixel roughness
+        data[idx + 2] = 255; // B = 1.0 (keeps metallic-blue untouched)
+        data[idx + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    inst.roughTex.uScale = scale;
+    inst.roughTex.vScale = scale;
+    inst.roughTex.update(false);
+
+    inst.material.metallicTexture = inst.roughTex;
+    inst.material.useRoughnessFromMetallicTextureAlpha = false;
+    inst.material.useRoughnessFromMetallicTextureGreen = true;
+    inst.material.useMetallnessFromMetallicTextureBlue = false;
+    inst.material.roughness = 1.0; // Green channel now drives exact per-pixel roughness!
+  }
+
   private applyGlassParams(inst: SuperDuperInstance): void {
     if (!inst.glass || !inst.glassPlugin) return;
     const g = inst.glass;
@@ -1192,6 +1393,7 @@ export class SuperDuperMaterialSystem {
     if (inst.material.bumpTexture) {
       inst.material.bumpTexture.level = g.fakeRefraction * 0.065;
     }
+    this.renderGlassImperfectionTexture(inst);
   }
 
   public closePie(): void {
@@ -1463,12 +1665,32 @@ export class SuperDuperMaterialSystem {
       );
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
+      const impModes: GlassImperfectionMode[] = ['clean', 'fingerprints', 'rain_streaks', 'dust_smudge', 'frosted_etch'];
+      const impLabels: Record<GlassImperfectionMode, string> = {
+        clean: 'CLEAN',
+        fingerprints: 'SMUDGES',
+        rain_streaks: 'RAIN',
+        dust_smudge: 'DUST HAZE',
+        frosted_etch: 'FROSTED',
+      };
+      const curImp: GlassImperfectionMode = g.imperfectionMode || 'clean';
       pods.push(
         { kind: 'range', label: 'Canary Reflect', min: 0, max: 1.8, step: 0.05, val: g.fakeReflection, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Base Opacity', min: 0.04, max: 0.65, step: 0.02, val: g.baseOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); } },
+        {
+          kind: 'cycle',
+          label: 'Imperfection',
+          value: impLabels[curImp],
+          onClick: () => {
+            g.imperfectionMode = impModes[(impModes.indexOf(curImp) + 1) % impModes.length];
+            if (g.imperfectionMode !== 'clean' && (g.imperfectionStrength ?? 0) < 0.15) g.imperfectionStrength = 0.55;
+            this.applyGlassParams(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Imperf. Strength', min: 0, max: 1.0, step: 0.05, val: g.imperfectionStrength ?? 0.45, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.imperfectionStrength = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'Glass Wave Bow', min: 0, max: 1.0, step: 0.05, val: g.fakeRefraction, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'Fresnel Power', min: 1.0, max: 5.0, step: 0.1, val: g.fresnelPower, fmt: (v) => v.toFixed(1), onChange: (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); } },
-        { kind: 'range', label: 'Base Opacity', min: 0.04, max: 0.65, step: 0.02, val: g.baseOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); } },
-        { kind: 'range', label: 'IOR', min: 1.1, max: 2.2, step: 0.02, val: g.ior, fmt: (v) => v.toFixed(2), onChange: (v) => { g.ior = v; this.applyGlassParams(activeInst); } },
         { kind: 'color', label: 'Glass Tint', val: g.tint, onChange: (hex) => { g.tint = hex; this.applyGlassParams(activeInst); } }
       );
     }
@@ -1824,6 +2046,27 @@ export class SuperDuperMaterialSystem {
       addSlider('Base Opacity', 0.04, 0.65, 0.02, g.baseOpacity, (v) => `${Math.round(v * 100)}%`, (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); });
       addSlider('Refractive Index (IOR)', 1.1, 2.2, 0.02, g.ior, (v) => v.toFixed(2), (v) => { g.ior = v; this.applyGlassParams(activeInst); });
       addSlider('Glass Roughness', 0.01, 0.42, 0.01, g.roughness, (v) => v.toFixed(2), (v) => { g.roughness = v; this.applyGlassParams(activeInst); });
+      addSelect(
+        'Roughness Imperfection',
+        [
+          { id: 'clean', label: 'Clean Architectural Glass' },
+          { id: 'fingerprints', label: 'Fingerprints & Oil Smudges' },
+          { id: 'rain_streaks', label: 'Rain Streaks & Water Spots' },
+          { id: 'dust_smudge', label: 'Light Dust & Wiper Haze' },
+          { id: 'frosted_etch', label: 'Frosted / Acid-Etched Grain' },
+        ],
+        g.imperfectionMode || 'clean',
+        (v) => {
+          g.imperfectionMode = v as GlassImperfectionMode;
+          if (g.imperfectionMode !== 'clean' && (g.imperfectionStrength ?? 0) < 0.15) {
+            g.imperfectionStrength = 0.55;
+          }
+          this.applyGlassParams(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addSlider('Imperfection Strength', 0, 1.0, 0.05, g.imperfectionStrength ?? 0.45, (v) => `${Math.round(v * 100)}%`, (v) => { g.imperfectionStrength = v; this.applyGlassParams(activeInst); });
+      addSlider('Imperfection Scale', 0.5, 8.0, 0.25, g.imperfectionScale ?? 2.0, (v) => `${v.toFixed(2)}×`, (v) => { g.imperfectionScale = v; this.applyGlassParams(activeInst); });
       addColor('Architectural Tint', g.tint, (hex) => { g.tint = hex; this.applyGlassParams(activeInst); });
     }
 

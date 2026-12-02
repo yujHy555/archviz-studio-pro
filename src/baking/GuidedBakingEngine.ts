@@ -43,6 +43,8 @@ export class GuidedBakingEngine {
   private originalMaterials = new Map<Mesh, PBRMaterial>();
   private clonedLightmapMats: PBRMaterial[] = [];
 
+  private inPlaceLightmapMats = new Set<PBRMaterial>();
+
   public isBaked = false;
   public bakedGiEnabled = false;
   public settings: BakeQualitySettings = {
@@ -109,12 +111,22 @@ export class GuidedBakingEngine {
   }
 
   private restoreOriginalMaterials(): void {
+    const clonedSet = new Set<PBRMaterial>(this.clonedLightmapMats);
     for (const [m, orig] of this.originalMaterials.entries()) {
-      if (!m.isDisposed() && orig) {
+      // ONLY restore orig if the mesh is STILL using our cloned baked material — NEVER overwrite a newly applied Super Duper / PBR material!
+      if (!m.isDisposed() && orig && m.material instanceof PBRMaterial && clonedSet.has(m.material)) {
         m.material = orig;
       }
     }
     this.originalMaterials.clear();
+    for (const sdMat of this.inPlaceLightmapMats) {
+      try {
+        sdMat.lightmapTexture = null;
+      } catch {
+        // ignore
+      }
+    }
+    this.inPlaceLightmapMats.clear();
     for (const c of this.clonedLightmapMats) {
       try {
         c.dispose(false, false);
@@ -161,9 +173,76 @@ export class GuidedBakingEngine {
     return meshes.filter((m) => {
       if (!m || m.isDisposed() || m.getTotalVertices() === 0) return false;
       if (!(m.material instanceof PBRMaterial)) return false;
+      const matName = m.material.name || '';
+      // Never bake transparent Pro Glass / Pro Water or infinite ground planes
+      if (matName.startsWith('SD_ProGlass') || matName.startsWith('SD_ProWater')) return false;
+      if (m.metadata?.archType === 'groundPlane') return false;
+      // ALWAYS include building components that have an opaque Super Duper Material (Wood, Concrete, Metal, Sleeper, Soil)!
+      if (matName.startsWith('SD_')) return true;
       if (this.settings.skipExteriorSurfaces && this.isOpenExteriorSurface(m)) return false;
       return true;
     });
+  }
+
+  /** Ensures a mesh has clean, non-degenerate UV2 coordinates (synthesizes world-space tri-planar UV2 if UV1 is missing/collapsed). */
+  private ensureMeshUv2(m: Mesh, marginNorm: number, innerSpan: number): boolean {
+    const pos = m.getVerticesData(VertexBuffer.PositionKind);
+    if (!pos || pos.length < 9) return false;
+
+    let uv2 = m.getVerticesData(VertexBuffer.UV2Kind);
+    const uv1 = m.getVerticesData(VertexBuffer.UVKind);
+    if (!uv2 && uv1) {
+      uv2 = new Float32Array(uv1);
+    }
+
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    if (uv2 && uv2.length >= 2) {
+      for (let i = 0; i < uv2.length; i += 2) {
+        const u = uv2[i];
+        const v = uv2[i + 1];
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+
+    const degenerate = !uv2 || uv2.length < 2 || !Number.isFinite(minU) || (maxU - minU < 0.002 && maxV - minV < 0.002);
+    if (degenerate) {
+      const norms = m.getVerticesData(VertexBuffer.NormalKind);
+      const count = pos.length / 3;
+      const gen = new Float32Array(count * 2);
+      minU = Infinity; maxU = -Infinity; minV = Infinity; maxV = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const x = pos[i * 3];
+        const y = pos[i * 3 + 1];
+        const z = pos[i * 3 + 2];
+        const nx = norms ? Math.abs(norms[i * 3]) : 0;
+        const ny = norms ? Math.abs(norms[i * 3 + 1]) : 1;
+        const nz = norms ? Math.abs(norms[i * 3 + 2]) : 0;
+        let u: number, v: number;
+        if (ny >= nx && ny >= nz) { u = x; v = z; }
+        else if (nz >= nx) { u = x; v = y; }
+        else { u = z; v = y; }
+        gen[i * 2] = u;
+        gen[i * 2 + 1] = v;
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+      uv2 = gen;
+    }
+
+    const spanU = Math.max(0.0001, maxU - minU);
+    const spanV = Math.max(0.0001, maxV - minV);
+    const padded = new Float32Array(uv2!.length);
+    for (let i = 0; i < uv2!.length; i += 2) {
+      padded[i] = marginNorm + ((uv2![i] - minU) / spanU) * innerSpan;
+      padded[i + 1] = marginNorm + ((uv2![i + 1] - minV) / spanV) * innerSpan;
+    }
+    m.setVerticesData(VertexBuffer.UV2Kind, padded, false);
+    return true;
   }
 
   /** Step 1: Audits geometry, normals & separates interior bakeable rooms from exterior sunlit surfaces! */
@@ -185,32 +264,9 @@ export class GuidedBakingEngine {
 
     let packedCount = 0;
     for (const m of targets) {
-      let uv2 = m.getVerticesData(VertexBuffer.UV2Kind);
-      const uv1 = m.getVerticesData(VertexBuffer.UVKind);
-      if (!uv2 && uv1) {
-        uv2 = new Float32Array(uv1);
+      if (this.ensureMeshUv2(m, marginNorm, innerSpan)) {
+        packedCount++;
       }
-      if (!uv2 || uv2.length < 2) continue;
-
-      // Normalize UV2 cleanly into [marginNorm .. 1 - marginNorm] so lightmap edges NEVER bleed across seams!
-      let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-      for (let i = 0; i < uv2.length; i += 2) {
-        const u = uv2[i];
-        const v = uv2[i + 1];
-        if (u < minU) minU = u;
-        if (u > maxU) maxU = u;
-        if (v < minV) minV = v;
-        if (v > maxV) maxV = v;
-      }
-      const spanU = Math.max(0.0001, maxU - minU);
-      const spanV = Math.max(0.0001, maxV - minV);
-      const padded = new Float32Array(uv2.length);
-      for (let i = 0; i < uv2.length; i += 2) {
-        padded[i] = marginNorm + ((uv2[i] - minU) / spanU) * innerSpan;
-        padded[i + 1] = marginNorm + ((uv2[i + 1] - minV) / spanV) * innerSpan;
-      }
-      m.setVerticesData(VertexBuffer.UV2Kind, padded, false);
-      packedCount++;
     }
 
     this.steps[1].done = true;
@@ -311,6 +367,7 @@ export class GuidedBakingEngine {
         baseMat.maxSimultaneousLights = 5;
         baseMat.lightmapTexture = lm;
         baseMat.useLightmapAsShadowmap = true;
+        this.inPlaceLightmapMats.add(baseMat);
         continue;
       }
 
@@ -330,6 +387,31 @@ export class GuidedBakingEngine {
     return targets.length;
   }
 
+  /** Binds the active baked lightmap onto a single mesh (e.g. when applying a Super Duper Material AFTER baking!). */
+  public applyLightmapToSingleMesh(m: Mesh): void {
+    if (!this.isBaked || !this.bakedGiEnabled || m.isDisposed()) return;
+    if (!(m.material instanceof PBRMaterial)) return;
+    const baseMat = m.material;
+    if (baseMat.name.startsWith('SD_ProGlass') || baseMat.name.startsWith('SD_ProWater')) return;
+    if (m.metadata?.archType === 'groundPlane') return;
+
+    const marginNorm = Math.min(0.06, Math.max(0.004, this.settings.uv2MarginPx / this.settings.resolution));
+    this.ensureMeshUv2(m, marginNorm, 1.0 - marginNorm * 2.0);
+
+    const maps = this.ensureSharedLightmaps(false);
+    const archType = ((m.metadata?.archType as string) || 'wall').toLowerCase();
+    const role: 'floor' | 'wall' | 'ceiling' =
+      archType === 'floor' ? 'floor' : archType === 'ceiling' ? 'ceiling' : 'wall';
+    const lm = role === 'floor' ? maps.floor : role === 'ceiling' ? maps.ceiling : maps.wall;
+
+    if (baseMat.name.startsWith('SD_')) {
+      baseMat.maxSimultaneousLights = 5;
+      baseMat.lightmapTexture = lm;
+      baseMat.useLightmapAsShadowmap = true;
+      this.inPlaceLightmapMats.add(baseMat);
+    }
+  }
+
   /**
    * Step 4: Synthesizes clean, artifact-free Multi-Bounce GI + Soft Contact AO lightmaps
    * calibrated by the user's Baking Room settings (Resolution, Crease AO, Warmth, Sky Fill)!
@@ -340,7 +422,8 @@ export class GuidedBakingEngine {
     onProgress?: (pct: number, label: string) => void
   ): Promise<string> {
     if (!this.steps[0].done) this.step1VerifyGeometry(meshes, design);
-    if (!this.steps[1].done) this.step2PackUv2(meshes);
+    // Always re-pack UV2 on Step 4 so newly applied Super Duper / imported meshes ALWAYS get valid UV2!
+    this.step2PackUv2(meshes);
     if (!this.steps[2].done) this.step3CalibrateProbes(meshes);
 
     onProgress?.(
