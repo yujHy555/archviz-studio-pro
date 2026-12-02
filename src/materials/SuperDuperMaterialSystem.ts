@@ -1177,15 +1177,18 @@ export class SuperDuperMaterialSystem {
     inst.material.clearCoat.roughness = Math.max(0.01, g.roughness * 0.4);
     inst.glassPlugin.fakeReflectionStrength = g.fakeReflection;
     inst.glassPlugin.fresnelPower = g.fresnelPower;
-    inst.glassPlugin.baseOpacity = Math.max(g.baseOpacity, Math.min(0.62, g.fakeReflection * 0.24));
-    inst.glassPlugin.edgeOpacity = Math.min(0.96, g.baseOpacity + 0.62);
+    // Decouple Opacity completely from Canary Wharf Reflection so low-opacity glass can still have vivid reflections!
+    inst.glassPlugin.baseOpacity = g.baseOpacity;
+    inst.glassPlugin.edgeOpacity = Math.min(0.95, g.baseOpacity + Math.min(0.42, g.baseOpacity * 1.6 + 0.12));
     const tc = Color3.FromHexString(g.tint);
     inst.material.albedoColor = tc;
     inst.material.subSurface.tintColor = tc;
     inst.glassPlugin.edgeTint = tc.scale(0.55);
     inst.material.indexOfRefraction = g.ior;
     inst.material.roughness = g.roughness;
-    inst.material.alpha = Math.max(g.baseOpacity, Math.min(0.65, g.fakeReflection * 0.24));
+    inst.material.alpha = g.baseOpacity;
+    inst.material.useRadianceOverAlpha = true;
+    inst.material.useSpecularOverAlpha = true;
     if (inst.material.bumpTexture) {
       inst.material.bumpTexture.level = g.fakeRefraction * 0.065;
     }

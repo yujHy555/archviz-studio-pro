@@ -174,7 +174,7 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
               let fakeReflStr: f32 = uniforms.uUe5GlassEdgeTint.w * (0.42 + 0.58 * max(glassFresnel, schlick));
               let fakeContrib: vec3f = (fakeEnv * 0.82 + vec3f(0.92, 0.96, 1.0) * paneDiag + vec3f(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
 
-              let targetAlpha: f32 = mix(max(0.17, uniforms.uUe5GlassParams.x), uniforms.uUe5GlassParams.y, max(glassFresnel, schlick * 0.92));
+              let targetAlpha: f32 = mix(uniforms.uUe5GlassParams.x, uniforms.uUe5GlassParams.y, max(glassFresnel, schlick * 0.92));
 
               let knee: f32 = max(0.05, uniforms.uUe5GlassParams.w);
               let reflColor: vec3f = finalColor.rgb + fakeContrib;
@@ -183,8 +183,7 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
               // Subtle architectural #e8f4f2 blue-green float-glass edge attenuation!
               let edgeBoost: vec3f = uniforms.uUe5GlassEdgeTint.rgb * (0.45 + 0.75 * glassFresnel);
               let outRgb: vec3f = clampedRefl + edgeBoost * (0.38 * max(0.25, glassFresnel));
-              let specLuma: f32 = dot(clampedRefl, vec3f(0.2126, 0.7152, 0.0722));
-              let outA: f32 = clamp(max(targetAlpha, specLuma * (0.28 + 0.56 * glassFresnel)), 0.14, 0.88);
+              let outA: f32 = clamp(targetAlpha, 0.02, 0.96);
               finalColor = vec4f(outRgb, outA);
             }
           #endif
@@ -221,7 +220,7 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
             float fakeReflStr = uUe5GlassEdgeTint.w * (0.42 + 0.58 * max(glassFresnel, schlick));
             vec3 fakeContrib = (fakeEnv * 0.82 + vec3(0.92, 0.96, 1.0) * paneDiag + vec3(1.0, 0.97, 0.91) * sunGlint) * fakeReflStr;
 
-            float targetAlpha = mix(max(0.17, uUe5GlassParams.x), uUe5GlassParams.y, max(glassFresnel, schlick * 0.92));
+            float targetAlpha = mix(uUe5GlassParams.x, uUe5GlassParams.y, max(glassFresnel, schlick * 0.92));
 
             // Soft Filmic anti-bloom specular knee: prevents HDRI sky reflections from clipping into glowing white!
             float knee = max(0.05, uUe5GlassParams.w);
@@ -232,9 +231,8 @@ export class UE5ThinGlassPlugin extends MaterialPluginBase {
             vec3 edgeBoost = uUe5GlassEdgeTint.rgb * (0.45 + 0.75 * glassFresnel);
             finalColor.rgb = clampedRefl + edgeBoost * (0.38 * max(0.25, glassFresnel));
 
-            // Preserve crisp specular & sky reflections over clean architectural transparency
-            float specLuma = dot(clampedRefl, vec3(0.2126, 0.7152, 0.0722));
-            finalColor.a = clamp(max(targetAlpha, specLuma * (0.28 + 0.56 * glassFresnel)), 0.14, 0.88);
+            // Opacity is controlled strictly by Base Opacity + Fresnel (never inflated by reflection strength!)
+            finalColor.a = clamp(targetAlpha, 0.02, 0.96);
           }
         #endif
       `,
