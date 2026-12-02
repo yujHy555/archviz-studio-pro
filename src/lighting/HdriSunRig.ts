@@ -58,7 +58,9 @@ export class HdriSunRig {
   public hdriLibrary: HdriLibraryItem[] = [];
   public activeHdriId = 'jhb_partly_cloudy_2k';
   private hdriCache = new Map<string, HDRCubeTexture>();
+  private skyboxHdriCache = new Map<string, HDRCubeTexture>();
   private activeHdri: HDRCubeTexture | null = null;
+  private activeSkyHdri: HDRCubeTexture | null = null;
   private skyboxMesh: Mesh | null = null;
   public skyboxVisibleByUser = true;
   private activeCameras: Camera[] = [];
@@ -411,14 +413,24 @@ export class HdriSunRig {
 
     let tex = this.hdriCache.get(id);
     if (!tex) {
-      // Smooth Trilinear-filtered 1024px per cubemap face (crisp skies & ZERO blocky texel artifacts!)
+      // Prefiltered PMREM cubemap for physically-accurate GGX IBL lighting & reflections
       tex = new HDRCubeTexture(item.url, this.scene, 1024, false, true, false, true);
       tex.anisotropicFilteringLevel = 16;
       tex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
       this.hdriCache.set(id, tex);
     }
 
+    // Dedicated RAW un-blurred HDRI cubemap (noMipmap=true, prefilterOnLoad=false) for razor-sharp visual skybox clouds!
+    let skyTex = this.skyboxHdriCache.get(id);
+    if (!skyTex) {
+      skyTex = new HDRCubeTexture(item.url, this.scene, 1024, true, true, false, false);
+      skyTex.anisotropicFilteringLevel = 16;
+      skyTex.updateSamplingMode(Texture.BILINEAR_SAMPLINGMODE);
+      this.skyboxHdriCache.set(id, skyTex);
+    }
+
     this.activeHdri = tex;
+    this.activeSkyHdri = skyTex;
     this.scene.environmentTexture = tex;
     this.scene.environmentIntensity = this.skyExposure;
 
@@ -426,13 +438,18 @@ export class HdriSunRig {
       this.skyboxMesh.dispose();
       this.skyboxMesh = null;
     }
-    // Gentle 0.055 microSurface smoothing removes 2K HDRI cubemap pixelation/blockiness while keeping crisp sky detail!
-    this.skyboxMesh = this.scene.createDefaultSkybox(tex, true, 3600, 0.055, false);
+    // Zero-blur (0.0) visual skybox on raw un-prefiltered HDRI -> crisp, photographic architectural clouds!
+    this.skyboxMesh = this.scene.createDefaultSkybox(skyTex, true, 3600, 0.0, false);
     if (this.skyboxMesh) {
       this.skyboxMesh.isPickable = false;
       this.skyboxMesh.isVisible = this.skyboxVisibleByUser && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
       if (this.skyboxMesh.material) {
         this.skyboxMesh.material.disableDepthWrite = true;
+        const skyMat = this.skyboxMesh.material as PBRMaterial;
+        if (skyMat.imageProcessingConfiguration) {
+          skyMat.imageProcessingConfiguration.contrast = 1.18;
+          skyMat.imageProcessingConfiguration.exposure = 1.04;
+        }
       }
     }
 
@@ -1103,6 +1120,9 @@ export class HdriSunRig {
 
     if (this.activeHdri) {
       this.activeHdri.rotationY = azimRad - Math.PI * 0.5;
+    }
+    if (this.activeSkyHdri) {
+      this.activeSkyHdri.rotationY = azimRad - Math.PI * 0.5;
     }
 
     const kNorm = Math.max(0, Math.min(1, (this.colorTempK - 3200) / 3300));
