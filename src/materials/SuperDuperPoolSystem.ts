@@ -89,6 +89,7 @@ export class SuperDuperPoolSystem {
 
   public onCarveTerrain?: (cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY: number) => void;
   public onParamsChanged?: (pool: PlacedSuperDuperPool) => void;
+  public onDeletePool?: (pool: PlacedSuperDuperPool) => void;
 
   constructor(scene: Scene, matMgr: AssetMaterialManager) {
     this.scene = scene;
@@ -1199,6 +1200,60 @@ export class SuperDuperPoolSystem {
     addSlider('Ripple Speed', 0.1, 2.2, 0.05, p.rippleSpeed, (v) => `${v.toFixed(2)}×`, (v) => { p.rippleSpeed = v; });
     addSlider('Underwater Caustics', 0.0, 0.55, 0.02, p.causticIntensity, (v) => `${Math.round(v * 100)}%`, (v) => { p.causticIntensity = v; this.applyWaterParamsLive(pool); });
     addToggle('Night Aqua LEDs', p.nightLedsOn, (b) => { p.nightLedsOn = b; this.rebuildPoolGeometry(pool); });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'chip-btn';
+    delBtn.style.cssText = 'width:100%;margin-top:6px;background:rgba(220,38,38,0.22);border:1px solid rgba(248,113,113,0.55);color:#fca5a5;font-weight:700;';
+    delBtn.textContent = '🗑️ Delete Super Duper Pool';
+    delBtn.addEventListener('click', () => {
+      if (this.onDeletePool) this.onDeletePool(pool);
+      else this.deletePool(pool);
+    });
+    container.appendChild(delBtn);
+  }
+
+  /**
+   * Syncs ground excavation cutout & planar MirrorTexture plane whenever the pool is moved/dragged as a whole object!
+   */
+  public syncPoolPosition(pool: PlacedSuperDuperPool): void {
+    const p = pool.params;
+    this.cutFlatGroundVoid(pool.root.position.x, pool.root.position.z, p.widthM + 0.06, p.lengthM + 0.06, pool.root.position.y);
+    if (pool.waterMirrorTex) {
+      pool.waterMirrorTex.mirrorPlane = new Plane(0, -1, 0, pool.root.position.y - 0.075);
+      this.syncMirrorRenderList(pool);
+    }
+  }
+
+  /**
+   * Cleanly deletes a single Super Duper Pool and restores the flat lawn if no pools remain.
+   */
+  public deletePool(pool: PlacedSuperDuperPool): void {
+    this.closePie();
+    for (const m of pool.meshes) m.dispose();
+    for (const mat of pool.ownedMats) mat.dispose();
+    for (const tex of pool.ownedTex) tex.dispose();
+    if (pool.waterMat) pool.waterMat.dispose();
+    if (pool.waterMirrorTex) pool.waterMirrorTex.dispose();
+    if (pool.waterNormTex) pool.waterNormTex.dispose();
+    if (pool.waterDetailTex) pool.waterDetailTex.dispose();
+    if (pool.causticTex) pool.causticTex.dispose();
+    if (pool.ledLight) pool.ledLight.dispose();
+    pool.root.dispose();
+    this.pools = this.pools.filter((x) => x.id !== pool.id);
+
+    if (this.pools.length === 0) {
+      for (const s of this.groundVoidSlabs) s.dispose();
+      this.groundVoidSlabs = [];
+      if (this.hiddenOriginalLawn && !this.hiddenOriginalLawn.isDisposed()) {
+        this.hiddenOriginalLawn.isVisible = true;
+        this.hiddenOriginalLawn.isPickable = true;
+      }
+      this.hiddenOriginalLawn = null;
+    } else {
+      const last = this.pools[this.pools.length - 1];
+      this.syncPoolPosition(last);
+    }
   }
 
   public closePie(): void {

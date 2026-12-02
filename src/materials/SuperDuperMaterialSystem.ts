@@ -11,7 +11,7 @@ import {
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
-export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water';
+export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_concrete_2' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water';
 
 export interface SuperDuperMetalParams {
   finish: 'brushed_steel' | 'anodized_black' | 'champagne_brass' | 'arch_bronze' | 'mirror_chrome';
@@ -59,6 +59,7 @@ export interface SuperDuperConcreteParams {
   panelSize: number;       // 2..16
   seamContrast: number;    // 0..1
   pbrShowThrough: number;  // 0..1
+  bumpDepth?: number;      // 0..2.0 (for Concrete 2 real 2K normal map!)
   uvScale: number;         // 0.25..40
   roughness: number;       // 0.18..0.98
   tint: string;            // hex
@@ -112,6 +113,7 @@ export class SuperDuperMaterialSystem {
     this.scene = scene;
     this.preloadPbrImage('/assets/textures/garden_lawn_pbr/diffuse.jpg');
     this.preloadPbrImage('/assets/textures/arch_concrete/diffuse.jpg');
+    this.preloadPbrImage('/assets/textures/plastered_concrete_2/diffuse.jpg');
     this.preloadPbrImage('/assets/textures/natural_oak/diffuse.jpg');
   }
 
@@ -197,6 +199,47 @@ export class SuperDuperMaterialSystem {
             uvScale: 3.0,
             roughness: 0.68,
             tint: '#d6d4cf',
+          },
+        };
+        this.instances.set(mesh, inst);
+        void this.renderConcreteTexture(inst);
+      } else if (kind === 'arch_concrete_2') {
+        const dynTex = new DynamicTexture(`SD_Concrete2_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const pbrNorm = new Texture('/assets/textures/plastered_concrete_2/normal.jpg', this.scene);
+        pbrNorm.wrapU = Texture.WRAP_ADDRESSMODE;
+        pbrNorm.wrapV = Texture.WRAP_ADDRESSMODE;
+        pbrNorm.anisotropicFilteringLevel = 8;
+        pbrNorm.level = 0.85;
+        const pbrRough = new Texture('/assets/textures/plastered_concrete_2/roughness.jpg', this.scene);
+        pbrRough.wrapU = Texture.WRAP_ADDRESSMODE;
+        pbrRough.wrapV = Texture.WRAP_ADDRESSMODE;
+        pbrRough.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_Concrete2Mat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.bumpTexture = pbrNorm;
+        mat.metallicTexture = pbrRough;
+        mat.useRoughnessFromMetallicTextureGreen = true;
+        mat.useRoughnessFromMetallicTextureAlpha = false;
+        mat.metallic = 0.0;
+        mat.roughness = 0.78;
+        mat.environmentIntensity = 0.92;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          concrete: {
+            style: 'polished_trowel',
+            panelSize: 4,
+            seamContrast: 0.25,
+            pbrShowThrough: 0.92,
+            bumpDepth: 0.85,
+            uvScale: 2.5,
+            roughness: 0.78,
+            tint: '#e4e0d8',
           },
         };
         this.instances.set(mesh, inst);
@@ -378,7 +421,7 @@ export class SuperDuperMaterialSystem {
       if (kind === 'mown_grass' && inst.grass) {
         Object.assign(inst.grass, entry.params);
         void this.renderGrassTexture(inst);
-      } else if (kind === 'arch_concrete' && inst.concrete) {
+      } else if ((kind === 'arch_concrete' || kind === 'arch_concrete_2') && inst.concrete) {
         Object.assign(inst.concrete, entry.params);
         void this.renderConcreteTexture(inst);
       } else if (kind === 'pro_wood' && inst.wood) {
@@ -664,7 +707,10 @@ export class SuperDuperMaterialSystem {
     ctx.fillStyle = p.tint;
     ctx.fillRect(0, 0, S, S);
 
-    const pbrImg = await this.preloadPbrImage('/assets/textures/arch_concrete/diffuse.jpg');
+    const baseUrl = inst.kind === 'arch_concrete_2'
+      ? '/assets/textures/plastered_concrete_2/diffuse.jpg'
+      : '/assets/textures/arch_concrete/diffuse.jpg';
+    const pbrImg = await this.preloadPbrImage(baseUrl);
     if (pbrImg && p.pbrShowThrough > 0.01) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, p.pbrShowThrough));
@@ -726,6 +772,15 @@ export class SuperDuperMaterialSystem {
     inst.dynTex.uScale = p.uvScale;
     inst.dynTex.vScale = p.uvScale;
     inst.dynTex.update(true);
+    if (inst.material.bumpTexture instanceof Texture) {
+      inst.material.bumpTexture.uScale = p.uvScale;
+      inst.material.bumpTexture.vScale = p.uvScale;
+      if (typeof p.bumpDepth === 'number') inst.material.bumpTexture.level = p.bumpDepth;
+    }
+    if (inst.material.metallicTexture instanceof Texture) {
+      inst.material.metallicTexture.uScale = p.uvScale;
+      inst.material.metallicTexture.vScale = p.uvScale;
+    }
     inst.material.roughness = p.roughness;
     inst.material.albedoColor = Color3.FromHexString(p.tint);
   }
@@ -858,6 +913,8 @@ export class SuperDuperMaterialSystem {
         ? '🌿 MOWN GRASS'
         : activeInst.kind === 'arch_concrete'
         ? '🧱 PRO CONCRETE'
+        : activeInst.kind === 'arch_concrete_2'
+        ? '🧱 CONCRETE 2 (PLASTER 2K)'
         : activeInst.kind === 'pro_wood'
         ? '🪵 PRO WOOD'
         : activeInst.kind === 'pro_metal'
@@ -923,7 +980,7 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: g.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { g.uvScale = v; void this.renderGrassTexture(activeInst); } },
         { kind: 'color', label: 'Lush Tint', val: g.lushTint, onChange: (hex) => { g.lushTint = hex; void this.renderGrassTexture(activeInst); } }
       );
-    } else if (activeInst.kind === 'arch_concrete' && activeInst.concrete) {
+    } else if ((activeInst.kind === 'arch_concrete' || activeInst.kind === 'arch_concrete_2') && activeInst.concrete) {
       const c = activeInst.concrete;
       const styles: Array<SuperDuperConcreteParams['style']> = ['cast_panels', 'board_formed', 'polished_trowel', 'brutalist'];
       const greyPresets: Array<{ label: string; hex: string }> = [
@@ -1109,6 +1166,8 @@ export class SuperDuperMaterialSystem {
         ? '🌿 SUPER DUPER MOWN GRASS'
         : activeInst.kind === 'arch_concrete'
         ? '🧱 SUPER DUPER CONCRETE'
+        : activeInst.kind === 'arch_concrete_2'
+        ? '🧱 SUPER DUPER CONCRETE 2 (2K)'
         : activeInst.kind === 'pro_wood'
         ? '🪵 SUPER DUPER PRO WOOD'
         : activeInst.kind === 'pro_metal'
@@ -1215,7 +1274,7 @@ export class SuperDuperMaterialSystem {
       addSlider('UV Scale', 0.25, 40, 0.25, g.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { g.uvScale = v; void this.renderGrassTexture(activeInst); });
       addSlider('Roughness', 0.55, 1.0, 0.02, g.roughness, (v) => v.toFixed(2), (v) => { g.roughness = v; void this.renderGrassTexture(activeInst); });
       addColor('Lush Grass Tint', g.lushTint, (hex) => { g.lushTint = hex; void this.renderGrassTexture(activeInst); });
-    } else if (activeInst.kind === 'arch_concrete' && activeInst.concrete) {
+    } else if ((activeInst.kind === 'arch_concrete' || activeInst.kind === 'arch_concrete_2') && activeInst.concrete) {
       const c = activeInst.concrete;
       addSelect(
         'Concrete Style',
@@ -1242,6 +1301,9 @@ export class SuperDuperMaterialSystem {
       addSlider('Panel Size', 2, 16, 1, c.panelSize, (v) => `${v}×`, (v) => { c.panelSize = v; void this.renderConcreteTexture(activeInst); });
       addSlider('Seam Contrast', 0, 1, 0.05, c.seamContrast, (v) => `${Math.round(v * 100)}%`, (v) => { c.seamContrast = v; void this.renderConcreteTexture(activeInst); });
       addSlider('Real 2K PBR Show', 0, 1, 0.05, c.pbrShowThrough, (v) => `${Math.round(v * 100)}%`, (v) => { c.pbrShowThrough = v; void this.renderConcreteTexture(activeInst); });
+      if (activeInst.kind === 'arch_concrete_2') {
+        addSlider('2K Normal / Bump', 0, 2.0, 0.05, c.bumpDepth ?? 0.85, (v) => v.toFixed(2), (v) => { c.bumpDepth = v; void this.renderConcreteTexture(activeInst); });
+      }
       addSlider('UV Scale', 0.25, 40, 0.25, c.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { c.uvScale = v; void this.renderConcreteTexture(activeInst); });
       addSlider('Roughness', 0.15, 0.98, 0.03, c.roughness, (v) => v.toFixed(2), (v) => { c.roughness = v; void this.renderConcreteTexture(activeInst); });
       addColor('Custom Concrete Tint', c.tint, (hex) => { c.tint = hex; void this.renderConcreteTexture(activeInst); });

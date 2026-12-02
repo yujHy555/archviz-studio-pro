@@ -239,6 +239,8 @@ class ArchvizStudioProApp {
   private treeWindTime = 0;
   private pointerDownPos: { x: number; y: number } | null = null;
   private customPanning = false;
+  private customPanMoved = false;
+  private customPanStart = { x: 0, y: 0 };
   private lastPanPos = { x: 0, y: 0 };
 
   private gizmoMode: GizmoMode = 'select';
@@ -762,12 +764,18 @@ class ArchvizStudioProApp {
       if (e.button === 1 || (e.button === 0 && e.shiftKey && !this.surfacePlacer.isPlacing())) {
         e.preventDefault();
         this.customPanning = true;
+        this.customPanMoved = false;
+        this.customPanStart = { x: e.clientX, y: e.clientY };
         this.lastPanPos = { x: e.clientX, y: e.clientY };
         this.canvas.setPointerCapture(e.pointerId);
       }
     });
     this.canvas.addEventListener('pointermove', (e) => {
       if (!this.customPanning || this.scene.activeCamera !== this.orbitCam) return;
+      if (!this.customPanMoved && Math.hypot(e.clientX - this.customPanStart.x, e.clientY - this.customPanStart.y) < 6) {
+        return;
+      }
+      this.customPanMoved = true;
       const dx = e.clientX - this.lastPanPos.x;
       const dy = e.clientY - this.lastPanPos.y;
       this.lastPanPos = { x: e.clientX, y: e.clientY };
@@ -3374,6 +3382,8 @@ class ArchvizStudioProApp {
             }
           }
         }
+        const draggedPool = this.superDuperPools?.getPoolByMesh(n);
+        if (draggedPool) this.superDuperPools.syncPoolPosition(draggedPool);
         lastPos = n.position.clone();
       });
       posG.onDragEndObservable.add(() => {
@@ -3402,6 +3412,8 @@ class ArchvizStudioProApp {
               }
             }
           }
+          const finalPool = this.superDuperPools?.getPoolByMesh(n);
+          if (finalPool) this.superDuperPools.syncPoolPosition(finalPool);
         }
         if (this.selectedFurniture) {
           const p = this.selectedFurniture.root.position;
@@ -4796,7 +4808,10 @@ class ArchvizStudioProApp {
       const dy = info.event.clientY - this.pointerDownPos.y;
       this.pointerDownPos = null;
       const clickTol = this.surfacePlacer.isPlacing() ? 14 : 6;
-      if (Math.hypot(dx, dy) > clickTol || this.customPanning) return;
+      if (Math.hypot(dx, dy) > clickTol || this.customPanMoved) {
+        this.customPanMoved = false;
+        return;
+      }
 
       // Commit interactive surface placement on clean left-click!
       if (this.surfacePlacer.isPlacing()) {
@@ -4922,11 +4937,31 @@ class ArchvizStudioProApp {
       }
 
       const isShift = Boolean(info.event.shiftKey);
+      const hitPool = this.superDuperPools?.getPoolByMesh(pick.pickedMesh) || null;
+
+      if (hitPool) {
+        if (isShift) {
+          this.toggleMultiSelectNode(hitPool.root);
+          return;
+        }
+        this.multiSelectedNodes = [hitPool.root];
+        this.selectedFurniture = null;
+        this.selectedIesLight = null;
+        this.selectedNode = hitPool.root;
+        this.refreshMultiSelectHighlights();
+        if (this.gizmoMode === 'select') this.setGizmoMode('move');
+        else this.gizmoMgr.attachToNode(hitPool.root);
+        this.updateSelectionBar();
+        this.syncSelectedInspectors();
+        return;
+      }
 
       if (furnUid) {
         const item = this.matMgr.placedModels.find((f) => f.uid === furnUid) || null;
         if (item && isShift) {
-          this.toggleMultiSelectNode(item.root);
+          // If the user Shift+Clicks a sub-component of the already-selected object, select the sub-mesh component!
+          const pickSubComponent = this.selectedNode === item.root || this.multiSelectedNodes.includes(item.root);
+          this.toggleMultiSelectNode(pickSubComponent ? pick.pickedMesh : item.root);
           return;
         }
         this.multiSelectedNodes = [];
@@ -4951,8 +4986,7 @@ class ArchvizStudioProApp {
       ) {
         this.clearSelection();
       } else if (isShift) {
-        const hitPool = this.superDuperPools?.getPoolByMesh(pick.pickedMesh);
-        this.toggleMultiSelectNode(hitPool ? hitPool.root : pick.pickedMesh);
+        this.toggleMultiSelectNode(pick.pickedMesh);
       } else {
         this.multiSelectedNodes = [];
         this.selectArchMesh(pick.pickedMesh);
@@ -5581,6 +5615,7 @@ class ArchvizStudioProApp {
     };
     document.getElementById('btnSdGrass')?.addEventListener('click', () => applySuperDuperToSelected('mown_grass'));
     document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
+    document.getElementById('btnSdConcrete2')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete_2'));
     document.getElementById('btnSdWood')?.addEventListener('click', () => applySuperDuperToSelected('pro_wood'));
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
     document.getElementById('btnSdMetal')?.addEventListener('click', () => applySuperDuperToSelected('pro_metal'));
@@ -5772,6 +5807,11 @@ class ArchvizStudioProApp {
         const nameEl = document.getElementById('inspObjName');
         if (nameEl) nameEl.textContent = `Super Duper Pool (${pool.params.widthM.toFixed(1)}m × ${pool.params.lengthM.toFixed(1)}m)`;
       }
+    };
+    this.superDuperPools.onDeletePool = (pool) => {
+      this.superDuperPools.deletePool(pool);
+      this.clearSelection();
+      this.toast('🗑️ Deleted Super Duper Pool');
     };
 
     btnPoolTop?.addEventListener('click', () => {
@@ -6511,6 +6551,13 @@ class ArchvizStudioProApp {
   }
 
   private deleteSelected(): void {
+    const selectedPool = this.superDuperPools?.getPoolByMesh(this.selectedNode as AbstractMesh | TransformNode | null);
+    if (selectedPool) {
+      this.superDuperPools.deletePool(selectedPool);
+      this.clearSelection();
+      this.toast('🗑️ Deleted Super Duper Pool');
+      return;
+    }
     if (this.selectedFurniture) {
       const label = this.selectedFurniture.name;
       for (const m of this.selectedFurniture.meshes) m.dispose();
@@ -7333,7 +7380,8 @@ class ArchvizStudioProApp {
     });
 
     const bindRange = (id: string, valId: string, fmt: (v: number) => string, apply: (v: number) => void) => {
-      const el = document.getElementById(id) as HTMLInputElement;
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (!el) return;
       const vEl = document.getElementById(valId);
       el.addEventListener('input', () => {
         const v = parseFloat(el.value);

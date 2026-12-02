@@ -50,7 +50,7 @@ export class DynamicSkyCloudsSystem {
     );
     this.dome.isPickable = false;
     this.dome.infiniteDistance = true;
-    this.dome.ignoreCameraMaxZ = false;
+    this.dome.ignoreCameraMaxZ = true;
     this.dome.applyFog = false;
     this.dome.alwaysSelectAsActiveMesh = true;
     this.dome.alphaIndex = -1000;
@@ -249,8 +249,8 @@ export class DynamicSkyCloudsSystem {
             float discMask = smoothstep(1.04, 0.90, mDist);
             float limb = sqrt(max(0.0, 1.0 - min(1.0, mDist * mDist)));
             vec2 lUv = mLocal * 2.4 + vec2(1.7, 2.3);
-            float maria = fbm(lUv * 1.45);
-            float craters = fbm(lUv * 4.8);
+            float maria = fbm3(lUv * 1.45);
+            float craters = fbm3(lUv * 4.8);
             float lunarDetail = 0.72 + 0.28 * smoothstep(0.32, 0.72, maria) - 0.14 * (1.0 - craters);
             // Soft limb darkening & warm silver-ivory moonlit color
             vec3 moonCol = vec3(0.96, 0.95, 0.90) * lunarDetail * (0.68 + 0.32 * limb) * 1.55;

@@ -1145,8 +1145,10 @@ export class HdriSunRig {
    */
   public setHdriSkyboxVisible(visible: boolean): void {
     this.skyboxVisibleByUser = visible;
+    const show = visible && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
     if (this.skyboxMesh) {
-      this.skyboxMesh.isVisible = visible && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
+      this.skyboxMesh.isVisible = show;
+      this.skyboxMesh.setEnabled(show);
     }
   }
 
