@@ -23,8 +23,18 @@ export interface SuperDuperPoolParams {
   depthM: number;           // 1.0..2.8
   copingWidthM: number;     // 0.35..1.4
   copingMatId: string;
-  basinStyle: 'deep_sapphire' | 'teal_mosaic' | 'resort_slate' | 'turquoise_sand';
-  waterClarity: number;     // 0.25..0.85
+  basinStyle:
+    | 'deep_sapphire'
+    | 'teal_mosaic'
+    | 'resort_slate'
+    | 'turquoise_sand'
+    | 'simple_large_tile_blue'
+    | 'simple_large_tile_grey'
+    | 'plain_white'
+    | 'plain_black';
+  waterOpacity: number;     // 0.10..0.98 (direct water alpha opacity!)
+  waterClarity: number;     // 0.25..0.85 (legacy alias kept in sync)
+  basinBumpDepth: number;   // 0.0..1.5 (bump/normal depth on basin & waterline tiles)
   rippleSpeed: number;      // 0.2..2.2
   rippleStrength: number;   // 0.02..0.45
   rippleScale: number;      // 5..22 (meters — large non-repeating macro swell)
@@ -49,6 +59,7 @@ export interface PlacedSuperDuperPool {
   causticTex: DynamicTexture | null;
   basinMat: PBRMaterial | null;
   floorMat: PBRMaterial | null;
+  waterlineMat: PBRMaterial | null;
   ledLight: PointLight | null;
   groundY: number;
 }
@@ -91,14 +102,20 @@ export class SuperDuperPoolSystem {
     root.metadata = { isSuperDuperPool: true, poolId: id, label: 'Super Duper Parametric Pool' };
 
     const rawStyle = (partial?.basinStyle as string | undefined) || 'deep_sapphire';
+    const validStyles: SuperDuperPoolParams['basinStyle'][] = [
+      'deep_sapphire', 'teal_mosaic', 'resort_slate', 'turquoise_sand',
+      'simple_large_tile_blue', 'simple_large_tile_grey', 'plain_white', 'plain_black',
+    ];
     const basinStyle: SuperDuperPoolParams['basinStyle'] =
       rawStyle === 'cobalt_med'
         ? 'deep_sapphire'
-        : rawStyle === 'teal_mosaic' || rawStyle === 'resort_slate' || rawStyle === 'turquoise_sand'
-        ? rawStyle
+        : validStyles.includes(rawStyle as SuperDuperPoolParams['basinStyle'])
+        ? (rawStyle as SuperDuperPoolParams['basinStyle'])
         : 'deep_sapphire';
 
     const defaultTint = this.getBasinPalette(basinStyle).waterTint;
+    const initClarity = partial?.waterClarity ?? 0.62;
+    const initOpacity = partial?.waterOpacity ?? Math.max(0.10, Math.min(0.98, 0.94 - initClarity * 0.64));
     const params: SuperDuperPoolParams = {
       widthM: partial?.widthM ?? 5.5,
       lengthM: partial?.lengthM ?? 11.0,
@@ -106,7 +123,9 @@ export class SuperDuperPoolSystem {
       copingWidthM: partial?.copingWidthM ?? 0.75,
       copingMatId: partial?.copingMatId ?? 'honed_limestone_pro',
       basinStyle,
-      waterClarity: partial?.waterClarity ?? 0.62,
+      waterOpacity: initOpacity,
+      waterClarity: initClarity,
+      basinBumpDepth: partial?.basinBumpDepth ?? 0.45,
       rippleSpeed: partial?.rippleSpeed ?? 0.85,
       rippleStrength: partial?.rippleStrength ?? 0.15,
       rippleScale: partial?.rippleScale ?? 11.5,
@@ -131,6 +150,7 @@ export class SuperDuperPoolSystem {
       causticTex: null,
       basinMat: null,
       floorMat: null,
+      waterlineMat: null,
       ledLight: null,
       groundY: pos.y,
     };
@@ -484,46 +504,69 @@ export class SuperDuperPoolSystem {
     groutHex: string,
     roughness: number,
     causticTex?: DynamicTexture | null,
-    depthDarken = 1.0
+    depthDarken = 1.0,
+    grid = 16,
+    isPlain = false
   ): PBRMaterial {
     const S = 512;
-    const grid = 16;
-    const cell = S / grid;
-
     const diff = new DynamicTexture(`${pool.id}_${name}_Diff`, { width: S, height: S }, this.scene, true);
     const dctx = diff.getContext() as unknown as CanvasRenderingContext2D;
     const norm = new DynamicTexture(`${pool.id}_${name}_Norm`, { width: S, height: S }, this.scene, true);
     const nctx = norm.getContext() as unknown as CanvasRenderingContext2D;
 
-    dctx.fillStyle = groutHex;
-    dctx.fillRect(0, 0, S, S);
-    nctx.fillStyle = 'rgb(128,128,255)';
-    nctx.fillRect(0, 0, S, S);
+    if (isPlain) {
+      // Smooth architectural marbelite / plaster finish (Plain White or Plain Black) with subtle trowel micro-texture!
+      const base = palette[0];
+      const br = Math.max(0, Math.min(255, Math.round(base[0] * depthDarken)));
+      const bg = Math.max(0, Math.min(255, Math.round(base[1] * depthDarken)));
+      const bb = Math.max(0, Math.min(255, Math.round(base[2] * depthDarken)));
+      dctx.fillStyle = `rgb(${br},${bg},${bb})`;
+      dctx.fillRect(0, 0, S, S);
+      nctx.fillStyle = 'rgb(128,128,255)';
+      nctx.fillRect(0, 0, S, S);
+      for (let i = 0; i < 160; i++) {
+        const px = ((Math.sin(i * 91.3) * 43758.5) % 1 + 1) % 1 * S;
+        const py = ((Math.sin(i * 157.7) * 43758.5) % 1 + 1) % 1 * S;
+        const rad = 18 + (i % 5) * 14;
+        const delta = i % 2 === 0 ? 5 : -5;
+        dctx.fillStyle = `rgba(${Math.max(0, Math.min(255, br + delta))},${Math.max(0, Math.min(255, bg + delta))},${Math.max(0, Math.min(255, bb + delta))},0.16)`;
+        dctx.beginPath();
+        dctx.arc(px, py, rad, 0, Math.PI * 2);
+        dctx.fill();
+      }
+    } else {
+      const cell = S / grid;
+      const groutPx = grid <= 4 ? 3 : 2;
+      dctx.fillStyle = groutHex;
+      dctx.fillRect(0, 0, S, S);
+      nctx.fillStyle = 'rgb(128,128,255)';
+      nctx.fillRect(0, 0, S, S);
 
-    for (let gy = 0; gy < grid; gy++) {
-      for (let gx = 0; gx < grid; gx++) {
-        const hash = Math.abs(Math.sin(gx * 41.3 + gy * 97.7) * 43758.5453);
-        const col = palette[Math.floor(hash * palette.length) % palette.length];
-        const jitter = ((hash * 17) % 1 - 0.5) * 14;
-        const r = Math.max(0, Math.min(255, Math.round((col[0] + jitter) * depthDarken)));
-        const g = Math.max(0, Math.min(255, Math.round((col[1] + jitter) * depthDarken)));
-        const b = Math.max(0, Math.min(255, Math.round((col[2] + jitter) * depthDarken)));
-        const x0 = Math.round(gx * cell);
-        const y0 = Math.round(gy * cell);
+      for (let gy = 0; gy < grid; gy++) {
+        for (let gx = 0; gx < grid; gx++) {
+          const hash = Math.abs(Math.sin(gx * 41.3 + gy * 97.7) * 43758.5453);
+          const col = palette[Math.floor(hash * palette.length) % palette.length];
+          const jitter = ((hash * 17) % 1 - 0.5) * (grid <= 4 ? 7 : 14);
+          const r = Math.max(0, Math.min(255, Math.round((col[0] + jitter) * depthDarken)));
+          const g = Math.max(0, Math.min(255, Math.round((col[1] + jitter) * depthDarken)));
+          const b = Math.max(0, Math.min(255, Math.round((col[2] + jitter) * depthDarken)));
+          const x0 = Math.round(gx * cell);
+          const y0 = Math.round(gy * cell);
 
-        dctx.fillStyle = `rgb(${r},${g},${b})`;
-        dctx.fillRect(x0 + 2, y0 + 2, cell - 4, cell - 4);
-        dctx.fillStyle = 'rgba(255,255,255,0.08)';
-        dctx.fillRect(x0 + 3, y0 + 3, cell - 6, 3);
+          dctx.fillStyle = `rgb(${r},${g},${b})`;
+          dctx.fillRect(x0 + groutPx, y0 + groutPx, cell - groutPx * 2, cell - groutPx * 2);
+          dctx.fillStyle = 'rgba(255,255,255,0.07)';
+          dctx.fillRect(x0 + groutPx + 1, y0 + groutPx + 1, cell - groutPx * 2 - 2, 3);
 
-        nctx.fillStyle = 'rgb(128, 76, 235)';
-        nctx.fillRect(x0, y0, cell, 2);
-        nctx.fillStyle = 'rgb(128, 180, 235)';
-        nctx.fillRect(x0, y0 + cell - 2, cell, 2);
-        nctx.fillStyle = 'rgb(76, 128, 235)';
-        nctx.fillRect(x0, y0, 2, cell);
-        nctx.fillStyle = 'rgb(180, 128, 235)';
-        nctx.fillRect(x0 + cell - 2, y0, 2, cell);
+          nctx.fillStyle = 'rgb(128, 76, 235)';
+          nctx.fillRect(x0, y0, cell, groutPx);
+          nctx.fillStyle = 'rgb(128, 180, 235)';
+          nctx.fillRect(x0, y0 + cell - groutPx, cell, groutPx);
+          nctx.fillStyle = 'rgb(76, 128, 235)';
+          nctx.fillRect(x0, y0, groutPx, cell);
+          nctx.fillStyle = 'rgb(180, 128, 235)';
+          nctx.fillRect(x0 + cell - groutPx, y0, groutPx, cell);
+        }
       }
     }
 
@@ -534,7 +577,7 @@ export class SuperDuperPoolSystem {
 
     norm.wrapU = Texture.WRAP_ADDRESSMODE;
     norm.wrapV = Texture.WRAP_ADDRESSMODE;
-    norm.level = 0.42;
+    norm.level = pool.params.basinBumpDepth;
     norm.anisotropicFilteringLevel = 8;
     norm.update(true);
 
@@ -542,9 +585,9 @@ export class SuperDuperPoolSystem {
     mat.albedoTexture = diff;
     mat.bumpTexture = norm;
     mat.roughness = roughness;
-    mat.metallic = 0.05;
+    mat.metallic = 0.04;
     mat.clearCoat.isEnabled = true;
-    mat.clearCoat.intensity = 0.45;
+    mat.clearCoat.intensity = isPlain ? 0.25 : 0.45;
     mat.clearCoat.roughness = 0.14;
     if (causticTex) {
       mat.emissiveTexture = causticTex;
@@ -584,8 +627,47 @@ export class SuperDuperPoolSystem {
     tiles: [number, number, number][];
     grout: string;
     waterTint: string;
+    grid: number;
+    tileSizeM: number;
+    isPlain: boolean;
   } {
     switch (style) {
+      case 'simple_large_tile_blue':
+        return {
+          tiles: [[24, 108, 146], [28, 114, 152], [20, 102, 140]],
+          grout: '#155878',
+          waterTint: '#0b7094',
+          grid: 4,
+          tileSizeM: 1.2,
+          isPlain: false,
+        };
+      case 'simple_large_tile_grey':
+        return {
+          tiles: [[116, 126, 134], [122, 132, 140], [110, 120, 128]],
+          grout: '#525b64',
+          waterTint: '#146e82',
+          grid: 4,
+          tileSizeM: 1.2,
+          isPlain: false,
+        };
+      case 'plain_white':
+        return {
+          tiles: [[236, 242, 246]],
+          grout: '#dce4ea',
+          waterTint: '#1cb4cc',
+          grid: 1,
+          tileSizeM: 2.0,
+          isPlain: true,
+        };
+      case 'plain_black':
+        return {
+          tiles: [[22, 28, 34]],
+          grout: '#101418',
+          waterTint: '#072c3d',
+          grid: 1,
+          tileSizeM: 2.0,
+          isPlain: true,
+        };
       case 'teal_mosaic':
         return {
           tiles: [
@@ -596,6 +678,9 @@ export class SuperDuperPoolSystem {
           ],
           grout: '#0d4e5e',
           waterTint: '#0b7a94',
+          grid: 16,
+          tileSizeM: 0.72,
+          isPlain: false,
         };
       case 'resort_slate':
         return {
@@ -607,6 +692,9 @@ export class SuperDuperPoolSystem {
           ],
           grout: '#182630',
           waterTint: '#094558',
+          grid: 16,
+          tileSizeM: 0.72,
+          isPlain: false,
         };
       case 'turquoise_sand':
         return {
@@ -618,6 +706,9 @@ export class SuperDuperPoolSystem {
           ],
           grout: '#1c7880',
           waterTint: '#1196a8',
+          grid: 16,
+          tileSizeM: 0.72,
+          isPlain: false,
         };
       case 'deep_sapphire':
       default:
@@ -630,18 +721,21 @@ export class SuperDuperPoolSystem {
           ],
           grout: '#0b3248',
           waterTint: '#074e6c',
+          grid: 16,
+          tileSizeM: 0.72,
+          isPlain: false,
         };
     }
   }
 
   /**
-   * Live-updates water optical parameters without rebuilding geometry (60 FPS smooth sliders!)
+   * Live-updates water optical & basin bump parameters without rebuilding geometry (60 FPS smooth sliders!)
    */
   public applyWaterParamsLive(pool: PlacedSuperDuperPool): void {
     const p = pool.params;
     if (pool.waterMat) {
       pool.waterMat.albedoColor = Color3.FromHexString(p.waterTintHex);
-      pool.waterMat.alpha = Math.max(0.26, Math.min(0.84, 0.94 - p.waterClarity * 0.64));
+      pool.waterMat.alpha = Math.max(0.10, Math.min(0.98, p.waterOpacity));
       pool.waterMat.detailMap.bumpLevel = p.rippleStrength * 0.62;
       pool.waterMat.environmentIntensity = 1.15 + p.reflectionStrength * 0.9;
     }
@@ -665,9 +759,14 @@ export class SuperDuperPoolSystem {
     }
     if (pool.basinMat) {
       pool.basinMat.emissiveIntensity = p.causticIntensity;
+      if (pool.basinMat.bumpTexture) pool.basinMat.bumpTexture.level = p.basinBumpDepth;
     }
     if (pool.floorMat) {
       pool.floorMat.emissiveIntensity = p.causticIntensity * 0.85;
+      if (pool.floorMat.bumpTexture) pool.floorMat.bumpTexture.level = p.basinBumpDepth;
+    }
+    if (pool.waterlineMat?.bumpTexture) {
+      pool.waterlineMat.bumpTexture.level = p.basinBumpDepth;
     }
   }
 
@@ -681,6 +780,7 @@ export class SuperDuperPoolSystem {
     pool.waterMesh = null;
     pool.basinMat = null;
     pool.floorMat = null;
+    pool.waterlineMat = null;
     if (pool.waterMat) { pool.waterMat.dispose(); pool.waterMat = null; }
     if (pool.waterMirrorTex) { pool.waterMirrorTex.dispose(); pool.waterMirrorTex = null; }
     if (pool.waterNormTex) { pool.waterNormTex.dispose(); pool.waterNormTex = null; }
@@ -703,9 +803,9 @@ export class SuperDuperPoolSystem {
     const causticTex = this.createSeamlessCausticsMap(`${pool.id}_Caustics`);
     pool.causticTex = causticTex;
 
-    const basinMat = this.buildMosaicMaterial(pool, 'BasinMosaic', palette.tiles, palette.grout, 0.22, causticTex, 1.0);
+    const basinMat = this.buildMosaicMaterial(pool, 'BasinMosaic', palette.tiles, palette.grout, palette.isPlain ? 0.34 : 0.22, causticTex, 1.0, palette.grid, palette.isPlain);
     // Beer-Lambert depth absorption: deep floor is naturally richer & darker than sunlit shallow steps!
-    const floorMat = this.buildMosaicMaterial(pool, 'FloorMosaic', palette.tiles, palette.grout, 0.24, causticTex, 0.74);
+    const floorMat = this.buildMosaicMaterial(pool, 'FloorMosaic', palette.tiles, palette.grout, palette.isPlain ? 0.36 : 0.24, causticTex, 0.78, palette.grid, palette.isPlain);
     pool.basinMat = basinMat;
     pool.floorMat = floorMat;
 
@@ -720,8 +820,12 @@ export class SuperDuperPoolSystem {
       ],
       '#101920',
       0.16,
-      null
+      null,
+      1.0,
+      16,
+      false
     );
+    pool.waterlineMat = waterlineMat;
     const nosingMat = new PBRMaterial(`${pool.id}_StepNosing`, this.scene);
     nosingMat.albedoColor = Color3.FromHexString('#172530');
     nosingMat.roughness = 0.28;
@@ -775,7 +879,7 @@ export class SuperDuperPoolSystem {
     const wallBotY = -D + 0.002;
     const wallH = wallTopY - wallBotY;
     const wallY = (wallTopY + wallBotY) * 0.5;
-    const mosaicTileM = 0.72;
+    const mosaicTileM = palette.tileSizeM;
 
     addBox(`${pool.id}_WallN`, W + wallT * 2, wallH, wallT, 0, wallY, L * 0.5 + wallT * 0.5, basinMat, mosaicTileM);
     addBox(`${pool.id}_WallS`, W + wallT * 2, wallH, wallT, 0, wallY, -L * 0.5 - wallT * 0.5, basinMat, mosaicTileM);
@@ -860,7 +964,7 @@ export class SuperDuperPoolSystem {
     waterMat.metallic = 0.04;
     waterMat.roughness = 0.018;
     waterMat.indexOfRefraction = 1.333;
-    waterMat.alpha = Math.max(0.26, Math.min(0.84, 0.94 - p.waterClarity * 0.64));
+    waterMat.alpha = Math.max(0.10, Math.min(0.98, p.waterOpacity));
     waterMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     waterMat.useRadianceOverAlpha = true;
     waterMat.useSpecularOverAlpha = true;
@@ -1060,12 +1164,16 @@ export class SuperDuperPoolSystem {
       (v) => { p.copingMatId = v; this.rebuildPoolGeometry(pool); this.onParamsChanged?.(pool); }
     );
     addSelect(
-      'Basin Mosaic',
+      'Basin Surface',
       [
-        { id: 'deep_sapphire', label: 'Deep Sapphire' },
-        { id: 'teal_mosaic', label: 'Teal Mosaic' },
-        { id: 'resort_slate', label: 'Resort Slate' },
-        { id: 'turquoise_sand', label: 'Turquoise Sand' },
+        { id: 'deep_sapphire', label: 'Deep Sapphire Mosaic' },
+        { id: 'teal_mosaic', label: 'Teal Glass Mosaic' },
+        { id: 'resort_slate', label: 'Resort Slate Mosaic' },
+        { id: 'turquoise_sand', label: 'Turquoise Sand Mosaic' },
+        { id: 'simple_large_tile_blue', label: 'Simple Large Tile (Blue)' },
+        { id: 'simple_large_tile_grey', label: 'Simple Large Tile (Grey)' },
+        { id: 'plain_white', label: 'Plain White Marbelite' },
+        { id: 'plain_black', label: 'Plain Black Obsidian' },
       ],
       p.basinStyle,
       (v) => {
@@ -1083,9 +1191,10 @@ export class SuperDuperPoolSystem {
     addSlider('Coping Width', 0.35, 1.4, 0.05, p.copingWidthM, (v) => `${v.toFixed(2)}m`, (v) => { p.copingWidthM = v; this.rebuildPoolGeometry(pool); });
 
     addColor('Water Optical Tint', p.waterTintHex, (hex) => { p.waterTintHex = hex; this.applyWaterParamsLive(pool); });
-    addSlider('Water Clarity', 0.25, 0.85, 0.02, p.waterClarity, (v) => `${Math.round(v * 100)}%`, (v) => { p.waterClarity = v; this.applyWaterParamsLive(pool); });
+    addSlider('Water Opacity', 0.10, 0.98, 0.02, p.waterOpacity, (v) => `${Math.round(v * 100)}%`, (v) => { p.waterOpacity = v; this.applyWaterParamsLive(pool); });
+    addSlider('Basin Bump / Normal', 0.0, 1.5, 0.05, p.basinBumpDepth, (v) => v.toFixed(2), (v) => { p.basinBumpDepth = v; this.applyWaterParamsLive(pool); });
     addSlider('Planar Reflection', 0.15, 1.5, 0.05, p.reflectionStrength, (v) => `${Math.round(v * 100)}%`, (v) => { p.reflectionStrength = v; this.applyWaterParamsLive(pool); });
-    addSlider('Ripple Height', 0.02, 0.45, 0.01, p.rippleStrength, (v) => v.toFixed(2), (v) => { p.rippleStrength = v; this.applyWaterParamsLive(pool); });
+    addSlider('Ripple Bump / Height', 0.02, 0.45, 0.01, p.rippleStrength, (v) => v.toFixed(2), (v) => { p.rippleStrength = v; this.applyWaterParamsLive(pool); });
     addSlider('Wave Scale (Zero Tile)', 5, 22, 0.5, p.rippleScale, (v) => `${v.toFixed(1)}m`, (v) => { p.rippleScale = v; this.applyWaterParamsLive(pool); });
     addSlider('Ripple Speed', 0.1, 2.2, 0.05, p.rippleSpeed, (v) => `${v.toFixed(2)}×`, (v) => { p.rippleSpeed = v; });
     addSlider('Underwater Caustics', 0.0, 0.55, 0.02, p.causticIntensity, (v) => `${Math.round(v * 100)}%`, (v) => { p.causticIntensity = v; this.applyWaterParamsLive(pool); });
@@ -1150,6 +1259,10 @@ export class SuperDuperPoolSystem {
       { id: 'teal_mosaic', label: 'TEAL MOSAIC' },
       { id: 'resort_slate', label: 'RESORT SLATE' },
       { id: 'turquoise_sand', label: 'TURQUOISE SAND' },
+      { id: 'simple_large_tile_blue', label: 'LARGE TILE BLUE' },
+      { id: 'simple_large_tile_grey', label: 'LARGE TILE GREY' },
+      { id: 'plain_white', label: 'PLAIN WHITE' },
+      { id: 'plain_black', label: 'PLAIN BLACK' },
     ];
 
     type Pod =
@@ -1176,7 +1289,7 @@ export class SuperDuperPoolSystem {
       },
       {
         kind: 'cycle',
-        label: 'Basin Mosaic',
+        label: 'Basin Surface',
         val: curBasin.label,
         onClick: () => {
           p.basinStyle = basinOpts[(basinOpts.indexOf(curBasin) + 1) % basinOpts.length].id;
@@ -1186,9 +1299,9 @@ export class SuperDuperPoolSystem {
           this.openDraggablePie(pool);
         },
       },
-      { kind: 'range', label: 'Water Clarity', min: 0.25, max: 0.85, step: 0.02, val: p.waterClarity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.waterClarity = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
+      { kind: 'range', label: 'Water Opacity', min: 0.10, max: 0.98, step: 0.02, val: p.waterOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.waterOpacity = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
       { kind: 'range', label: 'Mirror Reflect', min: 0.15, max: 1.5, step: 0.05, val: p.reflectionStrength, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.reflectionStrength = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
-      { kind: 'range', label: 'Ripple Height', min: 0.02, max: 0.45, step: 0.01, val: p.rippleStrength, fmt: (v) => v.toFixed(2), onChange: (v) => { p.rippleStrength = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
+      { kind: 'range', label: 'Bump / Ripple', min: 0.02, max: 0.45, step: 0.01, val: p.rippleStrength, fmt: (v) => v.toFixed(2), onChange: (v) => { p.rippleStrength = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
     ];
 
     const rad = 170;

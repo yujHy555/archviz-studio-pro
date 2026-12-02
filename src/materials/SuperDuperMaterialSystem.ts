@@ -5,11 +5,34 @@ import {
   DynamicTexture,
   Texture,
   HDRCubeTexture,
+  MirrorTexture,
+  Plane,
   Color3,
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
-export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'pro_wood' | 'pro_glass';
+export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water';
+
+export interface SuperDuperMetalParams {
+  finish: 'brushed_steel' | 'anodized_black' | 'champagne_brass' | 'arch_bronze' | 'mirror_chrome';
+  pattern: 'fine_brushed' | 'arch_panels' | 'ribbed_cladding' | 'smooth_satin';
+  metallic: number;         // 0.50..1.00
+  roughness: number;        // 0.04..0.75
+  brushStrength: number;    // 0.0..1.0
+  clearcoat: number;        // 0.0..1.0
+  uvScale: number;          // 0.25..40
+  tint: string;             // hex
+}
+
+export interface SuperDuperWaterParams {
+  opacity: number;          // 0.10..0.98
+  reflectionStrength: number; // 0.15..1.50
+  rippleStrength: number;   // 0.02..0.55 (normal/bump depth)
+  rippleScale: number;      // 3..24 (world/UV scale)
+  rippleSpeed: number;      // 0.0..2.2
+  roughness: number;        // 0.01..0.25
+  tint: string;             // hex
+}
 
 export interface SuperDuperWoodParams {
   style: 'vertical_slats' | 'wide_planks' | 'herringbone' | 'fluted_acoustic';
@@ -55,11 +78,16 @@ interface SuperDuperInstance {
   kind: SuperDuperMaterialKind;
   material: PBRMaterial;
   dynTex?: DynamicTexture;
+  normTex?: DynamicTexture;
+  detailTex?: DynamicTexture;
+  mirrorTex?: MirrorTexture;
   glassPlugin?: UE5ThinGlassPlugin;
   grass?: SuperDuperGrassParams;
   concrete?: SuperDuperConcreteParams;
   wood?: SuperDuperWoodParams;
   glass?: SuperDuperGlassParams;
+  metal?: SuperDuperMetalParams;
+  water?: SuperDuperWaterParams;
 }
 
 /**
@@ -200,6 +228,103 @@ export class SuperDuperMaterialSystem {
         };
         this.instances.set(mesh, inst);
         void this.renderWoodTexture(inst);
+      } else if (kind === 'pro_metal') {
+        const dynTex = new DynamicTexture(`SD_MetalDiff_${mesh.name}_${Date.now()}`, { width: 512, height: 512 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const normTex = new DynamicTexture(`SD_MetalNorm_${mesh.name}_${Date.now()}`, { width: 512, height: 512 }, this.scene, true);
+        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normTex.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_ProMetalMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.bumpTexture = normTex;
+        mat.metallic = 0.94;
+        mat.roughness = 0.24;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.35;
+        mat.clearCoat.roughness = 0.14;
+        mat.environmentIntensity = 1.35;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          normTex,
+          metal: {
+            finish: 'brushed_steel',
+            pattern: 'fine_brushed',
+            metallic: 0.94,
+            roughness: 0.24,
+            brushStrength: 0.55,
+            clearcoat: 0.35,
+            uvScale: 2.5,
+            tint: '#c8cdd4',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.renderMetalTexture(inst);
+      } else if (kind === 'pro_water') {
+        const normTex = this.createOrganicWaterNormal(`SD_WaterFbmMain_${mesh.name}_${Date.now()}`, 1.7, 4, 2.2);
+        const detailTex = this.createOrganicWaterNormal(`SD_WaterFbmMicro_${mesh.name}_${Date.now()}`, 8.3, 8, 1.8);
+        detailTex.uScale = 2.783;
+        detailTex.vScale = 2.783;
+        detailTex.wAng = 0.646;
+
+        mesh.computeWorldMatrix(true);
+        const waterY = mesh.getBoundingInfo().boundingBox.maximumWorld.y;
+        const mirrorTex = new MirrorTexture(`SD_WaterMirror_${mesh.name}_${Date.now()}`, 512, this.scene, true);
+        mirrorTex.mirrorPlane = new Plane(0, -1, 0, waterY);
+        mirrorTex.level = 0.95;
+        mirrorTex.adaptiveBlurKernel = 6;
+        if (mirrorTex.renderList) {
+          for (const m of this.scene.meshes) {
+            if (!m || m.isDisposed() || !m.isVisible || m === mesh) continue;
+            if (m.name.includes('Gizmo') || m.name.includes('SnapGuide') || m.name.includes('BrushRing')) continue;
+            mirrorTex.renderList.push(m);
+          }
+        }
+
+        const mat = new PBRMaterial(`SD_ProWaterMat_${Date.now()}`, this.scene);
+        mat.albedoColor = Color3.FromHexString('#074e6c');
+        mat.bumpTexture = normTex;
+        mat.reflectionTexture = mirrorTex;
+        mat.detailMap.isEnabled = true;
+        mat.detailMap.texture = detailTex;
+        mat.detailMap.bumpLevel = 0.095;
+        mat.detailMap.roughnessBlendLevel = 0.0;
+        mat.metallic = 0.04;
+        mat.roughness = 0.02;
+        mat.indexOfRefraction = 1.333;
+        mat.alpha = 0.58;
+        mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        mat.useRadianceOverAlpha = true;
+        mat.useSpecularOverAlpha = true;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 1.0;
+        mat.clearCoat.roughness = 0.012;
+        mat.environmentIntensity = 1.85;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          normTex,
+          detailTex,
+          mirrorTex,
+          water: {
+            opacity: 0.58,
+            reflectionStrength: 0.95,
+            rippleStrength: 0.15,
+            rippleScale: 11.5,
+            rippleSpeed: 0.85,
+            roughness: 0.02,
+            tint: '#074e6c',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.applyWaterParams(inst);
       } else {
         const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
         created.material.backFaceCulling = false;
@@ -233,7 +358,7 @@ export class SuperDuperMaterialSystem {
   public exportOverrides(): Record<string, { kind: string; params: Record<string, unknown> }> {
     const out: Record<string, { kind: string; params: Record<string, unknown> }> = {};
     for (const [meshName, inst] of this.instanceByMeshName.entries()) {
-      const p = inst.grass || inst.concrete || inst.wood || inst.glass;
+      const p = inst.grass || inst.concrete || inst.wood || inst.glass || inst.metal || inst.water;
       if (p) {
         out[meshName] = { kind: inst.kind, params: { ...(p as unknown as Record<string, unknown>) } };
       }
@@ -262,7 +387,203 @@ export class SuperDuperMaterialSystem {
       } else if (kind === 'pro_glass' && inst.glass) {
         Object.assign(inst.glass, entry.params);
         this.applyGlassParams(inst);
+      } else if (kind === 'pro_metal' && inst.metal) {
+        Object.assign(inst.metal, entry.params);
+        this.renderMetalTexture(inst);
+      } else if (kind === 'pro_water' && inst.water) {
+        Object.assign(inst.water, entry.params);
+        this.applyWaterParams(inst);
       }
+    }
+  }
+
+  private waterAnimTime = 0;
+
+  /**
+   * Animates all active Super Duper AAA Water surfaces smoothly every frame!
+   */
+  public update(dt: number): void {
+    this.waterAnimTime += Math.min(0.05, Math.max(0.001, dt));
+    for (const inst of this.instanceByMeshName.values()) {
+      if (inst.kind !== 'pro_water' || !inst.water) continue;
+      const spd = inst.water.rippleSpeed;
+      if (inst.normTex) {
+        inst.normTex.uOffset = (this.waterAnimTime * 0.012 * spd) % 1;
+        inst.normTex.vOffset = (this.waterAnimTime * 0.008 * spd) % 1;
+      }
+      if (inst.detailTex) {
+        inst.detailTex.uOffset = (-this.waterAnimTime * 0.022 * spd) % 1;
+        inst.detailTex.vOffset = (this.waterAnimTime * 0.017 * spd) % 1;
+      }
+    }
+  }
+
+  private createOrganicWaterNormal(name: string, seed: number, baseFreq: number, slopeStrength: number): DynamicTexture {
+    const S = 512;
+    const tex = new DynamicTexture(name, { width: S, height: S }, this.scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    const img = ctx.createImageData(S, S);
+    const hash2 = (ix: number, iy: number, p: number, s: number): number => {
+      const wx = ((ix % p) + p) % p;
+      const wy = ((iy % p) + p) % p;
+      const h = Math.sin(wx * 127.1 + wy * 311.7 + s * 74.7) * 43758.5453123;
+      return h - Math.floor(h);
+    };
+    const vNoise = (u: number, v: number, period: number, s: number): number => {
+      const x = u * period;
+      const y = v * period;
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = x - ix;
+      const fy = y - iy;
+      const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+      const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+      const a = hash2(ix, iy, period, s);
+      const b = hash2(ix + 1, iy, period, s);
+      const c = hash2(ix, iy + 1, period, s);
+      const d = hash2(ix + 1, iy + 1, period, s);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    };
+    const heights = new Float32Array(S * S);
+    for (let y = 0; y < S; y++) {
+      const v = y / S;
+      for (let x = 0; x < S; x++) {
+        const u = x / S;
+        let h = 0;
+        let amp = 0.5;
+        let freq = baseFreq;
+        for (let oct = 0; oct < 5; oct++) {
+          h += vNoise(u, v, freq, seed + oct * 19.3) * amp;
+          freq *= 2;
+          amp *= 0.48;
+        }
+        heights[y * S + x] = h;
+      }
+    }
+    for (let y = 0; y < S; y++) {
+      const ym = (y - 1 + S) % S;
+      const yp = (y + 1) % S;
+      for (let x = 0; x < S; x++) {
+        const xm = (x - 1 + S) % S;
+        const xp = (x + 1) % S;
+        const dx = (heights[y * S + xp] - heights[y * S + xm]) * slopeStrength;
+        const dy = (heights[yp * S + x] - heights[ym * S + x]) * slopeStrength;
+        const nx = -dx;
+        const ny = -dy;
+        const nz = 1.0;
+        const len = Math.hypot(nx, ny, nz);
+        const idx = (y * S + x) * 4;
+        img.data[idx] = Math.max(0, Math.min(255, Math.round(((nx / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(((ny / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(((nz / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.anisotropicFilteringLevel = 8;
+    tex.update(true);
+    return tex;
+  }
+
+  private renderMetalTexture(inst: SuperDuperInstance): void {
+    if (!inst.dynTex || !inst.normTex || !inst.metal) return;
+    const p = inst.metal;
+    const S = 512;
+    const dctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+    const nctx = inst.normTex.getContext() as unknown as CanvasRenderingContext2D;
+
+    const base = Color3.FromHexString(p.tint);
+    const br = Math.round(base.r * 255);
+    const bg = Math.round(base.g * 255);
+    const bb = Math.round(base.b * 255);
+    dctx.fillStyle = `rgb(${br},${bg},${bb})`;
+    dctx.fillRect(0, 0, S, S);
+    nctx.fillStyle = 'rgb(128,128,255)';
+    nctx.fillRect(0, 0, S, S);
+
+    // Fine anisotropic brushed metal streaks
+    if (p.pattern !== 'smooth_satin' && p.brushStrength > 0.02) {
+      const alpha = p.brushStrength * 0.18;
+      for (let y = 0; y < S; y++) {
+        const h = Math.sin(y * 12.9898) * 43758.5453;
+        const f = h - Math.floor(h);
+        const delta = (f - 0.5) * 34 * p.brushStrength;
+        dctx.fillStyle = `rgba(${Math.max(0, Math.min(255, Math.round(br + delta)))},${Math.max(0, Math.min(255, Math.round(bg + delta)))},${Math.max(0, Math.min(255, Math.round(bb + delta)))},${alpha + 0.35})`;
+        dctx.fillRect(0, y, S, 1);
+        const ny = Math.max(96, Math.min(160, Math.round(128 + (f - 0.5) * 28 * p.brushStrength)));
+        nctx.fillStyle = `rgb(128,${ny},255)`;
+        nctx.fillRect(0, y, S, 1);
+      }
+    }
+
+    if (p.pattern === 'arch_panels') {
+      const panels = 2;
+      const step = S / panels;
+      for (let i = 0; i < panels; i++) {
+        const pos = Math.round(i * step);
+        dctx.fillStyle = 'rgba(0,0,0,0.45)';
+        dctx.fillRect(pos, 0, 3, S);
+        dctx.fillRect(0, pos, S, 3);
+        nctx.fillStyle = 'rgb(70,128,235)';
+        nctx.fillRect(pos, 0, 2, S);
+        nctx.fillStyle = 'rgb(128,70,235)';
+        nctx.fillRect(0, pos, S, 2);
+      }
+    } else if (p.pattern === 'ribbed_cladding') {
+      const ribs = 16;
+      const w = S / ribs;
+      for (let i = 0; i < ribs; i++) {
+        const x0 = Math.round(i * w);
+        dctx.fillStyle = 'rgba(0,0,0,0.28)';
+        dctx.fillRect(x0, 0, Math.round(w * 0.25), S);
+        dctx.fillStyle = 'rgba(255,255,255,0.14)';
+        dctx.fillRect(x0 + Math.round(w * 0.25), 0, Math.round(w * 0.22), S);
+        nctx.fillStyle = 'rgb(75,128,235)';
+        nctx.fillRect(x0, 0, Math.round(w * 0.25), S);
+        nctx.fillStyle = 'rgb(180,128,235)';
+        nctx.fillRect(x0 + Math.round(w * 0.25), 0, Math.round(w * 0.25), S);
+      }
+    }
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.dynTex.update(true);
+    inst.normTex.uScale = p.uvScale;
+    inst.normTex.vScale = p.uvScale;
+    inst.normTex.level = Math.max(0.05, p.brushStrength * 0.85);
+    inst.normTex.update(true);
+
+    inst.material.metallic = p.metallic;
+    inst.material.roughness = p.roughness;
+    inst.material.clearCoat.isEnabled = p.clearcoat > 0.02;
+    inst.material.clearCoat.intensity = p.clearcoat;
+    inst.material.clearCoat.roughness = Math.max(0.04, p.roughness * 0.45);
+    inst.material.environmentIntensity = p.finish === 'mirror_chrome' ? 1.85 : 1.35;
+  }
+
+  private applyWaterParams(inst: SuperDuperInstance): void {
+    if (!inst.water) return;
+    const p = inst.water;
+    inst.material.albedoColor = Color3.FromHexString(p.tint);
+    inst.material.alpha = Math.max(0.10, Math.min(0.98, p.opacity));
+    inst.material.roughness = p.roughness;
+    inst.material.environmentIntensity = 1.15 + p.reflectionStrength * 0.9;
+    inst.material.detailMap.bumpLevel = p.rippleStrength * 0.62;
+    if (inst.normTex) {
+      inst.normTex.level = p.rippleStrength;
+      const sc = 11.5 / Math.max(2.0, p.rippleScale);
+      inst.normTex.uScale = sc;
+      inst.normTex.vScale = sc;
+    }
+    if (inst.detailTex) {
+      const sc = (11.5 / Math.max(2.0, p.rippleScale)) * 2.783;
+      inst.detailTex.uScale = sc;
+      inst.detailTex.vScale = sc;
+    }
+    if (inst.mirrorTex) {
+      inst.mirrorTex.level = Math.max(0.05, Math.min(1.5, p.reflectionStrength));
     }
   }
 
@@ -539,6 +860,10 @@ export class SuperDuperMaterialSystem {
         ? '🧱 PRO CONCRETE'
         : activeInst.kind === 'pro_wood'
         ? '🪵 PRO WOOD'
+        : activeInst.kind === 'pro_metal'
+        ? '⚙️ PRO METAL'
+        : activeInst.kind === 'pro_water'
+        ? '🌊 AAA WATER'
         : '🪟 PRO GLASS (HDRI)';
     hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
 
@@ -657,6 +982,55 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'Varnish Rough', min: 0.14, max: 0.92, step: 0.03, val: w.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { w.roughness = v; void this.renderWoodTexture(activeInst); } },
         { kind: 'color', label: 'Wood Stain', val: w.stainTint, onChange: (hex) => { w.stainTint = hex; void this.renderWoodTexture(activeInst); } }
       );
+    } else if (activeInst.kind === 'pro_metal' && activeInst.metal) {
+      const m = activeInst.metal;
+      const finishes: Array<{ id: SuperDuperMetalParams['finish']; label: string; tint: string; rough: number; metal: number }> = [
+        { id: 'brushed_steel', label: 'BRUSHED STEEL', tint: '#c8cdd4', rough: 0.24, metal: 0.94 },
+        { id: 'anodized_black', label: 'ANODIZED BLACK', tint: '#23272e', rough: 0.34, metal: 0.88 },
+        { id: 'champagne_brass', label: 'CHAMPAGNE BRASS', tint: '#d4b886', rough: 0.22, metal: 0.96 },
+        { id: 'arch_bronze', label: 'ARCH BRONZE', tint: '#6e523d', rough: 0.32, metal: 0.90 },
+        { id: 'mirror_chrome', label: 'MIRROR CHROME', tint: '#e4e8ee', rough: 0.05, metal: 1.0 },
+      ];
+      const patterns: Array<SuperDuperMetalParams['pattern']> = ['fine_brushed', 'arch_panels', 'ribbed_cladding', 'smooth_satin'];
+      const curFin = finishes.find((f) => f.id === m.finish) || finishes[0];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Metal Finish',
+          value: curFin.label,
+          onClick: () => {
+            const next = finishes[(finishes.indexOf(curFin) + 1) % finishes.length];
+            m.finish = next.id; m.tint = next.tint; m.roughness = next.rough; m.metallic = next.metal;
+            this.renderMetalTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        {
+          kind: 'cycle',
+          label: 'Surface Pattern',
+          value: m.pattern.replace('_', ' ').toUpperCase(),
+          onClick: () => {
+            m.pattern = patterns[(patterns.indexOf(m.pattern) + 1) % patterns.length];
+            this.renderMetalTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Metallic', min: 0.5, max: 1.0, step: 0.02, val: m.metallic, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.metallic = v; this.renderMetalTexture(activeInst); } },
+        { kind: 'range', label: 'Roughness', min: 0.04, max: 0.75, step: 0.02, val: m.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { m.roughness = v; this.renderMetalTexture(activeInst); } },
+        { kind: 'range', label: 'Brush / Normal', min: 0, max: 1.0, step: 0.05, val: m.brushStrength, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.brushStrength = v; this.renderMetalTexture(activeInst); } },
+        { kind: 'range', label: 'Clearcoat', min: 0, max: 1.0, step: 0.05, val: m.clearcoat, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.clearcoat = v; this.renderMetalTexture(activeInst); } },
+        { kind: 'color', label: 'Alloy Tint', val: m.tint, onChange: (hex) => { m.tint = hex; this.renderMetalTexture(activeInst); } }
+      );
+    } else if (activeInst.kind === 'pro_water' && activeInst.water) {
+      const w = activeInst.water;
+      pods.push(
+        { kind: 'range', label: 'Water Opacity', min: 0.10, max: 0.98, step: 0.02, val: w.opacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { w.opacity = v; this.applyWaterParams(activeInst); } },
+        { kind: 'range', label: 'Planar Mirror', min: 0.15, max: 1.5, step: 0.05, val: w.reflectionStrength, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { w.reflectionStrength = v; this.applyWaterParams(activeInst); } },
+        { kind: 'range', label: 'Ripple Bump', min: 0.02, max: 0.55, step: 0.01, val: w.rippleStrength, fmt: (v) => v.toFixed(2), onChange: (v) => { w.rippleStrength = v; this.applyWaterParams(activeInst); } },
+        { kind: 'range', label: 'Wave Scale', min: 3, max: 24, step: 0.5, val: w.rippleScale, fmt: (v) => `${v.toFixed(1)}m`, onChange: (v) => { w.rippleScale = v; this.applyWaterParams(activeInst); } },
+        { kind: 'range', label: 'Ripple Speed', min: 0, max: 2.2, step: 0.05, val: w.rippleSpeed, fmt: (v) => `${v.toFixed(2)}×`, onChange: (v) => { w.rippleSpeed = v; } },
+        { kind: 'color', label: 'Water Tint', val: w.tint, onChange: (hex) => { w.tint = hex; this.applyWaterParams(activeInst); } }
+      );
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       pods.push(
@@ -737,6 +1111,10 @@ export class SuperDuperMaterialSystem {
         ? '🧱 SUPER DUPER CONCRETE'
         : activeInst.kind === 'pro_wood'
         ? '🪵 SUPER DUPER PRO WOOD'
+        : activeInst.kind === 'pro_metal'
+        ? '⚙️ SUPER DUPER PRO METAL'
+        : activeInst.kind === 'pro_water'
+        ? '🌊 SUPER DUPER AAA WATER'
         : '🪟 SUPER DUPER PRO GLASS (HDRI)';
 
     const head = document.createElement('div');
@@ -886,6 +1264,59 @@ export class SuperDuperMaterialSystem {
       addSlider('UV Scale', 0.25, 40, 0.25, w.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { w.uvScale = v; void this.renderWoodTexture(activeInst); });
       addSlider('Varnish Roughness', 0.14, 0.92, 0.03, w.roughness, (v) => v.toFixed(2), (v) => { w.roughness = v; void this.renderWoodTexture(activeInst); });
       addColor('Wood Stain Tint', w.stainTint, (hex) => { w.stainTint = hex; void this.renderWoodTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_metal' && activeInst.metal) {
+      const m = activeInst.metal;
+      const presetMap: Record<SuperDuperMetalParams['finish'], { tint: string; rough: number; metal: number }> = {
+        brushed_steel: { tint: '#c8cdd4', rough: 0.24, metal: 0.94 },
+        anodized_black: { tint: '#23272e', rough: 0.34, metal: 0.88 },
+        champagne_brass: { tint: '#d4b886', rough: 0.22, metal: 0.96 },
+        arch_bronze: { tint: '#6e523d', rough: 0.32, metal: 0.90 },
+        mirror_chrome: { tint: '#e4e8ee', rough: 0.05, metal: 1.0 },
+      };
+      addSelect(
+        'Metal Finish',
+        [
+          { id: 'brushed_steel', label: 'Brushed Stainless Steel' },
+          { id: 'anodized_black', label: 'Anodized Architectural Black' },
+          { id: 'champagne_brass', label: 'Champagne Brushed Brass' },
+          { id: 'arch_bronze', label: 'Architectural Bronze' },
+          { id: 'mirror_chrome', label: 'Mirror Chrome' },
+        ],
+        m.finish,
+        (v) => {
+          const fin = v as SuperDuperMetalParams['finish'];
+          const pr = presetMap[fin];
+          m.finish = fin; m.tint = pr.tint; m.roughness = pr.rough; m.metallic = pr.metal;
+          this.renderMetalTexture(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addSelect(
+        'Surface Pattern',
+        [
+          { id: 'fine_brushed', label: 'Fine Anisotropic Brushed' },
+          { id: 'arch_panels', label: 'Architectural Cladding Panels' },
+          { id: 'ribbed_cladding', label: 'Ribbed Metal Cladding' },
+          { id: 'smooth_satin', label: 'Smooth Satin Alloy' },
+        ],
+        m.pattern,
+        (v) => { m.pattern = v as SuperDuperMetalParams['pattern']; this.renderMetalTexture(activeInst); }
+      );
+      addSlider('Metallic', 0.5, 1.0, 0.02, m.metallic, (v) => `${Math.round(v * 100)}%`, (v) => { m.metallic = v; this.renderMetalTexture(activeInst); });
+      addSlider('Roughness', 0.04, 0.75, 0.02, m.roughness, (v) => v.toFixed(2), (v) => { m.roughness = v; this.renderMetalTexture(activeInst); });
+      addSlider('Brush / Normal Depth', 0.0, 1.0, 0.05, m.brushStrength, (v) => `${Math.round(v * 100)}%`, (v) => { m.brushStrength = v; this.renderMetalTexture(activeInst); });
+      addSlider('Clearcoat Polish', 0.0, 1.0, 0.05, m.clearcoat, (v) => `${Math.round(v * 100)}%`, (v) => { m.clearcoat = v; this.renderMetalTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, m.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { m.uvScale = v; this.renderMetalTexture(activeInst); });
+      addColor('Custom Alloy Tint', m.tint, (hex) => { m.tint = hex; this.renderMetalTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_water' && activeInst.water) {
+      const w = activeInst.water;
+      addColor('Water Optical Tint', w.tint, (hex) => { w.tint = hex; this.applyWaterParams(activeInst); });
+      addSlider('Water Opacity', 0.10, 0.98, 0.02, w.opacity, (v) => `${Math.round(v * 100)}%`, (v) => { w.opacity = v; this.applyWaterParams(activeInst); });
+      addSlider('Planar Mirror Reflect', 0.15, 1.5, 0.05, w.reflectionStrength, (v) => `${Math.round(v * 100)}%`, (v) => { w.reflectionStrength = v; this.applyWaterParams(activeInst); });
+      addSlider('Ripple Bump / Normal', 0.02, 0.55, 0.01, w.rippleStrength, (v) => v.toFixed(2), (v) => { w.rippleStrength = v; this.applyWaterParams(activeInst); });
+      addSlider('Wave Scale (Zero Tile)', 3, 24, 0.5, w.rippleScale, (v) => `${v.toFixed(1)}m`, (v) => { w.rippleScale = v; this.applyWaterParams(activeInst); });
+      addSlider('Ripple Speed', 0.0, 2.2, 0.05, w.rippleSpeed, (v) => `${v.toFixed(2)}×`, (v) => { w.rippleSpeed = v; });
+      addSlider('Surface Roughness', 0.01, 0.25, 0.01, w.roughness, (v) => v.toFixed(2), (v) => { w.roughness = v; this.applyWaterParams(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       addSlider('HDRI Fake Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });

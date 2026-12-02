@@ -243,7 +243,9 @@ class ArchvizStudioProApp {
 
   private gizmoMode: GizmoMode = 'select';
   private snapEnabled = true;
+  private snapMode: 'both' | 'grid' | 'vertices' | 'none' = 'both';
   private snapGridM = 0.25;
+  private multiSelectedNodes: (AbstractMesh | TransformNode)[] = [];
   private activeModelCategory = 'All';
 
   private splitPct = 42;
@@ -2636,6 +2638,7 @@ class ArchvizStudioProApp {
   }
 
   private clearSelection(): void {
+    this.multiSelectedNodes = [];
     this.selectedFurniture = null;
     this.selectedIesLight = null;
     this.selectedNode = null;
@@ -2644,6 +2647,125 @@ class ArchvizStudioProApp {
     this.bpOverlay.setSelectedUid(null);
     this.updateSelectionBar();
     this.syncSelectedInspectors();
+  }
+
+  private refreshMultiSelectHighlights(): void {
+    this.highlightLayer.removeAllMeshes();
+    const col = Color3.FromHexString('#22d3ee');
+    for (const node of this.multiSelectedNodes) {
+      if (node instanceof Mesh) {
+        this.highlightLayer.addMesh(node, col);
+      } else if (node instanceof TransformNode) {
+        for (const cm of node.getChildMeshes(false)) {
+          if (cm instanceof Mesh) this.highlightLayer.addMesh(cm, col);
+        }
+      }
+    }
+  }
+
+  private toggleMultiSelectNode(node: AbstractMesh | TransformNode): void {
+    // Seed with current primary selection if starting a multi-selection
+    if (
+      this.multiSelectedNodes.length === 0 &&
+      this.selectedNode &&
+      this.selectedNode !== node &&
+      (this.selectedNode instanceof AbstractMesh || this.selectedNode instanceof TransformNode)
+    ) {
+      this.multiSelectedNodes.push(this.selectedNode);
+    }
+    const idx = this.multiSelectedNodes.indexOf(node);
+    if (idx >= 0) {
+      this.multiSelectedNodes.splice(idx, 1);
+      if (this.selectedNode === node) {
+        this.selectedNode = this.multiSelectedNodes[this.multiSelectedNodes.length - 1] || null;
+      }
+    } else {
+      this.multiSelectedNodes.push(node);
+      this.selectedNode = node;
+    }
+    this.refreshMultiSelectHighlights();
+    if (this.selectedNode && this.gizmoMode !== 'select') {
+      this.gizmoMgr.attachToNode(this.selectedNode);
+    } else if (!this.selectedNode) {
+      this.gizmoMgr.attachToNode(null);
+    }
+    this.updateSelectionBar();
+    this.syncSelectedInspectors();
+    if (this.multiSelectedNodes.length > 1) {
+      const nameEl = document.getElementById('inspObjName');
+      if (nameEl) nameEl.textContent = `Multi-Selected (${this.multiSelectedNodes.length} objects)`;
+      this.toast(`✨ Multi-Selected ${this.multiSelectedNodes.length} objects — Move / Rotate / Scale transforms all together!`);
+    }
+  }
+
+  /**
+   * Finds the nearest world-space vertex (or bounding corner) across visible scene objects within maxDistM.
+   * Powers Vertex & Grid+Vertex snapping for BOTH object transforms and Super Duper Pool placement!
+   */
+  private findNearestSceneVertex(
+    worldPt: Vector3,
+    excludeNodes: Set<AbstractMesh | TransformNode>,
+    maxDistM = 0.50
+  ): Vector3 | null {
+    let bestDistSq = maxDistM * maxDistM;
+    let bestPt: Vector3 | null = null;
+    const tmp = new Vector3();
+
+    for (const m of this.scene.meshes) {
+      if (!m || m.isDisposed() || !m.isVisible || m.getTotalVertices() === 0) continue;
+      if (excludeNodes.has(m)) continue;
+      let skipParent = false;
+      let cur: TransformNode | AbstractMesh | null = m.parent as TransformNode | null;
+      while (cur) {
+        if (excludeNodes.has(cur)) { skipParent = true; break; }
+        cur = cur.parent as TransformNode | null;
+      }
+      if (skipParent) continue;
+
+      const ln = m.name.toLowerCase();
+      if (
+        ln.includes('lawn') || ln.includes('horizon') || ln.includes('cloud') || ln.includes('sky') ||
+        ln.includes('gizmo') || ln.includes('snapguide') || ln.includes('sdpooldrag') || ln.includes('bird') ||
+        ln.includes('grass') || ln.includes('brushring') || ln.includes('measureline')
+      ) continue;
+
+      m.computeWorldMatrix(true);
+      const bb = m.getBoundingInfo().boundingBox;
+      // Fast AABB reject with margin
+      if (
+        worldPt.x < bb.minimumWorld.x - maxDistM || worldPt.x > bb.maximumWorld.x + maxDistM ||
+        worldPt.z < bb.minimumWorld.z - maxDistM || worldPt.z > bb.maximumWorld.z + maxDistM ||
+        worldPt.y < bb.minimumWorld.y - maxDistM * 2 || worldPt.y > bb.maximumWorld.y + maxDistM * 2
+      ) continue;
+
+      const pos = m.getVerticesData('position');
+      const wm = m.getWorldMatrix();
+      if (pos && pos.length <= 24000) {
+        const stride = pos.length > 6000 ? 9 : 3;
+        for (let i = 0; i < pos.length; i += stride) {
+          Vector3.TransformCoordinatesFromFloatsToRef(pos[i], pos[i + 1], pos[i + 2], wm, tmp);
+          const dx = tmp.x - worldPt.x;
+          const dz = tmp.z - worldPt.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestPt = tmp.clone();
+          }
+        }
+      } else {
+        // High-poly mesh fallback: snap to its 8 world bounding box corners
+        for (const corner of bb.vectorsWorld) {
+          const dx = corner.x - worldPt.x;
+          const dz = corner.z - worldPt.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestPt = corner.clone();
+          }
+        }
+      }
+    }
+    return bestPt;
   }
 
   private getSelectedPrimaryMaterial(): PBRMaterial | null {
@@ -3219,42 +3341,153 @@ class ArchvizStudioProApp {
     const posG = this.gizmoMgr.gizmos.positionGizmo;
     const rotG = this.gizmoMgr.gizmos.rotationGizmo;
     const sclG = this.gizmoMgr.gizmos.scaleGizmo;
+    const gridOn = this.snapEnabled && (this.snapMode === 'grid' || this.snapMode === 'both');
+    const vertsOn = this.snapEnabled && (this.snapMode === 'vertices' || this.snapMode === 'both');
 
     if (posG) {
-      posG.snapDistance = this.snapEnabled ? this.snapGridM : 0;
+      posG.snapDistance = gridOn ? this.snapGridM : 0;
+      posG.onDragStartObservable.clear();
+      posG.onDragObservable.clear();
       posG.onDragEndObservable.clear();
+
+      let lastPos: Vector3 | null = null;
+      posG.onDragStartObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        lastPos = n && 'position' in n ? n.position.clone() : null;
+      });
+      posG.onDragObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        if (!n || !('position' in n)) return;
+        if (vertsOn) {
+          const excl = new Set<AbstractMesh | TransformNode>([n, ...this.multiSelectedNodes]);
+          const nearV = this.findNearestSceneVertex(n.position, excl, 0.42);
+          if (nearV) {
+            n.position.x = nearV.x;
+            n.position.z = nearV.z;
+          }
+        }
+        if (lastPos && this.multiSelectedNodes.length > 1) {
+          const delta = n.position.subtract(lastPos);
+          for (const other of this.multiSelectedNodes) {
+            if (other !== n && 'position' in other) {
+              other.position.addInPlace(delta);
+            }
+          }
+        }
+        lastPos = n.position.clone();
+      });
       posG.onDragEndObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        if (n && 'position' in n) {
+          const prevEnd = n.position.clone();
+          if (vertsOn) {
+            const excl = new Set<AbstractMesh | TransformNode>([n, ...this.multiSelectedNodes]);
+            const nearV = this.findNearestSceneVertex(n.position, excl, 0.42);
+            if (nearV) {
+              n.position.x = nearV.x;
+              n.position.z = nearV.z;
+            } else if (gridOn) {
+              n.position.x = Math.round(n.position.x / this.snapGridM) * this.snapGridM;
+              n.position.z = Math.round(n.position.z / this.snapGridM) * this.snapGridM;
+            }
+          } else if (gridOn) {
+            n.position.x = Math.round(n.position.x / this.snapGridM) * this.snapGridM;
+            n.position.z = Math.round(n.position.z / this.snapGridM) * this.snapGridM;
+          }
+          if (this.multiSelectedNodes.length > 1) {
+            const snapDelta = n.position.subtract(prevEnd);
+            if (snapDelta.lengthSquared() > 1e-8) {
+              for (const other of this.multiSelectedNodes) {
+                if (other !== n && 'position' in other) other.position.addInPlace(snapDelta);
+              }
+            }
+          }
+        }
         if (this.selectedFurniture) {
           const p = this.selectedFurniture.root.position;
-          if (this.snapEnabled) {
-            p.x = Math.round(p.x / this.snapGridM) * this.snapGridM;
-            p.z = Math.round(p.z / this.snapGridM) * this.snapGridM;
-          }
           const s = Math.max(0, Math.floor(p.y / Math.max(1, this.activeDesign.storeyHeightM)));
           this.selectedFurniture.storey = s;
           this.selectedFurniture.baseLocalY = p.y - s * this.activeDesign.storeyHeightM;
         }
+        lastPos = null;
         this.syncBlueprintOverlayCanvas();
         this.recordUndoState();
       });
     }
     if (rotG) {
-      rotG.snapDistance = this.snapEnabled ? Math.PI / 12 : 0;
+      rotG.snapDistance = gridOn ? Math.PI / 12 : 0;
+      rotG.onDragStartObservable.clear();
+      rotG.onDragObservable.clear();
       rotG.onDragEndObservable.clear();
+
+      let lastRot: Vector3 | null = null;
+      rotG.onDragStartObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        if (n && 'rotation' in n) {
+          if (n.rotationQuaternion) {
+            n.rotation = n.rotationQuaternion.toEulerAngles();
+            n.rotationQuaternion = null;
+          }
+          lastRot = n.rotation.clone();
+        }
+      });
+      rotG.onDragObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        if (!n || !('rotation' in n)) return;
+        const curRot = n.rotationQuaternion ? n.rotationQuaternion.toEulerAngles() : n.rotation;
+        if (lastRot && this.multiSelectedNodes.length > 1) {
+          const dRot = curRot.subtract(lastRot);
+          for (const other of this.multiSelectedNodes) {
+            if (other !== n && 'rotation' in other) {
+              if (other.rotationQuaternion) {
+                other.rotation = other.rotationQuaternion.toEulerAngles();
+                other.rotationQuaternion = null;
+              }
+              other.rotation.addInPlace(dRot);
+            }
+          }
+        }
+        lastRot = curRot.clone();
+      });
       rotG.onDragEndObservable.add(() => {
+        lastRot = null;
         this.syncBlueprintOverlayCanvas();
         this.recordUndoState();
       });
     }
     if (sclG) {
-      sclG.snapDistance = this.snapEnabled ? 0.1 : 0;
+      sclG.snapDistance = gridOn ? 0.1 : 0;
+      sclG.onDragStartObservable.clear();
+      sclG.onDragObservable.clear();
       sclG.onDragEndObservable.clear();
+
+      let lastScl: Vector3 | null = null;
+      sclG.onDragStartObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        lastScl = n && 'scaling' in n ? n.scaling.clone() : null;
+      });
+      sclG.onDragObservable.add(() => {
+        const n = this.selectedNode as TransformNode | AbstractMesh | null;
+        if (!n || !('scaling' in n) || !lastScl) return;
+        if (this.multiSelectedNodes.length > 1) {
+          const rx = Math.abs(lastScl.x) > 1e-4 ? n.scaling.x / lastScl.x : 1;
+          const ry = Math.abs(lastScl.y) > 1e-4 ? n.scaling.y / lastScl.y : 1;
+          const rz = Math.abs(lastScl.z) > 1e-4 ? n.scaling.z / lastScl.z : 1;
+          for (const other of this.multiSelectedNodes) {
+            if (other !== n && 'scaling' in other) {
+              other.scaling.set(other.scaling.x * rx, other.scaling.y * ry, other.scaling.z * rz);
+            }
+          }
+        }
+        lastScl = n.scaling.clone();
+      });
       sclG.onDragEndObservable.add(() => {
+        lastScl = null;
         this.syncBlueprintOverlayCanvas();
         this.recordUndoState();
       });
     }
-    this.bpOverlay.snap = { enabled: this.snapEnabled, gridStepM: this.snapGridM };
+    this.bpOverlay.snap = { enabled: gridOn, gridStepM: this.snapGridM };
   }
 
   // ==================== LIBRARY UI RENDERERS ====================
@@ -4688,8 +4921,15 @@ class ArchvizStudioProApp {
         return;
       }
 
+      const isShift = Boolean(info.event.shiftKey);
+
       if (furnUid) {
         const item = this.matMgr.placedModels.find((f) => f.uid === furnUid) || null;
+        if (item && isShift) {
+          this.toggleMultiSelectNode(item.root);
+          return;
+        }
+        this.multiSelectedNodes = [];
         if (item && this.selectedFurniture === item) {
           this.clearSelection();
           return;
@@ -4706,11 +4946,15 @@ class ArchvizStudioProApp {
         lname.includes('cloud') ||
         lname.includes('gizmo') ||
         lname.includes('measureline') ||
-        (hadSelection && lname.includes('site_aaa_estate_lawn')) ||
-        (this.selectedNode && this.selectedNode === pick.pickedMesh)
+        (!isShift && hadSelection && lname.includes('site_aaa_estate_lawn')) ||
+        (!isShift && this.selectedNode && this.selectedNode === pick.pickedMesh)
       ) {
         this.clearSelection();
+      } else if (isShift) {
+        const hitPool = this.superDuperPools?.getPoolByMesh(pick.pickedMesh);
+        this.toggleMultiSelectNode(hitPool ? hitPool.root : pick.pickedMesh);
       } else {
+        this.multiSelectedNodes = [];
         this.selectArchMesh(pick.pickedMesh);
       }
     });
@@ -5339,6 +5583,54 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
     document.getElementById('btnSdWood')?.addEventListener('click', () => applySuperDuperToSelected('pro_wood'));
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
+    document.getElementById('btnSdMetal')?.addEventListener('click', () => applySuperDuperToSelected('pro_metal'));
+    document.getElementById('btnSdWater')?.addEventListener('click', () => applySuperDuperToSelected('pro_water'));
+
+    // Drag-and-Drop any Super Duper Material Preset (including Pro Metal & AAA Water!) directly onto ANY 3D surface/object!
+    document.querySelectorAll<HTMLElement>('[data-sd-kind]').forEach((btn) => {
+      btn.addEventListener('dragstart', (ev) => {
+        const k = btn.getAttribute('data-sd-kind');
+        if (k && ev.dataTransfer) {
+          ev.dataTransfer.setData('text/super-duper-kind', k);
+          ev.dataTransfer.effectAllowed = 'copy';
+        }
+      });
+    });
+    this.canvas.addEventListener('dragover', (ev) => {
+      if (ev.dataTransfer?.types.includes('text/super-duper-kind')) {
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = 'copy';
+      }
+    });
+    this.canvas.addEventListener('drop', (ev) => {
+      const kind = ev.dataTransfer?.getData('text/super-duper-kind') as SuperDuperMaterialKind | undefined;
+      if (!kind) return;
+      ev.preventDefault();
+      const rect = this.canvas.getBoundingClientRect();
+      const pick = this.scene.pick(
+        ev.clientX - rect.left,
+        ev.clientY - rect.top,
+        (m) => m.isVisible && m.isEnabled() && m.isPickable && !m.metadata?.isPreview
+      );
+      const targetMesh = pick?.hit && pick.pickedMesh ? pick.pickedMesh : null;
+      if (!targetMesh) {
+        this.toast('Drop onto any 3D surface or object to apply the Super Duper Material!');
+        return;
+      }
+      const prevMat = targetMesh.material;
+      this.superDuperMats.applyToMesh(targetMesh, kind, true);
+      const nextMat = targetMesh.material;
+      this.selectedNode = targetMesh;
+      this.syncSelectedInspectors();
+      this.quickUndoStack.push({
+        label: `Drop Super Duper ${kind.replace('_', ' ')}`,
+        undo: () => { targetMesh.material = prevMat; this.superDuperMats.closePie(); this.syncSelectedInspectors(); },
+        redo: () => { targetMesh.material = nextMat; this.syncSelectedInspectors(); },
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+      this.toast(`✨ Dropped Super Duper ${kind.replace('_', ' ').toUpperCase()} onto ${targetMesh.name}!`);
+    });
 
     // 3D. Super Duper Parametric Swimming Pool — Interactive Click-and-Drag Square Placement with Architectural Edge & Grid Snapping!
     const btnPoolTop = document.getElementById('btnPlaceSuperDuperPool');
@@ -5378,37 +5670,49 @@ class ArchvizStudioProApp {
     };
 
     const snapPoolPoint = (raw: Vector3, freeform: boolean): { pt: Vector3; snapX: number | null; snapZ: number | null; label: string } => {
-      if (freeform) return { pt: raw.clone(), snapX: null, snapZ: null, label: 'FREEFORM (Alt)' };
+      if (freeform || !this.snapEnabled || this.snapMode === 'none') {
+        return { pt: raw.clone(), snapX: null, snapZ: null, label: 'SNAP: OFF (Freeform)' };
+      }
+      const useVerts = this.snapMode === 'vertices' || this.snapMode === 'both';
+      const useGrid = this.snapMode === 'grid' || this.snapMode === 'both';
       const EDGE_RADIUS = 0.55;
-      const GRID_STEP = 0.25;
+      const GRID_STEP = this.snapGridM || 0.25;
       let x = raw.x;
       let z = raw.z;
       let snapX: number | null = null;
       let snapZ: number | null = null;
 
-      let bestDx = EDGE_RADIUS;
-      for (const ex of cachedArchEdgesX) {
-        const dx = Math.abs(raw.x - ex);
-        if (dx < bestDx) { bestDx = dx; snapX = ex; }
-      }
-      let bestDz = EDGE_RADIUS;
-      for (const ez of cachedArchEdgesZ) {
-        const dz = Math.abs(raw.z - ez);
-        if (dz < bestDz) { bestDz = dz; snapZ = ez; }
+      if (useVerts) {
+        const nearV = this.findNearestSceneVertex(raw, new Set(), 0.55);
+        if (nearV) {
+          return { pt: new Vector3(nearV.x, raw.y, nearV.z), snapX: nearV.x, snapZ: nearV.z, label: '🧲 SNAPPED TO VERTEX' };
+        }
+        let bestDx = EDGE_RADIUS;
+        for (const ex of cachedArchEdgesX) {
+          const dx = Math.abs(raw.x - ex);
+          if (dx < bestDx) { bestDx = dx; snapX = ex; }
+        }
+        let bestDz = EDGE_RADIUS;
+        for (const ez of cachedArchEdgesZ) {
+          const dz = Math.abs(raw.z - ez);
+          if (dz < bestDz) { bestDz = dz; snapZ = ez; }
+        }
       }
 
       if (snapX !== null) x = snapX;
-      else x = Math.round(raw.x / GRID_STEP) * GRID_STEP;
+      else if (useGrid) x = Math.round(raw.x / GRID_STEP) * GRID_STEP;
 
       if (snapZ !== null) z = snapZ;
-      else z = Math.round(raw.z / GRID_STEP) * GRID_STEP;
+      else if (useGrid) z = Math.round(raw.z / GRID_STEP) * GRID_STEP;
 
       const label =
         snapX !== null && snapZ !== null
           ? '🧲 SNAPPED TO CORNER EDGE'
           : snapX !== null || snapZ !== null
           ? '🧲 SNAPPED TO ARCH EDGE'
-          : '⊞ 0.25m GRID SNAP';
+          : useGrid
+          ? `⊞ ${GRID_STEP.toFixed(2)}m GRID SNAP`
+          : '🧲 VERTEX SNAP READY';
       return { pt: new Vector3(x, raw.y, z), snapX, snapZ, label };
     };
 
@@ -6347,6 +6651,7 @@ class ArchvizStudioProApp {
     this.bpGen.updateInteractiveDoors(dt);
     this.bpGen.updateAnimatedWater(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
     this.superDuperPools?.update(dt, this.sunRig.sunLight.direction.scale(-1).normalize(), this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
+    this.superDuperMats?.update(dt);
     if (this.sunRig.dofEnabled && this.sunRig.dofAutoFocus) {
       const distM = this.charController?.active
         ? Vector3.Distance(this.charController.camera.globalPosition, this.charController.position)
@@ -6945,12 +7250,32 @@ class ArchvizStudioProApp {
     document.getElementById('btnSnapToggle')?.addEventListener('click', () => {
       this.snapEnabled = !this.snapEnabled;
       const btn = document.getElementById('btnSnapToggle');
+      const modeSel = document.getElementById('snapModeSelect') as HTMLSelectElement | null;
+      if (this.snapEnabled && this.snapMode === 'none') {
+        this.snapMode = 'both';
+        if (modeSel) modeSel.value = 'both';
+      } else if (!this.snapEnabled && modeSel) {
+        modeSel.value = 'none';
+      }
       if (btn) {
         btn.textContent = this.snapEnabled ? '🧲 Snap' : '🧲 Off';
         btn.classList.toggle('active', this.snapEnabled);
       }
       this.applySnapToGizmos();
       this.syncBlueprintOverlayCanvas();
+    });
+    (document.getElementById('snapModeSelect') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value as 'both' | 'grid' | 'vertices' | 'none';
+      this.snapMode = val;
+      this.snapEnabled = val !== 'none';
+      const btn = document.getElementById('btnSnapToggle');
+      if (btn) {
+        btn.textContent = this.snapEnabled ? '🧲 Snap' : '🧲 Off';
+        btn.classList.toggle('active', this.snapEnabled);
+      }
+      this.applySnapToGizmos();
+      this.syncBlueprintOverlayCanvas();
+      this.toast(`🧲 Snap Mode: ${val === 'both' ? 'Grid + Object Vertices' : val === 'grid' ? 'Grid Only' : val === 'vertices' ? 'Object Vertices Only' : 'OFF'}`);
     });
     (document.getElementById('snapGridSelect') as HTMLSelectElement).addEventListener('change', (e) => {
       this.snapGridM = parseFloat((e.target as HTMLSelectElement).value);

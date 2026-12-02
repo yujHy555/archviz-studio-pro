@@ -164,9 +164,15 @@
       </div>
 
       <div class="sub-group">
-        <button id="btnSnapToggle" class="chip-btn active" title="Toggle Metric Grid & Angle Snapping">
+        <button id="btnSnapToggle" class="chip-btn active" title="Toggle Scene & Pool Snapping">
           🧲 Snap
         </button>
+        <select id="snapModeSelect" class="mini-select" title="Snap Mode: Grid, Object Vertices, Both, or None">
+          <option value="both" selected>Grid + Verts</option>
+          <option value="grid">Grid Only</option>
+          <option value="vertices">Vertices Only</option>
+          <option value="none">Snap: None</option>
+        </select>
         <select id="snapGridSelect" class="mini-select" title="Metric Grid Snap Increment">
           <option value="0.1">0.10m</option>
           <option value="0.25" selected>0.25m</option>
@@ -1328,12 +1334,14 @@
             </div>
             <select id="inspMatSwap" class="mini-select full-w"></select>
             <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(56, 189, 248, 0.22)">
-              <div style="font-size: 9.5px; font-weight: 700; color: #38bdf8; letter-spacing: 0.05em; margin-bottom: 4px">✨ SUPER DUPER PROCEDURAL + PBR MATERIALS</div>
+              <div style="font-size: 9.5px; font-weight: 700; color: #38bdf8; letter-spacing: 0.05em; margin-bottom: 4px">✨ SUPER DUPER MATERIALS (CLICK OR DRAG ONTO 3D)</div>
               <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px">
-                <button id="btnSdGrass" type="button" class="chip-btn" title="Apply Super Duper Mown Grass (Stripes/Boxes + Real 2K PBR) & open draggable Pie Menu">🌿 Mown Grass</button>
-                <button id="btnSdConcrete" type="button" class="chip-btn" title="Apply Super Duper Architectural Concrete (Grey/Panels/Board-Formed + Real 2K PBR)">🧱 Concrete</button>
-                <button id="btnSdWood" type="button" class="chip-btn" title="Apply Super Duper Architectural Wood (Vertical Slats/Planks/Herringbone/Fluted + Real 2K PBR)">🪵 Pro Wood</button>
-                <button id="btnSdGlass" type="button" class="chip-btn" title="Apply Super Duper Pro Glass with Canary Wharf 2K HDRI Fake Reflections & Refraction">🪟 Pro Glass</button>
+                <button id="btnSdGrass" type="button" class="chip-btn" draggable="true" data-sd-kind="mown_grass" title="Click or Drag onto any 3D surface: Super Duper Mown Grass (Stripes/Boxes + Real 2K PBR)">🌿 Mown Grass</button>
+                <button id="btnSdConcrete" type="button" class="chip-btn" draggable="true" data-sd-kind="arch_concrete" title="Click or Drag onto any 3D surface: Super Duper Architectural Concrete">🧱 Concrete</button>
+                <button id="btnSdWood" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_wood" title="Click or Drag onto any 3D surface: Super Duper Architectural Wood">🪵 Pro Wood</button>
+                <button id="btnSdGlass" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_glass" title="Click or Drag onto any 3D surface: Super Duper Pro Glass (HDRI Reflections)">🪟 Pro Glass</button>
+                <button id="btnSdMetal" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_metal" title="Click or Drag onto any 3D surface: Super Duper Pro Metal (Brushed Steel, Black Anodized, Brass, Bronze, Chrome)">⚙️ Pro Metal</button>
+                <button id="btnSdWater" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_water" title="Click or Drag onto any 3D surface: Super Duper AAA Optical Water (Zero-Tiling fBm + Live Planar Mirror)">🌊 AAA Water</button>
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
               <div id="inspSuperDuperParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.35);"></div>
