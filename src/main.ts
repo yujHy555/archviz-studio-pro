@@ -2678,15 +2678,38 @@ class ArchvizStudioProApp {
     }
 
     iesCard?.classList.add('hidden');
-    const mat = this.getSelectedPrimaryMaterial();
-    if (!mat) {
+    const sdParamsEl = document.getElementById('inspSuperDuperParams');
+    const selectedPool = this.superDuperPools?.getPoolByMesh(this.selectedNode as AbstractMesh | TransformNode | null) || null;
+    const mat = this.getSelectedPrimaryMaterial() || selectedPool?.waterMat || null;
+    if (!mat && !selectedPool) {
+      if (sdParamsEl) { sdParamsEl.style.display = 'none'; sdParamsEl.innerHTML = ''; }
       matCard?.classList.add('hidden');
       return;
     }
 
     matCard?.classList.remove('hidden');
     const nameEl = document.getElementById('inspObjName');
-    if (nameEl) nameEl.textContent = this.getSelectedLabel();
+    if (nameEl) nameEl.textContent = selectedPool ? `Super Duper Pool (${selectedPool.params.widthM.toFixed(1)}m × ${selectedPool.params.lengthM.toFixed(1)}m)` : this.getSelectedLabel();
+
+    // Auto-expose ALL Advanced Super Duper Settings in the right-hand Inspector for Pools & Super Duper Materials!
+    if (sdParamsEl) {
+      if (selectedPool) {
+        this.superDuperPools.renderInspectorControls(selectedPool, sdParamsEl);
+        sdParamsEl.style.display = 'block';
+      } else {
+        const sdMesh =
+          this.selectedNode instanceof AbstractMesh
+            ? this.selectedNode
+            : this.selectedFurniture?.meshes.find((m) => m.getTotalVertices() > 0) || null;
+        if (sdMesh && this.superDuperMats?.renderInspectorControls(sdMesh, sdParamsEl)) {
+          sdParamsEl.style.display = 'block';
+        } else {
+          sdParamsEl.style.display = 'none';
+          sdParamsEl.innerHTML = '';
+        }
+      }
+    }
+    if (!mat) return;
 
     // Show ACTUAL PBR Texture Map Previews (Diffuse / Normal / Roughness)
     const renderTexSlot = (thumbId: string, labelId: string, tex: Texture | null | undefined, fallbackColor?: string) => {
@@ -5302,25 +5325,120 @@ class ArchvizStudioProApp {
       const prevMat = targetMesh.material;
       this.superDuperMats.applyToMesh(targetMesh, kind, true);
       const nextMat = targetMesh.material;
+      this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: `Super Duper ${kind.replace('_', ' ')}`,
-        undo: () => { targetMesh.material = prevMat; this.superDuperMats.closePie(); },
-        redo: () => { targetMesh.material = nextMat; },
+        undo: () => { targetMesh.material = prevMat; this.superDuperMats.closePie(); this.syncSelectedInspectors(); },
+        redo: () => { targetMesh.material = nextMat; this.syncSelectedInspectors(); },
       });
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
-      this.toast(`✨ Applied Super Duper ${kind.replace('_', ' ').toUpperCase()} — drag the pie hub anywhere!`);
+      this.toast(`✨ Applied Super Duper ${kind.replace('_', ' ').toUpperCase()} — edit in Inspector or drag the Pie Menu!`);
     };
     document.getElementById('btnSdGrass')?.addEventListener('click', () => applySuperDuperToSelected('mown_grass'));
     document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
     document.getElementById('btnSdWood')?.addEventListener('click', () => applySuperDuperToSelected('pro_wood'));
     document.getElementById('btnSdGlass')?.addEventListener('click', () => applySuperDuperToSelected('pro_glass'));
 
-    // 3D. Super Duper Parametric Swimming Pool — Interactive Click-and-Drag Square Placement on Ground/Terrain!
+    // 3D. Super Duper Parametric Swimming Pool — Interactive Click-and-Drag Square Placement with Architectural Edge & Grid Snapping!
     const btnPoolTop = document.getElementById('btnPlaceSuperDuperPool');
     let poolDragStart: Vector3 | null = null;
     let poolDragPreview: Mesh | null = null;
     let poolDragMat: StandardMaterial | null = null;
+    let poolSnapGuideX: Mesh | null = null;
+    let poolSnapGuideZ: Mesh | null = null;
+    let poolSnapGuideMat: StandardMaterial | null = null;
+    let poolSnapHud: HTMLDivElement | null = null;
+    let cachedArchEdgesX: number[] = [];
+    let cachedArchEdgesZ: number[] = [];
+
+    const collectArchitecturalSnapEdges = () => {
+      const xs: number[] = [];
+      const zs: number[] = [];
+      for (const m of this.scene.meshes) {
+        if (!m || m.isDisposed() || !m.isVisible || m.getTotalVertices() === 0) continue;
+        const n = m.name.toLowerCase();
+        if (
+          n.includes('lawn') || n.includes('terrain') || n.includes('horizon') || n.includes('cloud') ||
+          n.includes('sky') || n.includes('gizmo') || n.includes('sd_pool') || n.includes('sdpooldrag') ||
+          n.includes('poolcut') || n.includes('snapguide') || n.includes('bird') || n.includes('grass')
+        ) continue;
+        m.computeWorldMatrix(true);
+        const bb = m.getBoundingInfo().boundingBox;
+        const w = bb.maximumWorld.x - bb.minimumWorld.x;
+        const d = bb.maximumWorld.z - bb.minimumWorld.z;
+        // Include architectural slabs, patios, decks, walls & building footprints (between 1m and 80m)
+        if ((w >= 1.0 && w <= 80) || (d >= 1.0 && d <= 80)) {
+          xs.push(bb.minimumWorld.x, bb.maximumWorld.x);
+          zs.push(bb.minimumWorld.z, bb.maximumWorld.z);
+        }
+      }
+      cachedArchEdgesX = xs;
+      cachedArchEdgesZ = zs;
+    };
+
+    const snapPoolPoint = (raw: Vector3, freeform: boolean): { pt: Vector3; snapX: number | null; snapZ: number | null; label: string } => {
+      if (freeform) return { pt: raw.clone(), snapX: null, snapZ: null, label: 'FREEFORM (Alt)' };
+      const EDGE_RADIUS = 0.55;
+      const GRID_STEP = 0.25;
+      let x = raw.x;
+      let z = raw.z;
+      let snapX: number | null = null;
+      let snapZ: number | null = null;
+
+      let bestDx = EDGE_RADIUS;
+      for (const ex of cachedArchEdgesX) {
+        const dx = Math.abs(raw.x - ex);
+        if (dx < bestDx) { bestDx = dx; snapX = ex; }
+      }
+      let bestDz = EDGE_RADIUS;
+      for (const ez of cachedArchEdgesZ) {
+        const dz = Math.abs(raw.z - ez);
+        if (dz < bestDz) { bestDz = dz; snapZ = ez; }
+      }
+
+      if (snapX !== null) x = snapX;
+      else x = Math.round(raw.x / GRID_STEP) * GRID_STEP;
+
+      if (snapZ !== null) z = snapZ;
+      else z = Math.round(raw.z / GRID_STEP) * GRID_STEP;
+
+      const label =
+        snapX !== null && snapZ !== null
+          ? '🧲 SNAPPED TO CORNER EDGE'
+          : snapX !== null || snapZ !== null
+          ? '🧲 SNAPPED TO ARCH EDGE'
+          : '⊞ 0.25m GRID SNAP';
+      return { pt: new Vector3(x, raw.y, z), snapX, snapZ, label };
+    };
+
+    const ensurePoolSnapVisuals = () => {
+      if (!poolSnapGuideMat) {
+        poolSnapGuideMat = new StandardMaterial('PoolSnapGuideMat', this.scene);
+        poolSnapGuideMat.diffuseColor = Color3.FromHexString('#38bdf8');
+        poolSnapGuideMat.emissiveColor = Color3.FromHexString('#22d3ee');
+        poolSnapGuideMat.disableLighting = true;
+        poolSnapGuideMat.alpha = 0.88;
+      }
+      if (!poolSnapGuideX) {
+        poolSnapGuideX = MeshBuilder.CreateBox('PoolSnapGuideX', { width: 0.06, height: 0.04, depth: 34 }, this.scene);
+        poolSnapGuideX.material = poolSnapGuideMat;
+        poolSnapGuideX.isPickable = false;
+        poolSnapGuideX.isVisible = false;
+      }
+      if (!poolSnapGuideZ) {
+        poolSnapGuideZ = MeshBuilder.CreateBox('PoolSnapGuideZ', { width: 34, height: 0.04, depth: 0.06 }, this.scene);
+        poolSnapGuideZ.material = poolSnapGuideMat;
+        poolSnapGuideZ.isPickable = false;
+        poolSnapGuideZ.isVisible = false;
+      }
+      if (!poolSnapHud) {
+        poolSnapHud = document.createElement('div');
+        poolSnapHud.style.cssText =
+          'position:fixed;pointer-events:none;z-index:9700;padding:5px 10px;border-radius:8px;background:rgba(15,23,42,0.92);border:1px solid #22d3ee;color:#f8fafc;font-size:11px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,0.45);display:none;white-space:nowrap;';
+        document.body.appendChild(poolSnapHud);
+      }
+    };
 
     const raycastGroundPlane = (): Vector3 | null => {
       const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => {
@@ -5328,7 +5446,6 @@ class ArchvizStudioProApp {
         return m === this.terrainSystem?.terrainMesh || m.name.toLowerCase().includes('lawn') || m.name.toLowerCase().includes('floor') || m.name.toLowerCase().includes('ground');
       });
       if (pick?.hit && pick.pickedPoint) return pick.pickedPoint.clone();
-      // Fallback analytic ground plane Y = -0.18 so dragging works seamlessly ANYWHERE on the infinite ground!
       const ray = this.scene.createPickingRay(this.scene.pointerX, this.scene.pointerY, Matrix.Identity(), this.scene.activeCamera);
       if (Math.abs(ray.direction.y) < 1e-4) return null;
       const t = (-0.18 - ray.origin.y) / ray.direction.y;
@@ -5339,7 +5456,18 @@ class ArchvizStudioProApp {
     const clearPoolDragPreview = () => {
       if (poolDragPreview) { poolDragPreview.dispose(); poolDragPreview = null; }
       if (poolDragMat) { poolDragMat.dispose(); poolDragMat = null; }
+      if (poolSnapGuideX) { poolSnapGuideX.dispose(); poolSnapGuideX = null; }
+      if (poolSnapGuideZ) { poolSnapGuideZ.dispose(); poolSnapGuideZ = null; }
+      if (poolSnapGuideMat) { poolSnapGuideMat.dispose(); poolSnapGuideMat = null; }
+      if (poolSnapHud) { poolSnapHud.remove(); poolSnapHud = null; }
       poolDragStart = null;
+    };
+
+    this.superDuperPools.onParamsChanged = (pool) => {
+      if (this.superDuperPools.getPoolByMesh(this.selectedNode as AbstractMesh | TransformNode | null)?.id === pool.id) {
+        const nameEl = document.getElementById('inspObjName');
+        if (nameEl) nameEl.textContent = `Super Duper Pool (${pool.params.widthM.toFixed(1)}m × ${pool.params.lengthM.toFixed(1)}m)`;
+      }
     };
 
     btnPoolTop?.addEventListener('click', () => {
@@ -5348,7 +5476,9 @@ class ArchvizStudioProApp {
       if (this.poolPlaceMode) {
         this.scatterBrush.setActive(false);
         this.terrainSystem.activeTool = 'none';
-        this.toast('🏊 Pool Drag Mode ON — Click & DRAG a rectangle on the ground to create your parametric pool!');
+        collectArchitecturalSnapEdges();
+        ensurePoolSnapVisuals();
+        this.toast('🏊 Pool Drag Mode ON — Magnetic Edge & 0.25m Grid Snapping active! (Hold Alt for freeform)');
       } else {
         clearPoolDragPreview();
         this.toast('🏊 Pool Drag Mode OFF');
@@ -5358,8 +5488,10 @@ class ArchvizStudioProApp {
     this.canvas.addEventListener('pointerdown', (ev) => {
       if (ev.button !== 0 || this.charController.active) return;
       if (this.poolPlaceMode) {
-        const pt = raycastGroundPlane();
-        if (!pt) return;
+        const raw = raycastGroundPlane();
+        if (!raw) return;
+        const snapped = snapPoolPoint(raw, ev.altKey);
+        const pt = snapped.pt;
         this.orbitCam.detachControl();
         poolDragStart = pt;
         poolDragMat = new StandardMaterial('SDPoolDragPreviewMat', this.scene);
@@ -5375,30 +5507,63 @@ class ArchvizStudioProApp {
       }
       const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY);
       const hitPool = pick?.pickedMesh ? this.superDuperPools.getPoolByMesh(pick.pickedMesh) : null;
-      if (hitPool && ev.detail >= 2) {
-        this.superDuperPools.openDraggablePie(hitPool);
+      if (hitPool) {
+        this.selectedNode = hitPool.root;
+        this.syncSelectedInspectors();
+        if (ev.detail >= 2) {
+          this.superDuperPools.openDraggablePie(hitPool);
+        }
       }
     });
 
-    this.canvas.addEventListener('pointermove', () => {
-      if (!this.poolPlaceMode || !poolDragStart || !poolDragPreview) return;
-      const cur = raycastGroundPlane();
-      if (!cur) return;
-      const cx = (poolDragStart.x + cur.x) * 0.5;
-      const cz = (poolDragStart.z + cur.z) * 0.5;
-      const w = Math.max(1.5, Math.abs(cur.x - poolDragStart.x));
-      const l = Math.max(1.5, Math.abs(cur.z - poolDragStart.z));
-      poolDragPreview.position.set(cx, poolDragStart.y + 0.05, cz);
-      poolDragPreview.scaling.set(w, 1, l);
+    this.canvas.addEventListener('pointermove', (ev) => {
+      if (!this.poolPlaceMode) return;
+      const raw = raycastGroundPlane();
+      if (!raw) return;
+      ensurePoolSnapVisuals();
+      const snapped = snapPoolPoint(raw, ev.altKey);
+      const cur = snapped.pt;
+
+      if (poolSnapGuideX) {
+        poolSnapGuideX.isVisible = snapped.snapX !== null;
+        if (snapped.snapX !== null) poolSnapGuideX.position.set(snapped.snapX, cur.y + 0.07, cur.z);
+      }
+      if (poolSnapGuideZ) {
+        poolSnapGuideZ.isVisible = snapped.snapZ !== null;
+        if (snapped.snapZ !== null) poolSnapGuideZ.position.set(cur.x, cur.y + 0.07, snapped.snapZ);
+      }
+
+      if (poolDragStart && poolDragPreview) {
+        const cx = (poolDragStart.x + cur.x) * 0.5;
+        const cz = (poolDragStart.z + cur.z) * 0.5;
+        const w = Math.max(1.5, Math.abs(cur.x - poolDragStart.x));
+        const l = Math.max(1.5, Math.abs(cur.z - poolDragStart.z));
+        poolDragPreview.position.set(cx, poolDragStart.y + 0.05, cz);
+        poolDragPreview.scaling.set(w, 1, l);
+        if (poolSnapHud) {
+          poolSnapHud.style.display = 'block';
+          poolSnapHud.style.left = `${ev.clientX + 16}px`;
+          poolSnapHud.style.top = `${ev.clientY - 12}px`;
+          poolSnapHud.innerHTML = `<span style="color:#67e8f9">${w.toFixed(2)}m × ${l.toFixed(2)}m</span> <span style="color:#94a3b8;font-size:10px">• ${snapped.label}</span>`;
+        }
+      } else if (poolSnapHud) {
+        poolSnapHud.style.display = 'block';
+        poolSnapHud.style.left = `${ev.clientX + 16}px`;
+        poolSnapHud.style.top = `${ev.clientY - 12}px`;
+        poolSnapHud.innerHTML = `<span style="color:#67e8f9">Click & Drag Pool</span> <span style="color:#94a3b8;font-size:10px">• ${snapped.label}</span>`;
+      }
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (ev) => {
       if (!this.poolPlaceMode || !poolDragStart) return;
-      const end = raycastGroundPlane() || poolDragStart.clone().add(new Vector3(5.5, 0, 10));
+      const rawEnd = raycastGroundPlane() || poolDragStart.clone().add(new Vector3(5.5, 0, 10));
+      const end = snapPoolPoint(rawEnd, ev.altKey).pt;
       const cx = (poolDragStart.x + end.x) * 0.5;
       const cz = (poolDragStart.z + end.z) * 0.5;
-      const w = Math.max(3.0, Math.min(20, Math.round(Math.abs(end.x - poolDragStart.x) * 2) / 2 || 5.5));
-      const l = Math.max(3.5, Math.min(26, Math.round(Math.abs(end.z - poolDragStart.z) * 2) / 2 || 10.5));
+      const rawW = Math.abs(end.x - poolDragStart.x);
+      const rawL = Math.abs(end.z - poolDragStart.z);
+      const w = Math.max(3.0, Math.min(20, Math.round((rawW || 5.5) * 4) / 4));
+      const l = Math.max(3.5, Math.min(26, Math.round((rawL || 10.5) * 4) / 4));
       const gy = this.terrainSystem?.isActive ? (this.terrainSystem.getHeightAt(cx, cz) ?? poolDragStart.y) : poolDragStart.y;
       clearPoolDragPreview();
       this.poolPlaceMode = false;
@@ -5406,22 +5571,28 @@ class ArchvizStudioProApp {
       if (!this.charController.active) this.orbitCam.attachControl(false, true, 2);
       const pool = this.superDuperPools.spawnPoolAt(new Vector3(cx, gy, cz), { widthM: w, lengthM: l });
       this.selectedNode = pool.root;
+      this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: 'Place Super Duper Pool',
-        undo: () => { pool.root.setEnabled(false); this.superDuperPools.closePie(); },
-        redo: () => { pool.root.setEnabled(true); },
+        undo: () => { pool.root.setEnabled(false); this.superDuperPools.closePie(); this.syncSelectedInspectors(); },
+        redo: () => { pool.root.setEnabled(true); this.syncSelectedInspectors(); },
       });
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
-      this.toast(`🏊 Created ${w.toFixed(1)}m × ${l.toFixed(1)}m Super Duper Pool! Customize live in the Pie Menu!`);
+      this.toast(`🏊 Created ${w.toFixed(2)}m × ${l.toFixed(2)}m Super Duper Pool! All AAA Water & Pool settings live in Inspector & Pie Menu!`);
     });
     document.getElementById('btnSdOpenPie')?.addEventListener('click', () => {
+      const hitPool = this.superDuperPools?.getPoolByMesh(this.selectedNode as AbstractMesh | TransformNode | null);
+      if (hitPool) {
+        this.superDuperPools.openDraggablePie(hitPool);
+        return;
+      }
       const targetMesh =
         this.selectedNode instanceof AbstractMesh
           ? this.selectedNode
           : this.selectedFurniture?.meshes.find((m) => m.getTotalVertices() > 0) || null;
       if (!targetMesh) {
-        this.toast('Select a surface with a Super Duper Material first!');
+        this.toast('Select a surface with a Super Duper Material or Pool first!');
         return;
       }
       const kind = this.superDuperMats.getMeshSuperDuperKind(targetMesh);
@@ -5429,6 +5600,7 @@ class ArchvizStudioProApp {
         this.superDuperMats.openDraggablePie(targetMesh);
       } else {
         this.superDuperMats.applyToMesh(targetMesh, 'mown_grass', true);
+        this.syncSelectedInspectors();
       }
     });
     window.addEventListener('keydown', (e) => {

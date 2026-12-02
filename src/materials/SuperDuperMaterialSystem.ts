@@ -720,4 +720,183 @@ export class SuperDuperMaterialSystem {
     document.body.appendChild(wrap);
     this.pieEl = wrap;
   }
+
+  /**
+   * Renders ALL advanced Super Duper Material controls right inside the Right-Hand Inspector Panel
+   * whenever a surface/object with a Super Duper Material is selected!
+   */
+  public renderInspectorControls(mesh: AbstractMesh, container: HTMLElement): boolean {
+    const activeInst = this.instances.get(mesh) || this.instanceByMeshName.get(mesh.name);
+    if (!activeInst) return false;
+    container.innerHTML = '';
+
+    const titleLabel =
+      activeInst.kind === 'mown_grass'
+        ? '🌿 SUPER DUPER MOWN GRASS'
+        : activeInst.kind === 'arch_concrete'
+        ? '🧱 SUPER DUPER CONCRETE'
+        : activeInst.kind === 'pro_wood'
+        ? '🪵 SUPER DUPER PRO WOOD'
+        : '🪟 SUPER DUPER PRO GLASS (HDRI)';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;';
+    head.innerHTML = `<span style="font-size:10px;font-weight:800;color:#38bdf8;letter-spacing:0.05em">${titleLabel}</span>`;
+    const pieBtn = document.createElement('button');
+    pieBtn.type = 'button';
+    pieBtn.className = 'chip-btn';
+    pieBtn.style.cssText = 'padding:2px 7px;font-size:9px;';
+    pieBtn.textContent = '🎛️ Pie';
+    pieBtn.addEventListener('click', () => this.openDraggablePie(mesh, activeInst));
+    head.appendChild(pieBtn);
+    container.appendChild(head);
+
+    const addSelect = (label: string, options: Array<{ id: string; label: string }>, cur: string, onChange: (v: string) => void) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;font-size:10.5px;';
+      const lbl = document.createElement('span');
+      lbl.style.color = '#cbd5e1';
+      lbl.textContent = label;
+      const sel = document.createElement('select');
+      sel.style.cssText = 'flex:1;max-width:145px;background:#0f172a;color:#e2e8f0;border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:3px 5px;font-size:10px;';
+      for (const o of options) {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.label;
+        if (o.id === cur) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => onChange(sel.value));
+      row.appendChild(lbl);
+      row.appendChild(sel);
+      container.appendChild(row);
+    };
+
+    const addSlider = (label: string, min: number, max: number, step: number, val: number, fmt: (v: number) => string, onChange: (v: number) => void) => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'margin-bottom:5px;';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;';
+      const lbl = document.createElement('span');
+      lbl.style.color = '#cbd5e1';
+      lbl.textContent = label;
+      const vEl = document.createElement('span');
+      vEl.style.cssText = 'color:#38bdf8;font-weight:700;';
+      vEl.textContent = fmt(val);
+      top.appendChild(lbl);
+      top.appendChild(vEl);
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      inp.value = String(val);
+      inp.style.cssText = 'width:100%;accent-color:#38bdf8;cursor:pointer;';
+      inp.addEventListener('input', () => {
+        const v = Number(inp.value);
+        vEl.textContent = fmt(v);
+        onChange(v);
+      });
+      wrap.appendChild(top);
+      wrap.appendChild(inp);
+      container.appendChild(wrap);
+    };
+
+    const addColor = (label: string, val: string, onChange: (hex: string) => void) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-size:10.5px;';
+      const lbl = document.createElement('span');
+      lbl.style.color = '#cbd5e1';
+      lbl.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = 'color';
+      inp.value = val;
+      inp.className = 'color-swatch';
+      inp.addEventListener('input', () => onChange(inp.value));
+      row.appendChild(lbl);
+      row.appendChild(inp);
+      container.appendChild(row);
+    };
+
+    if (activeInst.kind === 'mown_grass' && activeInst.grass) {
+      const g = activeInst.grass;
+      addSelect(
+        'Mow Pattern',
+        [
+          { id: 'stripes', label: 'Stripes' },
+          { id: 'boxes', label: 'Checkerboard Boxes' },
+          { id: 'diagonal', label: 'Diagonal Stripes' },
+          { id: 'organic', label: 'Organic Estate' },
+        ],
+        g.style,
+        (v) => { g.style = v as SuperDuperGrassParams['style']; void this.renderGrassTexture(activeInst); }
+      );
+      addSlider('Pattern Size', 2, 20, 1, g.patternSize, (v) => `${v}×`, (v) => { g.patternSize = v; void this.renderGrassTexture(activeInst); });
+      addSlider('Mow Contrast', 0, 1, 0.05, g.mowContrast, (v) => `${Math.round(v * 100)}%`, (v) => { g.mowContrast = v; void this.renderGrassTexture(activeInst); });
+      addSlider('Real 2K PBR Grass', 0, 1, 0.05, g.pbrShowThrough, (v) => `${Math.round(v * 100)}%`, (v) => { g.pbrShowThrough = v; void this.renderGrassTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, g.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { g.uvScale = v; void this.renderGrassTexture(activeInst); });
+      addSlider('Roughness', 0.55, 1.0, 0.02, g.roughness, (v) => v.toFixed(2), (v) => { g.roughness = v; void this.renderGrassTexture(activeInst); });
+      addColor('Lush Grass Tint', g.lushTint, (hex) => { g.lushTint = hex; void this.renderGrassTexture(activeInst); });
+    } else if (activeInst.kind === 'arch_concrete' && activeInst.concrete) {
+      const c = activeInst.concrete;
+      addSelect(
+        'Concrete Style',
+        [
+          { id: 'cast_panels', label: 'Cast Panels' },
+          { id: 'board_formed', label: 'Board-Formed' },
+          { id: 'polished_trowel', label: 'Polished Trowel' },
+          { id: 'brutalist', label: 'Brutalist Raw' },
+        ],
+        c.style,
+        (v) => { c.style = v as SuperDuperConcreteParams['style']; void this.renderConcreteTexture(activeInst); }
+      );
+      addSelect(
+        'Grey Tone Preset',
+        [
+          { id: '#d4d8dc', label: 'Light Architectural Grey' },
+          { id: '#9ca3ab', label: 'Mid Neutral Grey' },
+          { id: '#525860', label: 'Charcoal Concrete' },
+          { id: '#c8c2b8', label: 'Warm Greige' },
+        ],
+        c.tint.toLowerCase(),
+        (v) => { c.tint = v; void this.renderConcreteTexture(activeInst); }
+      );
+      addSlider('Panel Size', 2, 16, 1, c.panelSize, (v) => `${v}×`, (v) => { c.panelSize = v; void this.renderConcreteTexture(activeInst); });
+      addSlider('Seam Contrast', 0, 1, 0.05, c.seamContrast, (v) => `${Math.round(v * 100)}%`, (v) => { c.seamContrast = v; void this.renderConcreteTexture(activeInst); });
+      addSlider('Real 2K PBR Show', 0, 1, 0.05, c.pbrShowThrough, (v) => `${Math.round(v * 100)}%`, (v) => { c.pbrShowThrough = v; void this.renderConcreteTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, c.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { c.uvScale = v; void this.renderConcreteTexture(activeInst); });
+      addSlider('Roughness', 0.15, 0.98, 0.03, c.roughness, (v) => v.toFixed(2), (v) => { c.roughness = v; void this.renderConcreteTexture(activeInst); });
+      addColor('Custom Concrete Tint', c.tint, (hex) => { c.tint = hex; void this.renderConcreteTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_wood' && activeInst.wood) {
+      const w = activeInst.wood;
+      addSelect(
+        'Wood Pattern',
+        [
+          { id: 'vertical_slats', label: 'Vertical Architectural Slats' },
+          { id: 'wide_planks', label: 'Wide Planks' },
+          { id: 'herringbone', label: 'Herringbone Parquet' },
+          { id: 'fluted_acoustic', label: 'Fluted Acoustic' },
+        ],
+        w.style,
+        (v) => { w.style = v as SuperDuperWoodParams['style']; void this.renderWoodTexture(activeInst); }
+      );
+      addSlider('Slat / Plank Count', 4, 28, 1, w.slatCount, (v) => `${v}×`, (v) => { w.slatCount = v; void this.renderWoodTexture(activeInst); });
+      addSlider('Groove Depth', 0, 1, 0.05, w.grooveContrast, (v) => `${Math.round(v * 100)}%`, (v) => { w.grooveContrast = v; void this.renderWoodTexture(activeInst); });
+      addSlider('Real 2K PBR Oak', 0, 1, 0.05, w.pbrShowThrough, (v) => `${Math.round(v * 100)}%`, (v) => { w.pbrShowThrough = v; void this.renderWoodTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, w.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { w.uvScale = v; void this.renderWoodTexture(activeInst); });
+      addSlider('Varnish Roughness', 0.14, 0.92, 0.03, w.roughness, (v) => v.toFixed(2), (v) => { w.roughness = v; void this.renderWoodTexture(activeInst); });
+      addColor('Wood Stain Tint', w.stainTint, (hex) => { w.stainTint = hex; void this.renderWoodTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
+      const g = activeInst.glass;
+      addSlider('HDRI Fake Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });
+      addSlider('Fake Refraction Bow', 0, 1.0, 0.05, g.fakeRefraction, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); });
+      addSlider('Fresnel Power', 1.0, 5.0, 0.1, g.fresnelPower, (v) => v.toFixed(1), (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); });
+      addSlider('Base Opacity', 0.04, 0.65, 0.02, g.baseOpacity, (v) => `${Math.round(v * 100)}%`, (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); });
+      addSlider('Refractive Index (IOR)', 1.1, 2.2, 0.02, g.ior, (v) => v.toFixed(2), (v) => { g.ior = v; this.applyGlassParams(activeInst); });
+      addSlider('Glass Roughness', 0.01, 0.42, 0.01, g.roughness, (v) => v.toFixed(2), (v) => { g.roughness = v; this.applyGlassParams(activeInst); });
+      addColor('Architectural Tint', g.tint, (hex) => { g.tint = hex; this.applyGlassParams(activeInst); });
+    }
+
+    return true;
+  }
 }

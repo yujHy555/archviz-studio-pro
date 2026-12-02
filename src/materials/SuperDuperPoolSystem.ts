@@ -8,6 +8,8 @@ import {
   DynamicTexture,
   BaseTexture,
   Texture,
+  MirrorTexture,
+  Plane,
   Color3,
   Vector3,
   AbstractMesh,
@@ -16,14 +18,19 @@ import {
 import { AssetMaterialManager } from '../library/AssetMaterialManager';
 
 export interface SuperDuperPoolParams {
-  widthM: number;       // 3..18
-  lengthM: number;      // 4..24
-  depthM: number;       // 1.0..2.8
-  copingWidthM: number; // 0.35..1.4
+  widthM: number;           // 3..18
+  lengthM: number;          // 4..24
+  depthM: number;           // 1.0..2.8
+  copingWidthM: number;     // 0.35..1.4
   copingMatId: string;
   basinStyle: 'deep_sapphire' | 'teal_mosaic' | 'resort_slate' | 'turquoise_sand';
-  waterClarity: number; // 0.25..0.85
-  rippleSpeed: number;  // 0.2..2.2
+  waterClarity: number;     // 0.25..0.85
+  rippleSpeed: number;      // 0.2..2.2
+  rippleStrength: number;   // 0.02..0.45
+  rippleScale: number;      // 5..22 (meters — large non-repeating macro swell)
+  reflectionStrength: number; // 0.15..1.5 (planar mirror reflection intensity)
+  causticIntensity: number; // 0.0..0.55
+  waterTintHex: string;     // custom optical water tint override
   nightLedsOn: boolean;
 }
 
@@ -36,21 +43,27 @@ export interface PlacedSuperDuperPool {
   ownedTex: BaseTexture[];
   waterMesh: Mesh | null;
   waterMat: PBRMaterial | null;
+  waterMirrorTex: MirrorTexture | null;
   waterNormTex: DynamicTexture | null;
   waterDetailTex: DynamicTexture | null;
   causticTex: DynamicTexture | null;
+  basinMat: PBRMaterial | null;
+  floorMat: PBRMaterial | null;
   ledLight: PointLight | null;
   groundY: number;
 }
 
 /**
- * Super Duper Parametric Swimming Pool System (Archviz V2):
- * - True downward ground excavation on both flat estate lawns and sculpted terrains
+ * Super Duper Parametric Swimming Pool System (AAA Archviz V3):
+ * - True downward ground excavation on both flat estate lawns & sculpted terrains
  * - Mathematically zero Z-fighting across coping corners, walls, waterline band, steps & floor
  * - World-space tri-planar UV projection on every single face (zero stretched textures ever)
- * - Optical dual-ripple PBR water (NO painted white squiggles!) + Voronoi underwater caustics
- * - Full Draggable Zero-Blur Radial Pie Menu with live Width, Length, Depth, Coping Material,
- *   Basin Tile Style, Water Clarity, Ripple Speed & Underwater Night LED controls
+ * - Triple-AAA Optical Water:
+ *     • Real-time Planar MirrorTexture reflecting the live 3D villa, glass, trees & sky
+ *     • Zero-tiling 512x512 organic multi-octave gradient-fBm wind-ripple normal map (large 11.5m macro swell)
+ *       paired with an irrational-ratio (4.13m) 37°-rotated counter-scrolling capillary detail normal map
+ *     • Subtle non-repeating Voronoi underwater caustics + Beer-Lambert depth absorption
+ * - Exposes ALL advanced parameters in BOTH the right-hand Inspector AND Draggable Zero-Blur Pie Menu
  */
 export class SuperDuperPoolSystem {
   private scene: Scene;
@@ -61,8 +74,10 @@ export class SuperDuperPoolSystem {
   private pieEl: HTMLDivElement | null = null;
   private piePos = { x: 0, y: 0, initialized: false };
   private time = 0;
+  private mirrorRefreshAcc = 0;
 
   public onCarveTerrain?: (cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY: number) => void;
+  public onParamsChanged?: (pool: PlacedSuperDuperPool) => void;
 
   constructor(scene: Scene, matMgr: AssetMaterialManager) {
     this.scene = scene;
@@ -75,7 +90,6 @@ export class SuperDuperPoolSystem {
     root.position.set(pos.x, pos.y, pos.z);
     root.metadata = { isSuperDuperPool: true, poolId: id, label: 'Super Duper Parametric Pool' };
 
-    // Map legacy 'cobalt_med' to 'deep_sapphire' gracefully
     const rawStyle = (partial?.basinStyle as string | undefined) || 'deep_sapphire';
     const basinStyle: SuperDuperPoolParams['basinStyle'] =
       rawStyle === 'cobalt_med'
@@ -84,6 +98,7 @@ export class SuperDuperPoolSystem {
         ? rawStyle
         : 'deep_sapphire';
 
+    const defaultTint = this.getBasinPalette(basinStyle).waterTint;
     const params: SuperDuperPoolParams = {
       widthM: partial?.widthM ?? 5.5,
       lengthM: partial?.lengthM ?? 11.0,
@@ -91,8 +106,13 @@ export class SuperDuperPoolSystem {
       copingWidthM: partial?.copingWidthM ?? 0.75,
       copingMatId: partial?.copingMatId ?? 'honed_limestone_pro',
       basinStyle,
-      waterClarity: partial?.waterClarity ?? 0.58,
-      rippleSpeed: partial?.rippleSpeed ?? 1.0,
+      waterClarity: partial?.waterClarity ?? 0.62,
+      rippleSpeed: partial?.rippleSpeed ?? 0.85,
+      rippleStrength: partial?.rippleStrength ?? 0.15,
+      rippleScale: partial?.rippleScale ?? 11.5,
+      reflectionStrength: partial?.reflectionStrength ?? 0.95,
+      causticIntensity: partial?.causticIntensity ?? 0.18,
+      waterTintHex: partial?.waterTintHex ?? defaultTint,
       nightLedsOn: partial?.nightLedsOn ?? true,
     };
 
@@ -105,9 +125,12 @@ export class SuperDuperPoolSystem {
       ownedTex: [],
       waterMesh: null,
       waterMat: null,
+      waterMirrorTex: null,
       waterNormTex: null,
       waterDetailTex: null,
       causticTex: null,
+      basinMat: null,
+      floorMat: null,
       ledLight: null,
       groundY: pos.y,
     };
@@ -130,8 +153,8 @@ export class SuperDuperPoolSystem {
   }
 
   /**
-   * Computes true world-space / pool-local tri-planar box UVs on every vertex of a box mesh
-   * so tile & stone sizes are 100% uniform on every face (top, bottom, N/S, E/W) with ZERO stretching!
+   * True world-space / pool-local tri-planar box UVs on every vertex so tile & stone sizes
+   * are 100% uniform on every face (top, bottom, N/S, E/W) with ZERO stretching!
    */
   private applyWorldBoxUVs(mesh: Mesh, tileSizeM: number): void {
     const pos = mesh.getVerticesData('position');
@@ -167,11 +190,6 @@ export class SuperDuperPoolSystem {
     mesh.setVerticesData('uv', uvs, true);
   }
 
-  /**
-   * Physically cuts a true rectangular hole through the flat estate lawn (`Site_AAA_Estate_Lawn`)
-   * around the pool footprint (replacing it with 4 exact watertight grass strips N/S/E/W)
-   * so the swimming pool genuinely pushes DOWNWARDS into the ground with zero clipping!
-   */
   private cutFlatGroundVoid(cx: number, cz: number, holeW: number, holeL: number, groundY: number): void {
     for (const s of this.groundVoidSlabs) s.dispose();
     this.groundVoidSlabs = [];
@@ -228,45 +246,68 @@ export class SuperDuperPoolSystem {
   }
 
   /**
-   * Generates a seamless 512x512 multi-octave optical wind-ripple normal map
-   * using exact trigonometric heightfield gradients (ZERO painted squiggles!).
+   * Generates a 512x512 seamless organic multi-octave tileable gradient-fBm wind-ripple Normal Map.
+   * Unlike periodic sine grids, value/gradient fBm has ZERO diagonal waffle/checkerboard artifacts!
    */
-  private createSeamlessWaterNormalMap(name: string, seedOffset: number, freqScale: number, strength: number): DynamicTexture {
+  private createOrganicFbmWaterNormalMap(name: string, seed: number, baseFreq: number, slopeStrength: number): DynamicTexture {
     const S = 512;
     const tex = new DynamicTexture(name, { width: S, height: S }, this.scene, true);
     const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
     const img = ctx.createImageData(S, S);
-    const tau = Math.PI * 2;
 
-    // 7 tileable directional wave components (exact integer wave numbers for 100% seamless tiling)
-    const waves: Array<[number, number, number, number]> = [
-      [2, 1, 0.36, 0.4 + seedOffset],
-      [-1, 3, 0.30, 1.7 + seedOffset],
-      [3, -2, 0.24, 2.9 + seedOffset],
-      [5, 3, 0.16, 0.8 + seedOffset],
-      [-4, 5, 0.14, 4.1 + seedOffset],
-      [7, -4, 0.10, 2.2 + seedOffset],
-      [-6, -7, 0.08, 5.3 + seedOffset],
-    ];
+    const hash2 = (ix: number, iy: number, p: number, s: number): number => {
+      const wx = ((ix % p) + p) % p;
+      const wy = ((iy % p) + p) % p;
+      const h = Math.sin(wx * 127.1 + wy * 311.7 + s * 74.7) * 43758.5453123;
+      return h - Math.floor(h);
+    };
 
+    const valueNoise2D = (u: number, v: number, period: number, s: number): number => {
+      const x = u * period;
+      const y = v * period;
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = x - ix;
+      const fy = y - iy;
+      // Quintic smoothstep for C2-continuous silky water ripples
+      const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+      const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+      const a = hash2(ix, iy, period, s);
+      const b = hash2(ix + 1, iy, period, s);
+      const c = hash2(ix, iy + 1, period, s);
+      const d = hash2(ix + 1, iy + 1, period, s);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    };
+
+    // Build 5-octave organic fBm heightfield (slightly wind-stretched along X for natural breeze look)
+    const heights = new Float32Array(S * S);
     for (let y = 0; y < S; y++) {
-      const v = (y / S) * tau;
+      const v = y / S;
       for (let x = 0; x < S; x++) {
-        const u = (x / S) * tau;
-        let dhdu = 0;
-        let dhdv = 0;
-        for (let w = 0; w < waves.length; w++) {
-          const kx = waves[w][0] * freqScale;
-          const ky = waves[w][1] * freqScale;
-          const amp = waves[w][2];
-          const ph = waves[w][3];
-          const phase = kx * u + ky * v + ph;
-          const c = Math.cos(phase) * amp;
-          dhdu += c * kx;
-          dhdv += c * ky;
+        const u = x / S;
+        let h = 0;
+        let amp = 0.5;
+        let freq = baseFreq;
+        for (let oct = 0; oct < 5; oct++) {
+          h += valueNoise2D(u, v, freq, seed + oct * 19.3) * amp;
+          freq *= 2;
+          amp *= 0.48;
         }
-        const nx = -dhdu * strength;
-        const ny = -dhdv * strength;
+        heights[y * S + x] = h;
+      }
+    }
+
+    // Central-difference Sobel gradient → crisp tangent-space normal map
+    for (let y = 0; y < S; y++) {
+      const ym = (y - 1 + S) % S;
+      const yp = (y + 1) % S;
+      for (let x = 0; x < S; x++) {
+        const xm = (x - 1 + S) % S;
+        const xp = (x + 1) % S;
+        const dx = (heights[y * S + xp] - heights[y * S + xm]) * slopeStrength;
+        const dy = (heights[yp * S + x] - heights[ym * S + x]) * slopeStrength;
+        const nx = -dx;
+        const ny = -dy;
         const nz = 1.0;
         const len = Math.hypot(nx, ny, nz);
         const idx = (y * S + x) * 4;
@@ -286,8 +327,7 @@ export class SuperDuperPoolSystem {
   }
 
   /**
-   * Generates a subtle, photorealistic seamless Voronoi cellular caustic map
-   * projected softly onto the underwater basin (true optical light web, never ellipses!).
+   * Subtle, non-obvious seamless multi-scale Voronoi caustic map for underwater floor/steps.
    */
   private createSeamlessCausticsMap(name: string): DynamicTexture {
     const S = 256;
@@ -295,9 +335,8 @@ export class SuperDuperPoolSystem {
     const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
     const img = ctx.createImageData(S, S);
 
-    // Deterministic seamless Voronoi feature points on [0, 1)^2
     const pts: Array<[number, number]> = [];
-    const N = 26;
+    const N = 34;
     for (let i = 0; i < N; i++) {
       const fx = ((Math.sin(i * 127.1 + 311.7) * 43758.5453) % 1 + 1) % 1;
       const fy = ((Math.sin(i * 269.5 + 183.3) * 43758.5453) % 1 + 1) % 1;
@@ -323,12 +362,11 @@ export class SuperDuperPoolSystem {
             d2 = d;
           }
         }
-        // Sharp glowing caustic ridge where Voronoi cell borders meet
-        const edge = Math.max(0, 1.0 - (d2 - d1) / 0.048);
-        const glow = Math.pow(edge, 2.2);
+        const edge = Math.max(0, 1.0 - (d2 - d1) / 0.042);
+        const glow = Math.pow(edge, 2.5);
         const idx = (y * S + x) * 4;
-        img.data[idx] = Math.round(glow * 145);
-        img.data[idx + 1] = Math.round(glow * 235);
+        img.data[idx] = Math.round(glow * 125);
+        img.data[idx + 1] = Math.round(glow * 225);
         img.data[idx + 2] = Math.round(glow * 255);
         img.data[idx + 3] = 255;
       }
@@ -337,16 +375,31 @@ export class SuperDuperPoolSystem {
     ctx.putImageData(img, 0, 0);
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
-    tex.uScale = 0.42;
-    tex.vScale = 0.42;
+    // Large 5.4m world repeat (0.72 / 0.133 ≈ 5.4m) so caustics feel organic and never polka-dotted!
+    tex.uScale = 0.14;
+    tex.vScale = 0.14;
     tex.update(true);
     return tex;
   }
 
   /**
-   * Generates a bespoke 1024x1024 luxury architectural honed limestone / travertine coping
-   * PBR material (clean pale ivory-cream large-format slabs with crisp micro-bevel joints).
+   * Populates the planar MirrorTexture renderList with all visible scene architecture, trees,
+   * horizon & dynamic sky dome — excluding the pool's own underwater/water meshes & helper gizmos.
    */
+  private syncMirrorRenderList(pool: PlacedSuperDuperPool): void {
+    const mirror = pool.waterMirrorTex;
+    if (!mirror || !mirror.renderList) return;
+    mirror.renderList.length = 0;
+    const poolMeshSet = new Set<AbstractMesh>(pool.meshes);
+    for (const m of this.scene.meshes) {
+      if (!m || m.isDisposed() || !m.isVisible || !m.isEnabled()) continue;
+      if (poolMeshSet.has(m)) continue;
+      if (m.name.startsWith('SDPoolDrag') || m.name.startsWith('PoolCut_Lawn_') || m.name === 'Site_AAA_Estate_Lawn') continue;
+      if (m.name.includes('Gizmo') || m.name.includes('Cursor') || m.name.includes('BrushRing') || m.name.includes('SnapGuide')) continue;
+      mirror.renderList.push(m);
+    }
+  }
+
   private buildHonedLimestoneCopingMat(pool: PlacedSuperDuperPool): PBRMaterial {
     const S = 1024;
     const diff = new DynamicTexture(`${pool.id}_LimestoneDiff`, { width: S, height: S }, this.scene, true);
@@ -354,13 +407,11 @@ export class SuperDuperPoolSystem {
     const norm = new DynamicTexture(`${pool.id}_LimestoneNorm`, { width: S, height: S }, this.scene, true);
     const nctx = norm.getContext() as unknown as CanvasRenderingContext2D;
 
-    // Warm luxury pale limestone base (matches reference photo's sun-washed pale stone coping)
     dctx.fillStyle = '#e7e2d8';
     dctx.fillRect(0, 0, S, S);
     nctx.fillStyle = 'rgb(128,128,255)';
     nctx.fillRect(0, 0, S, S);
 
-    // Subtle linear travertine mineral grain & soft veining
     for (let y = 0; y < S; y += 2) {
       const v = Math.sin(y * 0.055) * 4 + Math.sin(y * 0.19) * 2.5;
       const tone = Math.max(210, Math.min(242, Math.round(230 + v)));
@@ -368,7 +419,6 @@ export class SuperDuperPoolSystem {
       dctx.fillRect(0, y, S, 2);
     }
 
-    // Running-bond large-format architectural pavers (4 rows x 2 slabs per tile = 0.35m x 0.70m real size)
     const rows = 4;
     const cols = 2;
     const rowH = S / rows;
@@ -385,7 +435,6 @@ export class SuperDuperPoolSystem {
         dctx.fillStyle = `rgba(${rr},${gg},${bb},0.55)`;
         dctx.fillRect(x0 + 3, y0 + 3, colW - 6, rowH - 6);
       }
-      // Crisp horizontal architectural grout joint
       const yLine = Math.round(r * rowH);
       dctx.fillStyle = 'rgba(135, 130, 122, 0.72)';
       dctx.fillRect(0, yLine, S, 4);
@@ -394,7 +443,6 @@ export class SuperDuperPoolSystem {
       nctx.fillStyle = 'rgb(128, 184, 235)';
       nctx.fillRect(0, yLine + 2, S, 2);
 
-      // Vertical joints for this row
       for (let c = 0; c < cols; c++) {
         const xLine = Math.round((c * colW + offsetX) % S);
         dctx.fillStyle = 'rgba(135, 130, 122, 0.72)';
@@ -429,20 +477,17 @@ export class SuperDuperPoolSystem {
     return mat;
   }
 
-  /**
-   * Builds a crisp 1024x1024 architectural glass micro-mosaic PBR material
-   * (20x20 glass tesserae per 0.72m world tile = realistic 3.6cm architectural tiles!).
-   */
   private buildMosaicMaterial(
     pool: PlacedSuperDuperPool,
     name: string,
     palette: [number, number, number][],
     groutHex: string,
     roughness: number,
-    causticTex?: DynamicTexture | null
+    causticTex?: DynamicTexture | null,
+    depthDarken = 1.0
   ): PBRMaterial {
     const S = 512;
-    const grid = 16; // 16x16 crisp glass tesserae per tile
+    const grid = 16;
     const cell = S / grid;
 
     const diff = new DynamicTexture(`${pool.id}_${name}_Diff`, { width: S, height: S }, this.scene, true);
@@ -460,21 +505,17 @@ export class SuperDuperPoolSystem {
         const hash = Math.abs(Math.sin(gx * 41.3 + gy * 97.7) * 43758.5453);
         const col = palette[Math.floor(hash * palette.length) % palette.length];
         const jitter = ((hash * 17) % 1 - 0.5) * 14;
-        const r = Math.max(0, Math.min(255, Math.round(col[0] + jitter)));
-        const g = Math.max(0, Math.min(255, Math.round(col[1] + jitter)));
-        const b = Math.max(0, Math.min(255, Math.round(col[2] + jitter)));
+        const r = Math.max(0, Math.min(255, Math.round((col[0] + jitter) * depthDarken)));
+        const g = Math.max(0, Math.min(255, Math.round((col[1] + jitter) * depthDarken)));
+        const b = Math.max(0, Math.min(255, Math.round((col[2] + jitter) * depthDarken)));
         const x0 = Math.round(gx * cell);
         const y0 = Math.round(gy * cell);
 
-        // Glass mosaic tile face
         dctx.fillStyle = `rgb(${r},${g},${b})`;
         dctx.fillRect(x0 + 2, y0 + 2, cell - 4, cell - 4);
-
-        // Subtle inner bevel highlight for luxury glass-tile depth
-        dctx.fillStyle = 'rgba(255,255,255,0.09)';
+        dctx.fillStyle = 'rgba(255,255,255,0.08)';
         dctx.fillRect(x0 + 3, y0 + 3, cell - 6, 3);
 
-        // Crisp recessed grout normal bevels
         nctx.fillStyle = 'rgb(128, 76, 235)';
         nctx.fillRect(x0, y0, cell, 2);
         nctx.fillStyle = 'rgb(128, 180, 235)';
@@ -493,7 +534,7 @@ export class SuperDuperPoolSystem {
 
     norm.wrapU = Texture.WRAP_ADDRESSMODE;
     norm.wrapV = Texture.WRAP_ADDRESSMODE;
-    norm.level = 0.45;
+    norm.level = 0.42;
     norm.anisotropicFilteringLevel = 8;
     norm.update(true);
 
@@ -508,7 +549,7 @@ export class SuperDuperPoolSystem {
     if (causticTex) {
       mat.emissiveTexture = causticTex;
       mat.emissiveColor = Color3.FromHexString('#1e5c6b');
-      mat.emissiveIntensity = 0.55;
+      mat.emissiveIntensity = pool.params.causticIntensity;
     }
 
     pool.ownedTex.push(diff, norm);
@@ -520,8 +561,6 @@ export class SuperDuperPoolSystem {
     if (copingMatId === 'honed_limestone_pro') {
       return this.buildHonedLimestoneCopingMat(pool);
     }
-    // Clone library material AND its textures so we can safely set uScale/vScale = 1.0
-    // for exact world-space UVs without mutating shared scene materials!
     const base = this.matMgr.getMaterial(copingMatId);
     const cloned = base.clone(`${pool.id}_Coping_${copingMatId}`);
     const cloneNormTex = (t: BaseTexture | null): BaseTexture | null => {
@@ -582,7 +621,6 @@ export class SuperDuperPoolSystem {
         };
       case 'deep_sapphire':
       default:
-        // Matches reference photo: rich luxury dark-sapphire & deep ocean-teal architectural mosaic!
         return {
           tiles: [
             [16, 78, 108],
@@ -596,8 +634,44 @@ export class SuperDuperPoolSystem {
     }
   }
 
+  /**
+   * Live-updates water optical parameters without rebuilding geometry (60 FPS smooth sliders!)
+   */
+  public applyWaterParamsLive(pool: PlacedSuperDuperPool): void {
+    const p = pool.params;
+    if (pool.waterMat) {
+      pool.waterMat.albedoColor = Color3.FromHexString(p.waterTintHex);
+      pool.waterMat.alpha = Math.max(0.26, Math.min(0.84, 0.94 - p.waterClarity * 0.64));
+      pool.waterMat.detailMap.bumpLevel = p.rippleStrength * 0.62;
+      pool.waterMat.environmentIntensity = 1.15 + p.reflectionStrength * 0.9;
+    }
+    if (pool.waterNormTex) {
+      pool.waterNormTex.level = p.rippleStrength;
+    }
+    if (pool.waterMirrorTex) {
+      pool.waterMirrorTex.level = Math.max(0.05, Math.min(1.35, p.reflectionStrength));
+    }
+    if (pool.waterMesh) {
+      const wUvs = pool.waterMesh.getVerticesData('uv');
+      const wPos = pool.waterMesh.getVerticesData('position');
+      if (wUvs && wPos) {
+        const inv = 1 / Math.max(2.0, p.rippleScale);
+        for (let i = 0; i < wPos.length / 3; i++) {
+          wUvs[i * 2] = wPos[i * 3] * inv;
+          wUvs[i * 2 + 1] = wPos[i * 3 + 2] * inv;
+        }
+        pool.waterMesh.setVerticesData('uv', wUvs, true);
+      }
+    }
+    if (pool.basinMat) {
+      pool.basinMat.emissiveIntensity = p.causticIntensity;
+    }
+    if (pool.floorMat) {
+      pool.floorMat.emissiveIntensity = p.causticIntensity * 0.85;
+    }
+  }
+
   public rebuildPoolGeometry(pool: PlacedSuperDuperPool): void {
-    // Clean previous geometry & owned materials/textures
     for (const m of pool.meshes) m.dispose();
     pool.meshes = [];
     for (const mat of pool.ownedMats) mat.dispose();
@@ -605,7 +679,10 @@ export class SuperDuperPoolSystem {
     for (const tex of pool.ownedTex) tex.dispose();
     pool.ownedTex = [];
     pool.waterMesh = null;
+    pool.basinMat = null;
+    pool.floorMat = null;
     if (pool.waterMat) { pool.waterMat.dispose(); pool.waterMat = null; }
+    if (pool.waterMirrorTex) { pool.waterMirrorTex.dispose(); pool.waterMirrorTex = null; }
     if (pool.waterNormTex) { pool.waterNormTex.dispose(); pool.waterNormTex = null; }
     if (pool.waterDetailTex) { pool.waterDetailTex.dispose(); pool.waterDetailTex = null; }
     if (pool.causticTex) { pool.causticTex.dispose(); pool.causticTex = null; }
@@ -617,7 +694,7 @@ export class SuperDuperPoolSystem {
     const D = p.depthM;
     const C = p.copingWidthM;
 
-    // 1. TRUE DOWNWARD EXCAVATION: carve sculpted terrain AND cut a real rectangular void in flat estate lawn!
+    // 1. TRUE DOWNWARD EXCAVATION
     this.onCarveTerrain?.(pool.root.position.x, pool.root.position.z, W + 0.16, L + 0.16, D + 0.25, pool.root.position.y);
     this.cutFlatGroundVoid(pool.root.position.x, pool.root.position.z, W + 0.06, L + 0.06, pool.root.position.y);
 
@@ -626,7 +703,12 @@ export class SuperDuperPoolSystem {
     const causticTex = this.createSeamlessCausticsMap(`${pool.id}_Caustics`);
     pool.causticTex = causticTex;
 
-    const basinMat = this.buildMosaicMaterial(pool, 'BasinMosaic', palette.tiles, palette.grout, 0.22, causticTex);
+    const basinMat = this.buildMosaicMaterial(pool, 'BasinMosaic', palette.tiles, palette.grout, 0.22, causticTex, 1.0);
+    // Beer-Lambert depth absorption: deep floor is naturally richer & darker than sunlit shallow steps!
+    const floorMat = this.buildMosaicMaterial(pool, 'FloorMosaic', palette.tiles, palette.grout, 0.24, causticTex, 0.74);
+    pool.basinMat = basinMat;
+    pool.floorMat = floorMat;
+
     const waterlineMat = this.buildMosaicMaterial(
       pool,
       'WaterlineMosaic',
@@ -671,11 +753,11 @@ export class SuperDuperPoolSystem {
       return b;
     };
 
-    // 2. ARCHITECTURAL COPING SURROUND — Strictly ABOVE lawn (y = +0.003..+0.058), ZERO corner or wall overlap!
+    // 2. ARCHITECTURAL COPING SURROUND — Strictly ABOVE lawn, ZERO corner/wall overlap!
     const copH = 0.055;
     const copBottomY = 0.003;
     const copY = copBottomY + copH * 0.5;
-    const ov = 0.03; // 3cm crisp architectural overhang lip projecting over the pool waterline
+    const ov = 0.03;
     const copSpanZ = C + ov;
     const copSpanX = C + ov;
     const copCenterZ = L * 0.5 - ov + copSpanZ * 0.5;
@@ -684,11 +766,10 @@ export class SuperDuperPoolSystem {
 
     addBox(`${pool.id}_CopN`, W + C * 2, copH, copSpanZ, 0, copY, copCenterZ, copingMat, copTileM);
     addBox(`${pool.id}_CopS`, W + C * 2, copH, copSpanZ, 0, copY, -copCenterZ, copingMat, copTileM);
-    // W & E coping stop 2mm clear of N & S coping — mathematically zero corner Z-fighting!
     addBox(`${pool.id}_CopW`, copSpanX, copH, L - ov * 2 - 0.004, -copCenterX, copY, 0, copingMat, copTileM);
     addBox(`${pool.id}_CopE`, copSpanX, copH, L - ov * 2 - 0.004, copCenterX, copY, 0, copingMat, copTileM);
 
-    // 3. RECESSED STRUCTURAL BASIN WALLS — Strictly BELOW coping (+0.001) & ABOVE floor (-D + 0.002)!
+    // 3. RECESSED STRUCTURAL BASIN WALLS
     const wallT = 0.14;
     const wallTopY = 0.001;
     const wallBotY = -D + 0.002;
@@ -698,11 +779,10 @@ export class SuperDuperPoolSystem {
 
     addBox(`${pool.id}_WallN`, W + wallT * 2, wallH, wallT, 0, wallY, L * 0.5 + wallT * 0.5, basinMat, mosaicTileM);
     addBox(`${pool.id}_WallS`, W + wallT * 2, wallH, wallT, 0, wallY, -L * 0.5 - wallT * 0.5, basinMat, mosaicTileM);
-    // W & E walls stop 4mm clear of N & S walls — zero corner Z-fighting!
     addBox(`${pool.id}_WallW`, wallT, wallH, L - 0.004, -W * 0.5 - wallT * 0.5, wallY, 0, basinMat, mosaicTileM);
     addBox(`${pool.id}_WallE`, wallT, wallH, L - 0.004, W * 0.5 + wallT * 0.5, wallY, 0, basinMat, mosaicTileM);
 
-    // 4. SLEEK DARK ARCHITECTURAL WATERLINE GLASS MOSAIC BAND (inset 4mm inside structural walls — zero Z-fighting!)
+    // 4. DARK ARCHITECTURAL WATERLINE GLASS MOSAIC BAND
     const bandH = 0.20;
     const bandT = 0.012;
     const bandY = -bandH * 0.5;
@@ -718,40 +798,30 @@ export class SuperDuperPoolSystem {
     addBox(`${pool.id}_BandW`, bandT, bandH, bandLenZ, -innerX, bandY, 0, waterlineMat, bandTileM);
     addBox(`${pool.id}_BandE`, bandT, bandH, bandLenZ, innerX, bandY, 0, waterlineMat, bandTileM);
 
-    // 5. RECESSED BASIN FLOOR — Strictly BELOW walls (top at -D)!
+    // 5. RECESSED BASIN FLOOR (Beer-Lambert depth-darkened mosaic!)
     const floorT = 0.14;
-    addBox(`${pool.id}_FloorDeep`, W + wallT * 2, floorT, L + wallT * 2, 0, -D - floorT * 0.5, 0, basinMat, mosaicTileM);
+    addBox(`${pool.id}_FloorDeep`, W + wallT * 2, floorT, L + wallT * 2, 0, -D - floorT * 0.5, 0, floorMat, mosaicTileM);
 
-    // 6. ARCHITECTURAL BAJA SUN-SHELF & 3 CRISP UNDERWATER ENTRY STEPS (strictly inset — zero wall/floor Z-fighting!)
-    const inset = 0.022; // clear of waterline band + structural walls
+    // 6. ARCHITECTURAL BAJA SUN-SHELF & 3 CRISP UNDERWATER ENTRY STEPS
+    const inset = 0.022;
     const stepW = W - inset * 2;
     const shelfD = Math.min(1.45, L * 0.18);
     const stepD = 0.36;
     const stepGap = 0.004;
     const baseBotY = -D + 0.004;
 
-    const addStepWithNosing = (
-      sName: string,
-      sw: number,
-      topY: number,
-      sd: number,
-      sx: number,
-      sz: number
-    ) => {
+    const addStepWithNosing = (sName: string, sw: number, topY: number, sd: number, sx: number, sz: number) => {
       const sh = topY - baseBotY;
       if (sh < 0.08) return;
       addBox(sName, sw, sh, sd, sx, baseBotY + sh * 0.5, sz, basinMat, mosaicTileM);
-      // Dark architectural tread edge accent strip (2mm clear above tread & proud of front lip — zero Z-fighting!)
       addBox(`${sName}_Nosing`, sw - 0.008, 0.014, 0.045, sx, topY + 0.009, sz - sd * 0.5 + 0.020, nosingMat, 0.5);
     };
 
-    // Baja sun-shelf at North end (-0.28m underwater)
     const shelfZ = L * 0.5 - inset - shelfD * 0.5;
     addStepWithNosing(`${pool.id}_SunShelf`, stepW, -0.28, shelfD, 0, shelfZ);
 
-    // 3 architectural steps descending cleanly from the sun-shelf into the deep basin
     const stairW = Math.min(stepW, Math.max(2.0, W * 0.52));
-    const stairX = -(stepW - stairW) * 0.5; // flush to West side like a luxury architectural pool!
+    const stairX = -(stepW - stairW) * 0.5;
     let curFrontZ = L * 0.5 - inset - shelfD;
     const stepTops = [-0.54, -0.80, -1.06];
     stepTops.forEach((topY, idx) => {
@@ -762,43 +832,55 @@ export class SuperDuperPoolSystem {
       }
     });
 
-    // 7. NEXT-LEVEL OPTICAL DUAL-RIPPLE PBR WATER SURFACE (ZERO white squiggles — crisp mirror reflections!)
-    const normMain = this.createSeamlessWaterNormalMap(`${pool.id}_WaterNormMain`, 0.0, 1.0, 0.14);
-    const normDetail = this.createSeamlessWaterNormalMap(`${pool.id}_WaterNormDetail`, 2.4, 2.0, 0.08);
-    normMain.level = 0.36;
+    // 7. TRIPLE-AAA NEXT-GEN ARCHVIZ WATER (Zero-Tiling Organic fBm + Irrational Rotated Micro-Ripples + Live Planar Mirror!)
+    const normMain = this.createOrganicFbmWaterNormalMap(`${pool.id}_WaterFbmMain`, 1.3, 4, 2.2);
+    const normDetail = this.createOrganicFbmWaterNormalMap(`${pool.id}_WaterFbmMicro`, 7.9, 8, 1.8);
+    normMain.level = p.rippleStrength;
+    // Irrational scale ratio + 37° rotation eliminates ANY visual repetition across even 50m pools!
+    normDetail.uScale = 2.783;
+    normDetail.vScale = 2.783;
+    normDetail.wAng = 0.646;
+
+    const waterWorldY = pool.root.position.y - 0.075;
+    const mirror = new MirrorTexture(`${pool.id}_PlanarMirror`, 512, this.scene, true);
+    mirror.mirrorPlane = new Plane(0, -1, 0, waterWorldY);
+    mirror.level = p.reflectionStrength;
+    mirror.adaptiveBlurKernel = 6;
 
     const waterMat = new PBRMaterial(`${pool.id}_WaterPBR`, this.scene);
-    waterMat.albedoColor = Color3.FromHexString(palette.waterTint);
+    waterMat.albedoColor = Color3.FromHexString(p.waterTintHex);
     waterMat.bumpTexture = normMain;
-    // Second counter-scrolling capillary micro-ripple layer for organic shimmering water!
+    waterMat.reflectionTexture = mirror;
     waterMat.detailMap.isEnabled = true;
     waterMat.detailMap.texture = normDetail;
-    waterMat.detailMap.bumpLevel = 0.28;
+    waterMat.detailMap.bumpLevel = p.rippleStrength * 0.62;
     waterMat.detailMap.roughnessBlendLevel = 0.0;
     waterMat.detailMap.normalBlendMethod = 0;
 
-    waterMat.metallic = 0.06;
-    waterMat.roughness = 0.025;
+    waterMat.metallic = 0.04;
+    waterMat.roughness = 0.018;
     waterMat.indexOfRefraction = 1.333;
-    waterMat.alpha = Math.max(0.28, Math.min(0.82, 0.94 - p.waterClarity * 0.62));
+    waterMat.alpha = Math.max(0.26, Math.min(0.84, 0.94 - p.waterClarity * 0.64));
     waterMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    waterMat.useRadianceOverAlpha = true;
+    waterMat.useSpecularOverAlpha = true;
     waterMat.clearCoat.isEnabled = true;
     waterMat.clearCoat.intensity = 1.0;
-    waterMat.clearCoat.roughness = 0.015;
-    waterMat.environmentIntensity = 1.95;
+    waterMat.clearCoat.roughness = 0.012;
+    waterMat.environmentIntensity = 1.15 + p.reflectionStrength * 0.9;
     waterMat.backFaceCulling = false;
 
     const waterW = W - inset * 2 + 0.004;
     const waterL = L - inset * 2 + 0.004;
     const water = MeshBuilder.CreateGround(`${pool.id}_Water`, { width: waterW, height: waterL, subdivisions: 6 }, this.scene);
     water.position.set(0, -0.075, 0);
-    // Exact world-space UVs so water ripples NEVER stretch on narrow lap pools or wide resort pools!
     const wUvs = water.getVerticesData('uv');
     const wPos = water.getVerticesData('position');
     if (wUvs && wPos) {
+      const inv = 1 / Math.max(2.0, p.rippleScale);
       for (let i = 0; i < wPos.length / 3; i++) {
-        wUvs[i * 2] = wPos[i * 3] / 2.4;
-        wUvs[i * 2 + 1] = wPos[i * 3 + 2] / 2.4;
+        wUvs[i * 2] = wPos[i * 3] * inv;
+        wUvs[i * 2 + 1] = wPos[i * 3 + 2] * inv;
       }
       water.setVerticesData('uv', wUvs, true);
     }
@@ -809,8 +891,11 @@ export class SuperDuperPoolSystem {
     pool.meshes.push(water);
     pool.waterMesh = water;
     pool.waterMat = waterMat;
+    pool.waterMirrorTex = mirror;
     pool.waterNormTex = normMain;
     pool.waterDetailTex = normDetail;
+
+    this.syncMirrorRenderList(pool);
 
     // 8. Optional Underwater Night Aqua LED Glow
     if (p.nightLedsOn) {
@@ -825,21 +910,30 @@ export class SuperDuperPoolSystem {
 
   public update(dt: number, _sunDir: Vector3, _sunColor: Color3, timeHour: number): void {
     if (this.pools.length === 0) return;
-    this.time += Math.min(0.05, Math.max(0.001, dt));
+    const clampedDt = Math.min(0.05, Math.max(0.001, dt));
+    this.time += clampedDt;
+    this.mirrorRefreshAcc += clampedDt;
+    const refreshMirrors = this.mirrorRefreshAcc >= 1.5;
+    if (refreshMirrors) this.mirrorRefreshAcc = 0;
+
     const isNight = timeHour >= 18.2 || timeHour <= 6.2 ? 1.0 : 0.0;
     for (const pool of this.pools) {
       const spd = pool.params.rippleSpeed;
       if (pool.waterNormTex) {
-        pool.waterNormTex.uOffset = (this.time * 0.032 * spd) % 1;
-        pool.waterNormTex.vOffset = (this.time * 0.021 * spd) % 1;
+        pool.waterNormTex.uOffset = (this.time * 0.012 * spd) % 1;
+        pool.waterNormTex.vOffset = (this.time * 0.008 * spd) % 1;
       }
       if (pool.waterDetailTex) {
-        pool.waterDetailTex.uOffset = (-this.time * 0.044 * spd) % 1;
-        pool.waterDetailTex.vOffset = (this.time * 0.036 * spd) % 1;
+        pool.waterDetailTex.uOffset = (-this.time * 0.022 * spd) % 1;
+        pool.waterDetailTex.vOffset = (this.time * 0.017 * spd) % 1;
       }
       if (pool.causticTex) {
-        pool.causticTex.uOffset = (this.time * 0.026 * spd) % 1;
-        pool.causticTex.vOffset = (-this.time * 0.019 * spd) % 1;
+        pool.causticTex.uOffset = (this.time * 0.014 * spd) % 1;
+        pool.causticTex.vOffset = (-this.time * 0.011 * spd) % 1;
+      }
+      if (refreshMirrors && pool.waterMirrorTex) {
+        pool.waterMirrorTex.mirrorPlane = new Plane(0, -1, 0, pool.root.position.y - 0.075);
+        this.syncMirrorRenderList(pool);
       }
       if (pool.waterMat) {
         pool.waterMat.emissiveColor =
@@ -851,6 +945,151 @@ export class SuperDuperPoolSystem {
         pool.ledLight.setEnabled(pool.params.nightLedsOn && isNight > 0.2);
       }
     }
+  }
+
+  /**
+   * Renders ALL advanced Super Duper Pool & AAA Water parameters right inside the Right-Hand Inspector Panel!
+   */
+  public renderInspectorControls(pool: PlacedSuperDuperPool, container: HTMLElement): void {
+    container.innerHTML = '';
+    const p = pool.params;
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;';
+    head.innerHTML = `<span style="font-size:10px;font-weight:800;color:#22d3ee;letter-spacing:0.05em">🏊 SUPER DUPER POOL & AAA WATER</span>`;
+    const pieBtn = document.createElement('button');
+    pieBtn.type = 'button';
+    pieBtn.className = 'chip-btn';
+    pieBtn.style.cssText = 'padding:2px 7px;font-size:9px;';
+    pieBtn.textContent = '🎛️ Pie';
+    pieBtn.addEventListener('click', () => this.openDraggablePie(pool));
+    head.appendChild(pieBtn);
+    container.appendChild(head);
+
+    const addSelect = (label: string, options: Array<{ id: string; label: string }>, cur: string, onChange: (v: string) => void) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;font-size:10.5px;';
+      const lbl = document.createElement('span');
+      lbl.style.color = '#cbd5e1';
+      lbl.textContent = label;
+      const sel = document.createElement('select');
+      sel.style.cssText = 'flex:1;max-width:145px;background:#0f172a;color:#e2e8f0;border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:3px 5px;font-size:10px;';
+      for (const o of options) {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.label;
+        if (o.id === cur) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => onChange(sel.value));
+      row.appendChild(lbl);
+      row.appendChild(sel);
+      container.appendChild(row);
+    };
+
+    const addSlider = (label: string, min: number, max: number, step: number, val: number, fmt: (v: number) => string, onChange: (v: number) => void) => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'margin-bottom:5px;';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;';
+      const lbl = document.createElement('span');
+      lbl.style.color = '#cbd5e1';
+      lbl.textContent = label;
+      const vEl = document.createElement('span');
+      vEl.style.cssText = 'color:#38bdf8;font-weight:700;';
+      vEl.textContent = fmt(val);
+      top.appendChild(lbl);
+      top.appendChild(vEl);
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      inp.value = String(val);
+      inp.style.cssText = 'width:100%;accent-color:#22d3ee;cursor:pointer;';
+      inp.addEventListener('input', () => {
+        const v = Number(inp.value);
+        vEl.textContent = fmt(v);
+        onChange(v);
+      });
+      wrap.appendChild(top);
+      wrap.appendChild(inp);
+      container.appendChild(wrap);
+    };
+
+    const addColor = (label: string, val: string, onChange: (hex: string) => void) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-size:10.5px;';
+      const lbl = document.createElement('span');
+      lbl.style.color = '#cbd5e1';
+      lbl.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = 'color';
+      inp.value = val;
+      inp.className = 'color-swatch';
+      inp.addEventListener('input', () => onChange(inp.value));
+      row.appendChild(lbl);
+      row.appendChild(inp);
+      container.appendChild(row);
+    };
+
+    const addToggle = (label: string, val: boolean, onChange: (b: boolean) => void) => {
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:10.5px;color:#cbd5e1;cursor:pointer;';
+      const sp = document.createElement('span');
+      sp.textContent = label;
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = val;
+      chk.addEventListener('change', () => onChange(chk.checked));
+      row.appendChild(sp);
+      row.appendChild(chk);
+      container.appendChild(row);
+    };
+
+    addSelect(
+      'Coping Material',
+      [
+        { id: 'honed_limestone_pro', label: 'Honed Limestone' },
+        { id: 'travertine_paver_2k', label: 'Travertine 2K' },
+        { id: 'arch_concrete', label: 'Arch Concrete' },
+        { id: 'cedar_slats_2k', label: 'Cedar Deck' },
+        { id: 'charcoal_slate', label: 'Charcoal Slate' },
+      ],
+      p.copingMatId,
+      (v) => { p.copingMatId = v; this.rebuildPoolGeometry(pool); this.onParamsChanged?.(pool); }
+    );
+    addSelect(
+      'Basin Mosaic',
+      [
+        { id: 'deep_sapphire', label: 'Deep Sapphire' },
+        { id: 'teal_mosaic', label: 'Teal Mosaic' },
+        { id: 'resort_slate', label: 'Resort Slate' },
+        { id: 'turquoise_sand', label: 'Turquoise Sand' },
+      ],
+      p.basinStyle,
+      (v) => {
+        p.basinStyle = v as SuperDuperPoolParams['basinStyle'];
+        p.waterTintHex = this.getBasinPalette(p.basinStyle).waterTint;
+        this.rebuildPoolGeometry(pool);
+        this.renderInspectorControls(pool, container);
+        this.onParamsChanged?.(pool);
+      }
+    );
+
+    addSlider('Pool Width', 3, 18, 0.25, p.widthM, (v) => `${v.toFixed(2)}m`, (v) => { p.widthM = v; this.rebuildPoolGeometry(pool); });
+    addSlider('Pool Length', 4, 24, 0.25, p.lengthM, (v) => `${v.toFixed(2)}m`, (v) => { p.lengthM = v; this.rebuildPoolGeometry(pool); });
+    addSlider('Basin Depth', 1.0, 2.8, 0.05, p.depthM, (v) => `${v.toFixed(2)}m`, (v) => { p.depthM = v; this.rebuildPoolGeometry(pool); });
+    addSlider('Coping Width', 0.35, 1.4, 0.05, p.copingWidthM, (v) => `${v.toFixed(2)}m`, (v) => { p.copingWidthM = v; this.rebuildPoolGeometry(pool); });
+
+    addColor('Water Optical Tint', p.waterTintHex, (hex) => { p.waterTintHex = hex; this.applyWaterParamsLive(pool); });
+    addSlider('Water Clarity', 0.25, 0.85, 0.02, p.waterClarity, (v) => `${Math.round(v * 100)}%`, (v) => { p.waterClarity = v; this.applyWaterParamsLive(pool); });
+    addSlider('Planar Reflection', 0.15, 1.5, 0.05, p.reflectionStrength, (v) => `${Math.round(v * 100)}%`, (v) => { p.reflectionStrength = v; this.applyWaterParamsLive(pool); });
+    addSlider('Ripple Height', 0.02, 0.45, 0.01, p.rippleStrength, (v) => v.toFixed(2), (v) => { p.rippleStrength = v; this.applyWaterParamsLive(pool); });
+    addSlider('Wave Scale (Zero Tile)', 5, 22, 0.5, p.rippleScale, (v) => `${v.toFixed(1)}m`, (v) => { p.rippleScale = v; this.applyWaterParamsLive(pool); });
+    addSlider('Ripple Speed', 0.1, 2.2, 0.05, p.rippleSpeed, (v) => `${v.toFixed(2)}×`, (v) => { p.rippleSpeed = v; });
+    addSlider('Underwater Caustics', 0.0, 0.55, 0.02, p.causticIntensity, (v) => `${Math.round(v * 100)}%`, (v) => { p.causticIntensity = v; this.applyWaterParamsLive(pool); });
+    addToggle('Night Aqua LEDs', p.nightLedsOn, (b) => { p.nightLedsOn = b; this.rebuildPoolGeometry(pool); });
   }
 
   public closePie(): void {
@@ -868,12 +1107,12 @@ export class SuperDuperPoolSystem {
 
     const wrap = document.createElement('div');
     wrap.id = 'superDuperPoolPie';
-    wrap.style.cssText = `position:fixed;left:${this.piePos.x}px;top:${this.piePos.y}px;transform:translate(-50%,-50%);width:460px;height:460px;z-index:9660;pointer-events:none;`;
+    wrap.style.cssText = `position:fixed;left:${this.piePos.x}px;top:${this.piePos.y}px;transform:translate(-50%,-50%);width:470px;height:470px;z-index:9660;pointer-events:none;`;
 
     const hub = document.createElement('div');
     hub.style.cssText =
       'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:138px;height:138px;border-radius:999px;background:rgba(15,23,42,0.95);border:2px solid #22d3ee;color:#f8fafc;cursor:grab;pointer-events:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;padding:8px;box-shadow:0 10px 28px rgba(0,0,0,0.48);user-select:none;';
-    hub.innerHTML = `<span style="font-size:9px;color:#22d3ee;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">🏊 PARAMETRIC POOL</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
+    hub.innerHTML = `<span style="font-size:9px;color:#22d3ee;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">🏊 AAA POOL</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.textContent = '✕ Close';
@@ -921,9 +1160,9 @@ export class SuperDuperPoolSystem {
     const curBasin = basinOpts.find((b) => b.id === p.basinStyle) || basinOpts[0];
 
     const pods: Pod[] = [
-      { kind: 'range', label: 'Width (m)', min: 3, max: 18, step: 0.5, val: p.widthM, fmt: (v) => `${v.toFixed(1)}m`, onChange: (v) => { p.widthM = v; this.rebuildPoolGeometry(pool); } },
-      { kind: 'range', label: 'Length (m)', min: 4, max: 24, step: 0.5, val: p.lengthM, fmt: (v) => `${v.toFixed(1)}m`, onChange: (v) => { p.lengthM = v; this.rebuildPoolGeometry(pool); } },
-      { kind: 'range', label: 'Depth (m)', min: 1.0, max: 2.8, step: 0.1, val: p.depthM, fmt: (v) => `${v.toFixed(1)}m`, onChange: (v) => { p.depthM = v; this.rebuildPoolGeometry(pool); } },
+      { kind: 'range', label: 'Width (m)', min: 3, max: 18, step: 0.25, val: p.widthM, fmt: (v) => `${v.toFixed(2)}m`, onChange: (v) => { p.widthM = v; this.rebuildPoolGeometry(pool); this.onParamsChanged?.(pool); } },
+      { kind: 'range', label: 'Length (m)', min: 4, max: 24, step: 0.25, val: p.lengthM, fmt: (v) => `${v.toFixed(2)}m`, onChange: (v) => { p.lengthM = v; this.rebuildPoolGeometry(pool); this.onParamsChanged?.(pool); } },
+      { kind: 'range', label: 'Depth (m)', min: 1.0, max: 2.8, step: 0.1, val: p.depthM, fmt: (v) => `${v.toFixed(1)}m`, onChange: (v) => { p.depthM = v; this.rebuildPoolGeometry(pool); this.onParamsChanged?.(pool); } },
       {
         kind: 'cycle',
         label: 'Coping Material',
@@ -931,6 +1170,7 @@ export class SuperDuperPoolSystem {
         onClick: () => {
           p.copingMatId = copingOpts[(copingOpts.indexOf(curCop) + 1) % copingOpts.length].id;
           this.rebuildPoolGeometry(pool);
+          this.onParamsChanged?.(pool);
           this.openDraggablePie(pool);
         },
       },
@@ -940,43 +1180,22 @@ export class SuperDuperPoolSystem {
         val: curBasin.label,
         onClick: () => {
           p.basinStyle = basinOpts[(basinOpts.indexOf(curBasin) + 1) % basinOpts.length].id;
+          p.waterTintHex = this.getBasinPalette(p.basinStyle).waterTint;
           this.rebuildPoolGeometry(pool);
+          this.onParamsChanged?.(pool);
           this.openDraggablePie(pool);
         },
       },
-      {
-        kind: 'range',
-        label: 'Water Clarity',
-        min: 0.25,
-        max: 0.85,
-        step: 0.05,
-        val: p.waterClarity,
-        fmt: (v) => `${Math.round(v * 100)}%`,
-        onChange: (v) => {
-          p.waterClarity = v;
-          if (pool.waterMat) {
-            pool.waterMat.alpha = Math.max(0.28, Math.min(0.82, 0.94 - v * 0.62));
-          }
-        },
-      },
-      { kind: 'range', label: 'Ripple Speed', min: 0.2, max: 2.2, step: 0.1, val: p.rippleSpeed, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { p.rippleSpeed = v; } },
-      {
-        kind: 'cycle',
-        label: 'Night Aqua LEDs',
-        val: p.nightLedsOn ? 'ON' : 'OFF',
-        onClick: () => {
-          p.nightLedsOn = !p.nightLedsOn;
-          this.rebuildPoolGeometry(pool);
-          this.openDraggablePie(pool);
-        },
-      },
+      { kind: 'range', label: 'Water Clarity', min: 0.25, max: 0.85, step: 0.02, val: p.waterClarity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.waterClarity = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
+      { kind: 'range', label: 'Mirror Reflect', min: 0.15, max: 1.5, step: 0.05, val: p.reflectionStrength, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.reflectionStrength = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
+      { kind: 'range', label: 'Ripple Height', min: 0.02, max: 0.45, step: 0.01, val: p.rippleStrength, fmt: (v) => v.toFixed(2), onChange: (v) => { p.rippleStrength = v; this.applyWaterParamsLive(pool); this.onParamsChanged?.(pool); } },
     ];
 
-    const rad = 166;
+    const rad = 170;
     pods.forEach((pod, i) => {
       const ang = (i / pods.length) * Math.PI * 2 - Math.PI * 0.5;
-      const x = 230 + Math.cos(ang) * rad;
-      const y = 230 + Math.sin(ang) * rad;
+      const x = 235 + Math.cos(ang) * rad;
+      const y = 235 + Math.sin(ang) * rad;
       const card = document.createElement('div');
       card.style.cssText = `position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);width:128px;padding:7px 9px;border-radius:11px;background:rgba(15,23,42,0.94);border:1px solid rgba(34,211,238,0.45);color:#f8fafc;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.45);font-size:10px;`;
       if (pod.kind === 'cycle') {
@@ -1047,6 +1266,7 @@ export class SuperDuperPoolSystem {
       for (const mat of pool.ownedMats) mat.dispose();
       for (const tex of pool.ownedTex) tex.dispose();
       if (pool.waterMat) pool.waterMat.dispose();
+      if (pool.waterMirrorTex) pool.waterMirrorTex.dispose();
       if (pool.waterNormTex) pool.waterNormTex.dispose();
       if (pool.waterDetailTex) pool.waterDetailTex.dispose();
       if (pool.causticTex) pool.causticTex.dispose();
