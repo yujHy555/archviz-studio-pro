@@ -123,7 +123,56 @@ export class HdriSunRig {
 
     this.shadowGen = this.createShadowGenerator(this.shadowResolution);
     this.ensurePersistentInteriorShadowRig();
+    this.installGgxSpecularEnhancements();
     this.updateSunAndHdri();
+  }
+
+  /**
+   * Global GGX Specular Realism Pass (applied automatically to all existing & newly loaded/created PBRMaterials):
+   * 1. Enables Specular Anti-Aliasing (`enableSpecularAntiAliasing = true`) to eliminate sub-pixel fireflies
+   *    and shimmering on curved metallic trim, balustrades, mullions & architectural edges.
+   * 2. Enables physical GGX Micro-Sheen (`sheen.isEnabled = true`) on fabrics, curtains, velvet, rugs & velvety stucco.
+   */
+  private installGgxSpecularEnhancements(): void {
+    const enhancePbr = (mat: Material) => {
+      if (!(mat instanceof PBRMaterial)) return;
+      const n = (mat.name || '').toLowerCase();
+      if (n.includes('skybox') || n.includes('cloud') || n.includes('gizmo')) return;
+      mat.enableSpecularAntiAliasing = true;
+
+      // Auto-enable soft physical Micro-Sheen on architectural fabrics, curtains, upholstery & velvety plaster/stucco
+      if (!mat.sheen.isEnabled && !n.startsWith('sd_')) {
+        const isFabric =
+          n.includes('fabric') ||
+          n.includes('cloth') ||
+          n.includes('curtain') ||
+          n.includes('linen') ||
+          n.includes('velvet') ||
+          n.includes('sofa') ||
+          n.includes('couch') ||
+          n.includes('rug') ||
+          n.includes('carpet') ||
+          n.includes('pillow') ||
+          n.includes('cushion') ||
+          n.includes('bedding') ||
+          n.includes('upholster');
+        const isStucco = n.includes('stucco') || n.includes('plaster') || n.includes('render_wall');
+        if (isFabric) {
+          mat.sheen.isEnabled = true;
+          mat.sheen.intensity = 0.42;
+          mat.sheen.roughness = 0.65;
+          mat.sheen.albedoScaling = true;
+        } else if (isStucco) {
+          mat.sheen.isEnabled = true;
+          mat.sheen.intensity = 0.16;
+          mat.sheen.roughness = 0.72;
+          mat.sheen.albedoScaling = true;
+        }
+      }
+    };
+
+    for (const m of this.scene.materials) enhancePbr(m);
+    this.scene.onNewMaterialAddedObservable.add((m) => enhancePbr(m));
   }
 
   private ensurePersistentInteriorShadowRig(): { storey: number; light: DirectionalLight; sg: ShadowGenerator } {

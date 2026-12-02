@@ -46,6 +46,8 @@ export interface SuperDuperMetalParams {
   roughness: number;        // 0.04..0.75
   brushStrength: number;    // 0.0..1.0
   clearcoat: number;        // 0.0..1.0
+  anisotropy?: number;      // 0.0..1.0 (Anisotropic GGX directional brushed highlight!)
+  anisotropyAngle?: number; // 0..180 deg
   uvScale: number;          // 0.25..40
   tint: string;             // hex
 }
@@ -86,6 +88,7 @@ export interface SuperDuperConcreteParams {
   seamContrast: number;    // 0..1
   pbrShowThrough: number;  // 0..1
   bumpDepth?: number;      // 0..2.0 (for Concrete 2 real 2K normal map!)
+  sheen?: number;          // 0..1.0 (Velvety stucco / plaster GGX Micro-Sheen!)
   uvScale: number;         // 0.25..40
   roughness: number;       // 0.18..0.98
   tint: string;            // hex
@@ -781,11 +784,18 @@ export class SuperDuperMaterialSystem {
     inst.normTex.level = Math.max(0.05, p.brushStrength * 0.85);
     inst.normTex.update(true);
 
+    inst.material.enableSpecularAntiAliasing = true;
     inst.material.metallic = p.metallic;
     inst.material.roughness = p.roughness;
     inst.material.clearCoat.isEnabled = p.clearcoat > 0.02;
     inst.material.clearCoat.intensity = p.clearcoat;
     inst.material.clearCoat.roughness = Math.max(0.04, p.roughness * 0.45);
+    // Anisotropic GGX directional specular stretch for brushed steel / champagne brass / bronze!
+    const aniso = p.anisotropy ?? (p.pattern === 'smooth_satin' || p.finish === 'mirror_chrome' ? 0.0 : 0.72);
+    inst.material.anisotropy.isEnabled = aniso > 0.02;
+    inst.material.anisotropy.intensity = aniso;
+    const angRad = ((p.anisotropyAngle ?? 0) * Math.PI) / 180;
+    inst.material.anisotropy.direction.set(Math.cos(angRad), Math.sin(angRad));
     inst.material.environmentIntensity = p.finish === 'mirror_chrome' ? 1.85 : 1.35;
   }
 
@@ -1149,8 +1159,15 @@ export class SuperDuperMaterialSystem {
       inst.material.metallicTexture.uScale = p.uvScale;
       inst.material.metallicTexture.vScale = p.uvScale;
     }
+    inst.material.enableSpecularAntiAliasing = true;
     inst.material.roughness = p.roughness;
     inst.material.albedoColor = Color3.FromHexString(p.tint);
+    // Velvety GGX Micro-Sheen for plastered concrete & architectural stucco
+    const sheenVal = p.sheen ?? (inst.kind === 'arch_concrete_2' ? 0.22 : 0.08);
+    inst.material.sheen.isEnabled = sheenVal > 0.01;
+    inst.material.sheen.intensity = sheenVal;
+    inst.material.sheen.roughness = 0.64;
+    inst.material.sheen.albedoScaling = true;
   }
 
   private async renderWoodTexture(inst: SuperDuperInstance): Promise<void> {
@@ -1648,6 +1665,7 @@ export class SuperDuperMaterialSystem {
         },
         { kind: 'range', label: 'Metallic', min: 0.5, max: 1.0, step: 0.02, val: m.metallic, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.metallic = v; this.renderMetalTexture(activeInst); } },
         { kind: 'range', label: 'Roughness', min: 0.04, max: 0.75, step: 0.02, val: m.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { m.roughness = v; this.renderMetalTexture(activeInst); } },
+        { kind: 'range', label: 'Aniso GGX', min: 0, max: 1.0, step: 0.05, val: m.anisotropy ?? 0.72, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.anisotropy = v; this.renderMetalTexture(activeInst); } },
         { kind: 'range', label: 'Brush / Normal', min: 0, max: 1.0, step: 0.05, val: m.brushStrength, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.brushStrength = v; this.renderMetalTexture(activeInst); } },
         { kind: 'range', label: 'Clearcoat', min: 0, max: 1.0, step: 0.05, val: m.clearcoat, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { m.clearcoat = v; this.renderMetalTexture(activeInst); } },
         { kind: 'color', label: 'Alloy Tint', val: m.tint, onChange: (hex) => { m.tint = hex; this.renderMetalTexture(activeInst); } }
@@ -1958,6 +1976,7 @@ export class SuperDuperMaterialSystem {
       }
       addSlider('UV Scale', 0.25, 40, 0.25, c.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { c.uvScale = v; void this.renderConcreteTexture(activeInst); });
       addSlider('Roughness', 0.15, 0.98, 0.03, c.roughness, (v) => v.toFixed(2), (v) => { c.roughness = v; void this.renderConcreteTexture(activeInst); });
+      addSlider('Stucco Micro-Sheen', 0.0, 1.0, 0.04, c.sheen ?? (activeInst.kind === 'arch_concrete_2' ? 0.22 : 0.08), (v) => `${Math.round(v * 100)}%`, (v) => { c.sheen = v; void this.renderConcreteTexture(activeInst); });
       addColor('Custom Concrete Tint', c.tint, (hex) => { c.tint = hex; void this.renderConcreteTexture(activeInst); });
     } else if (activeInst.kind === 'pro_wood' && activeInst.wood) {
       const w = activeInst.wood;
@@ -2018,6 +2037,8 @@ export class SuperDuperMaterialSystem {
       );
       addSlider('Metallic', 0.5, 1.0, 0.02, m.metallic, (v) => `${Math.round(v * 100)}%`, (v) => { m.metallic = v; this.renderMetalTexture(activeInst); });
       addSlider('Roughness', 0.04, 0.75, 0.02, m.roughness, (v) => v.toFixed(2), (v) => { m.roughness = v; this.renderMetalTexture(activeInst); });
+      addSlider('Anisotropic GGX', 0.0, 1.0, 0.05, m.anisotropy ?? 0.72, (v) => `${Math.round(v * 100)}%`, (v) => { m.anisotropy = v; this.renderMetalTexture(activeInst); });
+      addSlider('Anisotropy Angle', 0, 180, 5, m.anisotropyAngle ?? 0, (v) => `${Math.round(v)}°`, (v) => { m.anisotropyAngle = v; this.renderMetalTexture(activeInst); });
       addSlider('Brush / Normal Depth', 0.0, 1.0, 0.05, m.brushStrength, (v) => `${Math.round(v * 100)}%`, (v) => { m.brushStrength = v; this.renderMetalTexture(activeInst); });
       addSlider('Clearcoat Polish', 0.0, 1.0, 0.05, m.clearcoat, (v) => `${Math.round(v * 100)}%`, (v) => { m.clearcoat = v; this.renderMetalTexture(activeInst); });
       addSlider('UV Scale', 0.25, 40, 0.25, m.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { m.uvScale = v; this.renderMetalTexture(activeInst); });
