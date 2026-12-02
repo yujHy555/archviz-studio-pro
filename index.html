@@ -158,6 +158,7 @@
         <button id="btnToolPaintPie" class="chip-btn" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
         <button id="btnToolScatter" class="chip-btn" title="Open Per-Object Scatter Pie Menu [Shift+X] — adapts automatically to selected object">🌿 Scatter [⇧X]</button>
         <button id="btnPlaceSuperDuperPool" class="chip-btn accent-cyan" title="Place a Super Duper Parametric Swimming Pool (recessed downwards into ground/terrain with live Pie Menu!)">🏊 Super Duper Pool</button>
+        <button id="btnSmartEdge" class="chip-btn" style="border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply Super Duper Smart Edge — Triple-AAA Rounded Bevel Edge Shader to hard-edged surfaces &amp; open Pie Menu">✨ Smart Edge</button>
         <button id="btnToggleSlopeAlign" class="chip-btn" title="Toggle Object Placement Slope Alignment (Upright vs Align to Terrain Normal)">📐 Slope Align</button>
         <button id="btnToggle1mGrid" class="chip-btn" title="Toggle White 1m × 1m Metric Grid Overlay in 3D Views, Sculpt &amp; Paint">⊞ 1m Grid</button>
         <button id="btnToolMeasure" class="chip-btn" title="3D Metric Measure">Measure</button>
@@ -1347,7 +1348,9 @@
                 <button id="btnSdSoil" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_soil" title="Click or Drag onto any 3D surface: Super Duper Rich Dark Soil (Loam, Peat, Bark Mulch, Clay + Moisture & Clod PBR)">🌱 Soil</button>
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
+              <button id="btnInspSmartEdge" type="button" class="chip-btn full-w" style="margin-top: 4px; border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply or edit Super Duper Smart Edge Triple-AAA Bevel Shader on selected object(s)">✨ Super Duper Smart Edge (Round Bevel)</button>
               <div id="inspSuperDuperParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.35);"></div>
+              <div id="inspSmartEdgeParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(167, 139, 250, 0.45);"></div>
             </div>
 
             <div class="slider-row">

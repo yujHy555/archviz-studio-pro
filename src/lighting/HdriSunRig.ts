@@ -135,10 +135,13 @@ export class HdriSunRig {
     light.specular = new Color3(0.88, 0.85, 0.8);
     light.intensity = 2.15;
     light.shadowMinZ = 1;
-    light.shadowMaxZ = 34;
-    light.autoCalcShadowZBounds = true;
+    light.shadowMaxZ = 48;
+    light.autoCalcShadowZBounds = false;
+    light.shadowFrustumSize = 44;
     light.shadowOrthoScale = 0.14;
     light.includedOnlyMeshes = [];
+    // Stay disabled when no interior room meshes are registered (prevents a tiny rectangular frustum shadow around player feet outdoors!)
+    light.setEnabled(false);
 
     const sg = new ShadowGenerator(1536, light);
     sg.usePercentageCloserFiltering = true;
@@ -937,6 +940,7 @@ export class HdriSunRig {
     }
 
     light.includedOnlyMeshes = included;
+    light.setEnabled(included.length > this.playerShadowMeshes.length);
     this.prioritizeShadowLights();
     this.ensureSceneMaterialsLightLimit(5);
     this.applyContactAoVisuals();

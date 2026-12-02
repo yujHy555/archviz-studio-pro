@@ -707,9 +707,10 @@ export class ThirdPersonCharacterController {
       blob.metadata = { isPlayerCharacter: true };
       const bTex = new DynamicTexture('playerContactBlobTex', { width: 128, height: 128 }, this.scene, false);
       const bCtx = bTex.getContext() as unknown as CanvasRenderingContext2D;
-      const grad = bCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
-      grad.addColorStop(0, 'rgba(6, 10, 18, 0.56)');
-      grad.addColorStop(0.55, 'rgba(6, 10, 18, 0.24)');
+      bCtx.clearRect(0, 0, 128, 128);
+      const grad = bCtx.createRadialGradient(64, 64, 4, 64, 64, 58);
+      grad.addColorStop(0, 'rgba(6, 10, 18, 0.28)');
+      grad.addColorStop(0.55, 'rgba(6, 10, 18, 0.10)');
       grad.addColorStop(1, 'rgba(6, 10, 18, 0.0)');
       bCtx.fillStyle = grad;
       bCtx.fillRect(0, 0, 128, 128);
@@ -717,7 +718,7 @@ export class ThirdPersonCharacterController {
       bTex.update(false);
       const bMat = new StandardMaterial('playerContactBlobMat', this.scene);
       bMat.diffuseTexture = bTex;
-      bMat.opacityTexture = bTex;
+      bMat.useAlphaFromDiffuseTexture = true;
       bMat.emissiveColor = Color3.Black();
       bMat.specularColor = Color3.Black();
       bMat.disableLighting = true;

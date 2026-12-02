@@ -57,6 +57,7 @@ import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrass
 import { AmbientBirdsSystem, BirdBehaviorPreset } from './environment/AmbientBirdsSystem';
 import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
 import { SuperDuperPoolSystem } from './materials/SuperDuperPoolSystem';
+import { SuperDuperSmartEdgeSystem, SuperDuperSmartEdgeParams } from './materials/SuperDuperSmartEdgeSystem';
 import { ScatterBrushSystem } from './viewport/ScatterBrushSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
 import { BakingRoomUvEditor, UvBackdropMode } from './baking/BakingRoomUvEditor';
@@ -280,6 +281,7 @@ class ArchvizStudioProApp {
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
   private superDuperPools!: SuperDuperPoolSystem;
+  private superDuperSmartEdge!: SuperDuperSmartEdgeSystem;
   private poolPlaceMode = false;
   private scatterBrush!: ScatterBrushSystem;
   private cadUnderlay!: CadVectorUnderlayStudio;
@@ -550,6 +552,8 @@ class ArchvizStudioProApp {
     this.ambientBirds = new AmbientBirdsSystem(this.scene);
     this.superDuperMats = new SuperDuperMaterialSystem(this.scene);
     this.superDuperPools = new SuperDuperPoolSystem(this.scene, this.matMgr);
+    this.superDuperSmartEdge = new SuperDuperSmartEdgeSystem(this.scene);
+    this.superDuperSmartEdge.onChanged = () => this.syncSelectedInspectors();
     this.superDuperPools.onCarveTerrain = (cx, cz, w, l, d, surfY) => {
       this.terrainSystem?.carveRectPit(cx, cz, w, l, d, surfY);
     };
@@ -2321,6 +2325,7 @@ class ArchvizStudioProApp {
       superDuperMaterialOverrides: this.superDuperMats?.exportOverrides() || {},
       meshPbrTweaks: this.captureMeshPbrTweaks(),
       superDuperPools: this.superDuperPools?.exportAll() || [],
+      superDuperSmartEdges: (this.superDuperSmartEdge?.exportAll() || {}) as unknown as Record<string, Record<string, unknown>>,
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
       customPlotSpec: this.activeDesign.isEmptyPlot
         ? {
@@ -2508,6 +2513,9 @@ class ArchvizStudioProApp {
       this.superDuperMats?.restoreOverrides(snap.superDuperMaterialOverrides);
       if (snap.superDuperPools) {
         this.superDuperPools?.restoreAll(snap.superDuperPools);
+      }
+      if (snap.superDuperSmartEdges) {
+        this.superDuperSmartEdge?.restoreAll(snap.superDuperSmartEdges as unknown as Record<string, SuperDuperSmartEdgeParams>);
       }
 
       if (Math.abs(this.sunRig.timeHour - snap.timeHour) > 0.01) {
@@ -2824,7 +2832,8 @@ class ArchvizStudioProApp {
     const nameEl = document.getElementById('inspObjName');
     if (nameEl) nameEl.textContent = selectedPool ? `Super Duper Pool (${selectedPool.params.widthM.toFixed(1)}m × ${selectedPool.params.lengthM.toFixed(1)}m)` : this.getSelectedLabel();
 
-    // Auto-expose ALL Advanced Super Duper Settings in the right-hand Inspector for Pools & Super Duper Materials!
+    // Auto-expose ALL Advanced Super Duper Settings in the right-hand Inspector for Pools, Super Duper Materials & Smart Edge!
+    const seParamsEl = document.getElementById('inspSmartEdgeParams');
     if (sdParamsEl) {
       if (selectedPool) {
         this.superDuperPools.renderInspectorControls(selectedPool, sdParamsEl);
@@ -2840,6 +2849,18 @@ class ArchvizStudioProApp {
           sdParamsEl.style.display = 'none';
           sdParamsEl.innerHTML = '';
         }
+      }
+    }
+    if (seParamsEl) {
+      const seMesh =
+        this.selectedNode instanceof AbstractMesh
+          ? this.selectedNode
+          : this.selectedFurniture?.meshes.find((m) => m.getTotalVertices() > 0) || null;
+      if (seMesh && this.superDuperSmartEdge?.renderInspectorControls(seMesh, seParamsEl)) {
+        seParamsEl.style.display = 'block';
+      } else {
+        seParamsEl.style.display = 'none';
+        seParamsEl.innerHTML = '';
       }
     }
     if (!mat) return;
@@ -5695,6 +5716,52 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdMetal')?.addEventListener('click', () => applySuperDuperToSelected('pro_metal'));
     document.getElementById('btnSdWater')?.addEventListener('click', () => applySuperDuperToSelected('pro_water'));
     document.getElementById('btnSdSoil')?.addEventListener('click', () => applySuperDuperToSelected('pro_soil'));
+
+    // 3E. Super Duper Smart Edge — Triple-AAA Round Bevel Edge Shader (WebGPU + WebGL2) with Draggable Pie Menu & Inspector!
+    const triggerSmartEdgeOnSelected = () => {
+      const targets: AbstractMesh[] = [];
+      const addNodeMeshes = (node: AbstractMesh | TransformNode | null) => {
+        if (!node) return;
+        if (node instanceof AbstractMesh && node.getTotalVertices() >= 3) {
+          targets.push(node);
+        } else if (node instanceof TransformNode) {
+          for (const cm of node.getChildMeshes(false)) {
+            if (cm.getTotalVertices() >= 3) targets.push(cm);
+          }
+        }
+      };
+      if (this.multiSelectedNodes.length > 0) {
+        for (const n of this.multiSelectedNodes) addNodeMeshes(n);
+      } else if (this.selectedFurniture) {
+        for (const m of this.selectedFurniture.meshes) addNodeMeshes(m);
+      } else if (this.selectedNode instanceof AbstractMesh || this.selectedNode instanceof TransformNode) {
+        addNodeMeshes(this.selectedNode);
+      }
+      if (targets.length === 0) {
+        this.toast('Select any hard-edged 3D surface or object first, then click ✨ Smart Edge!');
+        return;
+      }
+      for (let i = 0; i < targets.length; i++) {
+        this.superDuperSmartEdge.applyToMesh(targets[i], undefined, i === 0);
+      }
+      this.syncSelectedInspectors();
+      this.quickUndoStack.push({
+        label: `Super Duper Smart Edge (${targets.length})`,
+        undo: () => {
+          for (const m of targets) this.superDuperSmartEdge.removeFromMesh(m);
+          this.syncSelectedInspectors();
+        },
+        redo: () => {
+          for (const m of targets) this.superDuperSmartEdge.applyToMesh(m, { enabled: true }, false);
+          this.syncSelectedInspectors();
+        },
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+      this.toast(`✨ Applied Super Duper Smart Edge Bevel to ${targets.length} mesh${targets.length > 1 ? 'es' : ''} — fine-tune in Pie Menu or Inspector!`);
+    };
+    document.getElementById('btnSmartEdge')?.addEventListener('click', triggerSmartEdgeOnSelected);
+    document.getElementById('btnInspSmartEdge')?.addEventListener('click', triggerSmartEdgeOnSelected);
 
     // Drag-and-Drop any Super Duper Material Preset (including Pro Metal & AAA Water!) directly onto ANY 3D surface/object!
     document.querySelectorAll<HTMLElement>('[data-sd-kind]').forEach((btn) => {
