@@ -171,8 +171,9 @@ function startLocalStudioServer() {
         if (pathname === '/api/blender-bridge/upload' && req.method === 'POST') {
           const modeParam = parsed.searchParams.get('mode') === 'mesh' ? 'mesh' : 'building';
           const rawName = (parsed.searchParams.get('name') || 'BlenderAsset').replace(/[^a-zA-Z0-9_-]/g, '_');
-          const saveToLib = parsed.searchParams.get('saveToLibrary') === '1';
-          const libCategory = (parsed.searchParams.get('category') || 'Decor').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Decor';
+          const saveParam = parsed.searchParams.get('saveToLibrary');
+          const saveToLib = saveParam === '1' || (modeParam === 'mesh' && saveParam !== '0');
+          const libCategory = (parsed.searchParams.get('category') || 'Imported').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Imported';
           const chunks = [];
           req.on('data', (chunk) => chunks.push(chunk));
           req.on('end', () => {
@@ -209,7 +210,7 @@ function startLocalStudioServer() {
               id,
               mode: modeParam,
               name: rawName.replace(/_/g, ' '),
-              url: `/assets/blender_imports/${fileName}`,
+              url: savedLibFile ? `/assets/custom_models/${savedLibFile}` : `/assets/blender_imports/${fileName}`,
               timestamp: Date.now(),
               sizeBytes: body.length,
               savedToLibrary: Boolean(savedLibFile),

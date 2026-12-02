@@ -1804,13 +1804,15 @@ class ArchvizStudioProApp {
             mode?: 'building' | 'mesh';
             name?: string;
             url?: string;
+            category?: string;
+            savedToLibrary?: boolean;
           };
           if (msg.type === 'import' && msg.url) {
             const label = msg.name || 'Blender Asset';
             if (msg.mode === 'building') {
               await this.loadBlenderBuildingFromUrl(msg.url, label);
             } else {
-              await this.importBlenderMeshFromUrl(msg.url, label);
+              await this.importBlenderMeshFromUrl(msg.url, label, 'Blender', true, msg.category || 'Imported');
             }
           }
         } catch {
@@ -1919,16 +1921,17 @@ class ArchvizStudioProApp {
     url: string,
     displayName: string,
     badge = 'Blender',
-    autoStartPlacement = true
+    autoStartPlacement = true,
+    category = 'Imported'
   ): Promise<void> {
-    const libItem = this.matMgr.registerRemoteBlenderModel(url, displayName, 'Imported', badge);
+    const libItem = this.matMgr.registerRemoteBlenderModel(url, displayName, category, badge);
     this.renderModelLibraryUI();
     this.activateLeftTab('models');
     if (autoStartPlacement) {
       await this.beginInteractivePlacement('model', libItem.id, libItem.name);
-      this.toast(`🪑 Added "${libItem.name}" to Model Library — click any 3D surface to place! ([R] Rotate • [Esc] Cancel)`);
+      this.toast(`🪑 Saved "${libItem.name}" to Model Library (${category}) — click any 3D surface to place! ([R] Rotate • [Esc] Cancel)`);
     } else {
-      this.toast(`📦 Added "${libItem.name}" to your Model Library (Imported) — drag or click to place anytime!`);
+      this.toast(`📦 Saved "${libItem.name}" to Model Library (${category}) — drag or click to place anytime!`);
     }
   }
 

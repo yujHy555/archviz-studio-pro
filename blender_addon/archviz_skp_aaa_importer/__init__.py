@@ -290,10 +290,14 @@ def _export_archviz_glb(filepath: str, use_selection: bool, apply_modifiers: boo
     bpy.ops.export_scene.gltf(**filtered)
 
 
-def _send_glb_to_studio(base_url: str, mode: str, name: str, glb_path: str):
+def _send_glb_to_studio(base_url: str, mode: str, name: str, glb_path: str, category: str = "Shop Fitting", save_to_library: bool = True):
     with open(glb_path, "rb") as f:
         data = f.read()
-    qs = urllib.parse.urlencode({"mode": mode, "name": name})
+    params = {"mode": mode, "name": name}
+    if mode == "mesh":
+        params["category"] = category or "Imported"
+        params["saveToLibrary"] = "1" if save_to_library else "0"
+    qs = urllib.parse.urlencode(params)
     endpoint = f"{base_url}/api/blender-bridge/upload?{qs}"
     req = urllib.request.Request(
         endpoint,
@@ -319,6 +323,31 @@ class ArchvizSkpProps(bpy.types.PropertyGroup):
         name="Asset Name",
         description="Custom name when sending to Archviz Studio Pro (leave blank to auto-name)",
         default="",
+    )
+    library_category: bpy.props.EnumProperty(
+        name="Library Category",
+        description="Category in Archviz Studio Pro Model Library where this object will be saved",
+        items=[
+            ("Shop Fitting", "Shop Fitting", "Retail displays, counters, shelving & shop fitting fixtures"),
+            ("Living", "Living", "Living room & lounge furniture"),
+            ("Bedroom", "Bedroom", "Beds & bedroom furniture"),
+            ("Appliances", "Appliances", "Kitchen & home appliances"),
+            ("Plants", "Plants", "Indoor & outdoor plants"),
+            ("Trees", "Trees", "Landscape trees"),
+            ("Rocks", "Rocks", "Landscape rocks & boulders"),
+            ("Tech", "Screens / Tech", "TVs, monitors & electronics"),
+            ("Office", "Office", "Desks, office chairs & workspace"),
+            ("Corporate", "Corporate", "Commercial & reception fixtures"),
+            ("Windows", "Windows", "Architectural windows"),
+            ("Doors", "Doors", "Architectural doors"),
+            ("Imported", "Imported", "General imported models"),
+        ],
+        default="Shop Fitting",
+    )
+    save_to_library: bpy.props.BoolProperty(
+        name="Save Permanently in App Library",
+        description="Keep this object permanently in Archviz Studio Pro's Model Library across restarts",
+        default=True,
     )
     add_micro_bump: bpy.props.BoolProperty(
         name="Generate PBR Micro-Bump & Roughness",
@@ -647,9 +676,13 @@ class ARCHVIZ_SKP_OT_send_to_studio(bpy.types.Operator):
         os.close(tmp_fd)
         try:
             _export_archviz_glb(tmp_path, use_selection=use_sel, apply_modifiers=props.apply_modifiers)
-            res = _send_glb_to_studio(base, self.mode, name, tmp_path)
+            res = _send_glb_to_studio(base, self.mode, name, tmp_path, props.library_category, props.save_to_library)
             mb = res.get("sizeBytes", 0) / (1024 * 1024)
-            props.status_text = f"Sent '{name}' ({mb:.2f} MB) to Archviz Studio Pro!"
+            props.status_text = (
+                f"Saved '{name}' → {props.library_category} ({mb:.2f} MB)!"
+                if use_sel
+                else f"Sent '{name}' ({mb:.2f} MB) to Archviz Studio Pro!"
+            )
             self.report({"INFO"}, props.status_text)
             return {"FINISHED"}
         except Exception as exc:
@@ -723,6 +756,8 @@ class VIEW3D_PT_archviz_skp_panel(bpy.types.Panel):
         box3.label(text="3. Send to Archviz Studio Pro", icon="EXPORT")
         box3.prop(props, "server_url")
         box3.prop(props, "asset_name")
+        box3.prop(props, "library_category")
+        box3.prop(props, "save_to_library")
         box3.prop(props, "apply_modifiers")
         box3.operator("archviz_skp.ping_studio", text="Test Studio Connection", icon="LINKED")
 
