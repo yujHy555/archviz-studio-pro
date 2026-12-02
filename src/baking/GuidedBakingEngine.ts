@@ -297,10 +297,22 @@ export class GuidedBakingEngine {
 
     for (const m of targets) {
       const baseMat = m.material as PBRMaterial;
+      // Never lightmap transparent Pro Glass or AAA Water — keep their optical clarity & HDRI reflections pure!
+      if (baseMat.name.startsWith('SD_ProGlass') || baseMat.name.startsWith('SD_ProWater')) continue;
+
       const archType = ((m.metadata?.archType as string) || 'wall').toLowerCase();
       const role: 'floor' | 'wall' | 'ceiling' =
         archType === 'floor' ? 'floor' : archType === 'ceiling' ? 'ceiling' : 'wall';
       const lm = role === 'floor' ? maps.floor : role === 'ceiling' ? maps.ceiling : maps.wall;
+
+      // For Super Duper Materials (which use live DynamicTextures / custom POM), apply the baked GI lightmap
+      // IN-PLACE instead of calling baseMat.clone() so DynamicTextures & live Pie Menu controls stay 100% intact!
+      if (baseMat.name.startsWith('SD_')) {
+        baseMat.maxSimultaneousLights = 5;
+        baseMat.lightmapTexture = lm;
+        baseMat.useLightmapAsShadowmap = true;
+        continue;
+      }
 
       this.originalMaterials.set(m, baseMat);
       const cacheKey = `${baseMat.uniqueId}_${role}`;

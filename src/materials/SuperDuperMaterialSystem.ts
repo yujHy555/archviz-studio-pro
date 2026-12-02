@@ -1167,21 +1167,25 @@ export class SuperDuperMaterialSystem {
     const g = inst.glass;
     const hdr = this.getCanaryWharfFakeReflHdri();
     inst.material.reflectionTexture = hdr;
-    hdr.level = Math.max(0.05, g.fakeReflection * 1.45);
-    inst.material.environmentIntensity = Math.max(0.15, g.fakeReflection * 1.65);
+    // Vivid, crisp Canary Wharf architectural skyline reflections even at straight-on angles when slider is turned up!
+    hdr.level = Math.max(0.12, g.fakeReflection * 2.35);
+    inst.material.environmentIntensity = Math.max(0.25, g.fakeReflection * 2.45);
+    inst.material.metallic = Math.min(0.84, Math.max(0.0, (g.fakeReflection - 0.20) * 0.56));
+    inst.material.metallicF0Factor = Math.min(1.0, 0.32 + g.fakeReflection * 0.48);
     inst.material.clearCoat.isEnabled = g.fakeReflection > 0.05;
-    inst.material.clearCoat.intensity = Math.min(1.0, g.fakeReflection * 0.85);
+    inst.material.clearCoat.intensity = Math.min(1.0, 0.25 + g.fakeReflection * 0.65);
+    inst.material.clearCoat.roughness = Math.max(0.01, g.roughness * 0.4);
     inst.glassPlugin.fakeReflectionStrength = g.fakeReflection;
     inst.glassPlugin.fresnelPower = g.fresnelPower;
-    inst.glassPlugin.baseOpacity = g.baseOpacity;
-    inst.glassPlugin.edgeOpacity = Math.min(0.95, g.baseOpacity + 0.58);
+    inst.glassPlugin.baseOpacity = Math.max(g.baseOpacity, Math.min(0.62, g.fakeReflection * 0.24));
+    inst.glassPlugin.edgeOpacity = Math.min(0.96, g.baseOpacity + 0.62);
     const tc = Color3.FromHexString(g.tint);
     inst.material.albedoColor = tc;
     inst.material.subSurface.tintColor = tc;
     inst.glassPlugin.edgeTint = tc.scale(0.55);
     inst.material.indexOfRefraction = g.ior;
     inst.material.roughness = g.roughness;
-    inst.material.alpha = g.baseOpacity;
+    inst.material.alpha = Math.max(g.baseOpacity, Math.min(0.65, g.fakeReflection * 0.24));
     if (inst.material.bumpTexture) {
       inst.material.bumpTexture.level = g.fakeRefraction * 0.065;
     }
@@ -1457,8 +1461,8 @@ export class SuperDuperMaterialSystem {
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       pods.push(
-        { kind: 'range', label: 'Fake Reflect', min: 0, max: 1.8, step: 0.05, val: g.fakeReflection, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); } },
-        { kind: 'range', label: 'Fake Refract', min: 0, max: 1.0, step: 0.05, val: g.fakeRefraction, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Canary Reflect', min: 0, max: 1.8, step: 0.05, val: g.fakeReflection, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Glass Wave Bow', min: 0, max: 1.0, step: 0.05, val: g.fakeRefraction, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'Fresnel Power', min: 1.0, max: 5.0, step: 0.1, val: g.fresnelPower, fmt: (v) => v.toFixed(1), onChange: (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'Base Opacity', min: 0.04, max: 0.65, step: 0.02, val: g.baseOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'IOR', min: 1.1, max: 2.2, step: 0.02, val: g.ior, fmt: (v) => v.toFixed(2), onChange: (v) => { g.ior = v; this.applyGlassParams(activeInst); } },
@@ -1811,8 +1815,8 @@ export class SuperDuperMaterialSystem {
       addColor('Timber Stain Tint', sl.tint, (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
-      addSlider('HDRI Fake Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });
-      addSlider('Fake Refraction Bow', 0, 1.0, 0.05, g.fakeRefraction, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); });
+      addSlider('Canary Wharf Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });
+      addSlider('Glass Surface Wave (Bow)', 0, 1.0, 0.05, g.fakeRefraction, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); });
       addSlider('Fresnel Power', 1.0, 5.0, 0.1, g.fresnelPower, (v) => v.toFixed(1), (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); });
       addSlider('Base Opacity', 0.04, 0.65, 0.02, g.baseOpacity, (v) => `${Math.round(v * 100)}%`, (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); });
       addSlider('Refractive Index (IOR)', 1.1, 2.2, 0.02, g.ior, (v) => v.toFixed(2), (v) => { g.ior = v; this.applyGlassParams(activeInst); });

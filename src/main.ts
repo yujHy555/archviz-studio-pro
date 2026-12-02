@@ -205,6 +205,7 @@ class ArchvizStudioProApp {
     'Architectural Shell & Exterior',
   ]);
   private highlightLayer: HighlightLayer;
+  private groundPlaneSelectionBorder: LinesMesh | null = null;
   private historyMgr: ProjectHistoryManager;
 
   private activeResult: GeneratedArchResult | null = null;
@@ -947,6 +948,12 @@ class ArchvizStudioProApp {
       const maxZ = b.max.z - inset;
       if (maxX <= minX || maxZ <= minZ) continue;
       out.push({ minX, maxX, minY: b.min.y, maxY: b.max.y, minZ, maxZ });
+    }
+    // Include all Super Duper Flower Beds so the 3rd-person player physically collides with railway sleeper borders!
+    if (this.superDuperFlowerBeds) {
+      for (const fb of this.superDuperFlowerBeds.getCollisionBoxes()) {
+        out.push(fb);
+      }
     }
     this.solidObstacleCache = out;
     return out;
@@ -2800,9 +2807,38 @@ class ArchvizStudioProApp {
     }
   }
 
-  // ==================== LIGHT-BLUE SELECTION OUTLINE & INSPECTOR ====================
+  private clearGroundPlaneBorder(): void {
+    if (this.groundPlaneSelectionBorder) {
+      this.groundPlaneSelectionBorder.dispose();
+      this.groundPlaneSelectionBorder = null;
+    }
+  }
+
+  private showGroundPlaneBorder(mesh: AbstractMesh): void {
+    this.clearGroundPlaneBorder();
+    mesh.computeWorldMatrix(true);
+    const bb = mesh.getBoundingInfo().boundingBox;
+    const min = bb.minimumWorld;
+    const max = bb.maximumWorld;
+    const y = Math.max(0.06, max.y + 0.06);
+    const pts = [
+      new Vector3(min.x, y, min.z),
+      new Vector3(max.x, y, min.z),
+      new Vector3(max.x, y, max.z),
+      new Vector3(min.x, y, max.z),
+      new Vector3(min.x, y, min.z),
+    ];
+    const border = MeshBuilder.CreateLines('GroundPlaneSelectionBorder', { points: pts }, this.scene);
+    border.color = Color3.FromHexString('#ff6ec7');
+    border.isPickable = false;
+    border.renderingGroupId = 2;
+    this.groundPlaneSelectionBorder = border;
+  }
+
+  // ==================== SELECTION OUTLINE & INSPECTOR ====================
   private applyLightBlueOutline(meshes: AbstractMesh[]): void {
     this.highlightLayer.removeAllMeshes();
+    this.clearGroundPlaneBorder();
     const skyBlue = Color3.FromHexString('#ff6ec7');
     // Cap stencil-blur outline vertex budget so selecting ultra-detailed 50k-tri SketchUp models never tanks WebGPU FPS!
     let added = 0;
@@ -2810,7 +2846,13 @@ class ArchvizStudioProApp {
     const MAX_OUTLINE_MESHES = 18;
     const MAX_OUTLINE_VERTS = 28000;
     for (const m of meshes) {
-      if (m.name === 'MapNG_RealWorld_Terrain' || (m.metadata as { archType?: string } | undefined)?.archType === 'terrain') {
+      if (
+        m.name === 'MapNG_RealWorld_Terrain' ||
+        (m.metadata as { archType?: string } | undefined)?.archType === 'groundPlane' ||
+        (m.metadata as { archType?: string } | undefined)?.archType === 'terrain'
+      ) {
+        // Show a crisp Bubblegum Pink perimeter frame for Ground Planes 1/2/3 instead of washing the whole lawn solid pink!
+        this.showGroundPlaneBorder(m);
         continue;
       }
       if (m instanceof Mesh && m.getTotalVertices() > 0) {
@@ -2915,6 +2957,7 @@ class ArchvizStudioProApp {
     this.selectedNode = null;
     this.gizmoMgr.attachToNode(null);
     this.highlightLayer.removeAllMeshes();
+    this.clearGroundPlaneBorder();
     this.superDuperFlowerBeds?.setSelectedBed(null);
     this.bpOverlay.setSelectedUid(null);
     this.updateSelectionBar();
@@ -3674,7 +3717,8 @@ class ArchvizStudioProApp {
 
     const pushTransformUndo = (
       label: string,
-      before: Array<{ node: TransformNode | AbstractMesh; pos: Vector3; rot: Vector3; scl: Vector3 }>
+      before: Array<{ node: TransformNode | AbstractMesh; pos: Vector3; rot: Vector3; scl: Vector3 }>,
+      terrainBefore?: Float32Array | null
     ) => {
       if (before.length === 0) return;
       const after = before.map((b) => ({
@@ -3689,7 +3733,11 @@ class ArchvizStudioProApp {
         Vector3.DistanceSquared(b.scl, after[i].scl) > 1e-6
       );
       if (!changed) return;
-      const applySet = (list: typeof before) => {
+      const terrainAfter = terrainBefore && this.terrainSystem?.isActive ? this.terrainSystem.captureHeightSnapshot() : null;
+      const applySet = (list: typeof before, terrainSnap?: Float32Array | null) => {
+        if (terrainSnap && this.terrainSystem?.isActive) {
+          this.terrainSystem.restoreHeightSnapshot(terrainSnap);
+        }
         for (const item of list) {
           if (item.node.isDisposed()) continue;
           item.node.position.copyFrom(item.pos);
@@ -3704,8 +3752,8 @@ class ArchvizStudioProApp {
       };
       this.quickUndoStack.push({
         label: before.length > 1 ? `${label} (${before.length} objects)` : label,
-        undo: () => applySet(before),
-        redo: () => applySet(after),
+        undo: () => applySet(before, terrainBefore),
+        redo: () => applySet(after, terrainAfter),
       });
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
@@ -3719,10 +3767,13 @@ class ArchvizStudioProApp {
 
       let lastPos: Vector3 | null = null;
       let startSnap: ReturnType<typeof captureAffectedTransforms> = [];
+      let startTerrainSnap: Float32Array | null = null;
       posG.onDragStartObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
         lastPos = n && 'position' in n ? n.position.clone() : null;
         startSnap = captureAffectedTransforms();
+        const isPoolDrag = startSnap.some((s) => Boolean(this.superDuperPools?.getPoolByMesh(s.node)));
+        startTerrainSnap = isPoolDrag && this.terrainSystem?.isActive ? this.terrainSystem.captureHeightSnapshot() : null;
       });
       posG.onDragObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
@@ -3774,7 +3825,12 @@ class ArchvizStudioProApp {
             }
           }
           const finalPool = this.superDuperPools?.getPoolByMesh(n);
-          if (finalPool) this.superDuperPools.syncPoolPosition(finalPool);
+          if (finalPool) {
+            if (startTerrainSnap && this.terrainSystem?.isActive) {
+              this.terrainSystem.restoreHeightSnapshot(startTerrainSnap);
+            }
+            this.superDuperPools.syncPoolPosition(finalPool);
+          }
         }
         if (this.selectedFurniture) {
           const p = this.selectedFurniture.root.position;
@@ -3782,8 +3838,9 @@ class ArchvizStudioProApp {
           this.selectedFurniture.storey = s;
           this.selectedFurniture.baseLocalY = p.y - s * this.activeDesign.storeyHeightM;
         }
-        pushTransformUndo('Move', startSnap);
+        pushTransformUndo('Move', startSnap, startTerrainSnap);
         startSnap = [];
+        startTerrainSnap = null;
         lastPos = null;
         this.syncSelectedInspectors();
         this.syncBlueprintOverlayCanvas();
@@ -6438,13 +6495,25 @@ class ArchvizStudioProApp {
       this.poolPlaceMode = false;
       btnPoolTop?.classList.remove('active');
       if (!this.charController.active) this.orbitCam.attachControl(false, true, 2);
+      const beforeTerrain = this.terrainSystem?.isActive ? this.terrainSystem.captureHeightSnapshot() : null;
       const pool = this.superDuperPools.spawnPoolAt(new Vector3(cx, gy, cz), { widthM: w, lengthM: l });
+      const afterTerrain = this.terrainSystem?.isActive ? this.terrainSystem.captureHeightSnapshot() : null;
       this.selectedNode = pool.root;
       this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: 'Place Super Duper Pool',
-        undo: () => { pool.root.setEnabled(false); this.superDuperPools.closePie(); this.syncSelectedInspectors(); },
-        redo: () => { pool.root.setEnabled(true); this.syncSelectedInspectors(); },
+        undo: () => {
+          pool.root.setEnabled(false);
+          if (beforeTerrain && this.terrainSystem?.isActive) this.terrainSystem.restoreHeightSnapshot(beforeTerrain);
+          this.superDuperPools.closePie();
+          this.syncSelectedInspectors();
+        },
+        redo: () => {
+          pool.root.setEnabled(true);
+          if (afterTerrain && this.terrainSystem?.isActive) this.terrainSystem.restoreHeightSnapshot(afterTerrain);
+          this.superDuperPools.syncPoolPosition(pool);
+          this.syncSelectedInspectors();
+        },
       });
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
@@ -7590,7 +7659,23 @@ class ArchvizStudioProApp {
     });
     document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
       setProjChip('btnLoad4BedDouble');
-      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence');
+      // Full fresh default scene reset + GPU performance cache release!
+      this.superDuperPools?.clearAll();
+      this.superDuperFlowerBeds?.clearAll();
+      this.realGrassPainter?.clearAll();
+      this.realGrassPainter?.setActive(false);
+      this.superDuperMats?.closePie();
+      this.superDuperSmartEdge?.closePie();
+      this.clearSelection();
+      this.historyMgr.clear();
+      this.quickUndoStack = [];
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+      this.scene.cleanCachedTextureBuffer();
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(() => {
+        this.applyDefaultLowpolyManStyle();
+        this.toast('🏛️ Loaded fresh Villa Solis default scene (caches released for peak FPS)');
+      });
     });
 
     // Exploded Axonometric Storey Button
@@ -8080,13 +8165,13 @@ class ArchvizStudioProApp {
               vN(u, vv, 3, 1) * 0.50 +
               vN(u, vv, 7, 2) * 0.32 +
               vN(u, vv, 17, 3) * 0.18;
-            // Strict opaque A=255 (prevents Canvas2D premultiplied-alpha darkening!) & neutral 128 mean!
-            const lum = Math.max(82, Math.min(174, Math.round(128 + (n - 0.5) * 92)));
+            // Exact sRGB-to-Linear neutral value is 0.5^(1/2.2)*255 = 186 (so 2.0 * linear(186) = 1.000 — ZERO darkening!)
+            const lum = Math.max(156, Math.min(216, Math.round(186 + (n - 0.5) * 56)));
             const idx = (y * S + x) * 4;
-            img.data[idx] = lum;       // R: smooth macro diffuse variation
+            img.data[idx] = lum;       // R: zero-darkening macro diffuse breakup
             img.data[idx + 1] = 128;   // G: neutral
-            img.data[idx + 2] = lum;   // B: smooth macro roughness variation
-            img.data[idx + 3] = 255;   // A: strictly opaque (zero premultiply glitch!)
+            img.data[idx + 2] = Math.max(96, Math.min(160, Math.round(128 + (n - 0.5) * 52))); // B: subtle macro roughness breakup
+            img.data[idx + 3] = 255;   // A: strictly opaque
           }
         }
         ctx.putImageData(img, 0, 0);
@@ -8147,31 +8232,28 @@ class ArchvizStudioProApp {
     bindTexUpload('inspTexUploadRough', 'rough');
 
     bindRange('slInspUv', 'valInspUv', (v) => `${v.toFixed(2)}×`, (v) => {
-      // If Sculptable Plot Terrain is selected, adjust its PBR tiling cleanly without streaking the splat canvas!
+      const mat = this.getSelectedPrimaryMaterial();
+      // If Sculptable Plot Terrain is using the 2-layer paint splat canvas, update splat UV scale;
+      // otherwise (Crisp 2K Grass, Mown Grass, Soil, Concrete, etc.), scale the material's textures directly!
       if (
         this.selectedNode &&
         this.terrainSystem?.terrainMesh &&
-        this.selectedNode === this.terrainSystem.terrainMesh
+        this.selectedNode === this.terrainSystem.terrainMesh &&
+        mat?.name === 'MapNG_Terrain_PBR'
       ) {
         this.terrainSystem.setLayerUvScales(v, this.terrainSystem.uvScaleB, this.terrainSystem.blendSoftness);
         return;
       }
-      const mat = this.getSelectedPrimaryMaterial();
-      // Show 1-click "Sync Material Seamlessly to All 3 Ground Planes" button whenever any of the 3 ground planes is selected!
-    const btnSyncGround = document.getElementById('btnSyncAllGroundPlanes');
-    if (btnSyncGround) {
-      const isGroundPlane = Boolean(
-        this.selectedNode instanceof AbstractMesh && this.selectedNode.metadata?.archType === 'groundPlane'
+      if (!mat) return;
+      const isInnerTerrain = Boolean(
+        this.selectedNode instanceof AbstractMesh && this.selectedNode.metadata?.groundZone === 'inner_sculpt'
       );
-      btnSyncGround.style.display = isGroundPlane ? 'block' : 'none';
-    }
-    if (!mat) return;
       for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
         if (t instanceof Texture) {
           t.wrapU = Texture.WRAP_ADDRESSMODE;
           t.wrapV = Texture.WRAP_ADDRESSMODE;
           t.uScale = v;
-          t.vScale = v;
+          t.vScale = isInnerTerrain ? -Math.abs(v) : v;
         }
       }
     });

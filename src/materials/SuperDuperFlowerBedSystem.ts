@@ -317,6 +317,28 @@ export class SuperDuperFlowerBedSystem {
     return this.beds.get(bedId)?.root || null;
   }
 
+  /** Returns world-space AABB collision boxes for every active Flower Bed so 3rd-Person Player collides cleanly! */
+  public getCollisionBoxes(): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
+    const out: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> = [];
+    for (const bed of this.beds.values()) {
+      if (!bed.sleeperMesh || bed.sleeperMesh.isDisposed()) continue;
+      bed.sleeperMesh.computeWorldMatrix(true);
+      const bb = bed.sleeperMesh.getBoundingInfo().boundingBox;
+      const min = bb.minimumWorld;
+      const max = bb.maximumWorld;
+      if (!Number.isFinite(min.x) || !Number.isFinite(max.x)) continue;
+      out.push({
+        minX: min.x,
+        maxX: max.x,
+        minY: min.y,
+        maxY: max.y + 0.12,
+        minZ: min.z,
+        maxZ: max.z,
+      });
+    }
+    return out;
+  }
+
   public setSelectedBed(bedId: string | null): void {
     this.selectedBedId = this.gameModeActive ? null : bedId;
     for (const [id, bed] of this.beds.entries()) {

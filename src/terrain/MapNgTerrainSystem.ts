@@ -187,6 +187,23 @@ export class MapNgTerrainSystem {
     this.brushRing = ring;
   }
 
+  public captureHeightSnapshot(): Float32Array {
+    return new Float32Array(this.heights);
+  }
+
+  public restoreHeightSnapshot(snap: Float32Array): void {
+    if (!this.isActive || !this.terrainMesh || snap.length !== this.heights.length) return;
+    this.heights.set(snap);
+    for (let i = 0; i < this.heights.length; i++) {
+      this.positions[i * 3 + 1] = this.heights[i];
+    }
+    this.recomputeNormalsRegion(0, this.res, 0, this.res);
+    this.terrainMesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
+    this.terrainMesh.updateVerticesData(VertexBuffer.NormalKind, this.normals);
+    this.terrainMesh.refreshBoundingInfo();
+    this.onTerrainChanged?.();
+  }
+
   /**
    * CubeGrid-style Terrain Excavation: cleanly depresses terrain vertices downwards inside a rectangular
    * footprint (e.g., for Super Duper Parametric Swimming Pools!) so the basin sits recessed inside the ground!
@@ -194,8 +211,10 @@ export class MapNgTerrainSystem {
   public carveRectPit(cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY = 0): void {
     if (!this.isActive || !this.terrainMesh) return;
     const gridW = this.res + 1;
-    const hw = widthM * 0.5;
-    const hl = lengthM * 0.5;
+    // Expand carve half-extents by +0.36m (staying hidden under the 0.42m limestone coping!) so the 0.59m terrain
+    // grid slope NEVER angles through the pool walls or water surface!
+    const hw = widthM * 0.5 + 0.36;
+    const hl = lengthM * 0.5 + 0.36;
     const targetY = surfaceY - depthM;
     let changed = false;
 
@@ -476,11 +495,10 @@ export class MapNgTerrainSystem {
     mat.backFaceCulling = false;
     this.terrainMat = mat;
 
-    // Use ultra-crisp 2K world-space tiled PBR (488px/m!) by default when no satellite image is loaded,
-    // matching Ground Plane 2 & Ground Plane 3 seamlessly to the millimeter!
+    // Use ultra-crisp 2K world-space tiled PBR (2.4m/tile -> ~850px/m up close!) so 3rd-person grass looks razor-sharp!
     if (!this.satellitePixels) {
-      const uScale = this.widthM / 4.2;
-      const vScale = this.depthM / 4.2;
+      const uScale = this.widthM / 2.4;
+      const vScale = this.depthM / 2.4;
       this.crispBaseMat = this.buildCrispWorldPbrMat(
         'MapNG_CrispGrass_PBR',
         uScale,
