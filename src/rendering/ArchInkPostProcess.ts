@@ -5,8 +5,6 @@ import {
   ArcRotateCamera,
   PostProcess,
   Effect,
-  ShaderStore,
-  ShaderLanguage,
   AbstractMesh,
   Vector3,
 } from '@babylonjs/core';
@@ -178,9 +176,6 @@ export class ArchInkPostProcessSystem {
     if (!Effect.ShadersStore['tiangJalarInkFragmentShader']) {
       Effect.ShadersStore['tiangJalarInkFragmentShader'] = GLSL_TIANG_JALAR;
     }
-    if (!ShaderStore.ShadersStoreWGSL['tiangJalarInkFragmentShader']) {
-      ShaderStore.ShadersStoreWGSL['tiangJalarInkFragmentShader'] = WGSL_TIANG_JALAR;
-    }
 
     this.scene.onBeforeRenderObservable.add(() => this.syncPerFrame());
   }
@@ -193,9 +188,9 @@ export class ArchInkPostProcessSystem {
   public applyMode(): void {
     const mode = this.settings.mode;
     const engine = this.scene.getEngine();
-    const isWebGpu = (engine as unknown as { isWebGPU?: boolean }).isWebGPU === true;
 
     // 1. Attach or detach Tiang Jalar Ink PostProcess on every main camera
+    // Uses standard RGBA GLSL PostProcess (automatically & safely transpiled to WGSL on WebGPU DX12 by Babylon.js!)
     if (mode === 'off') {
       for (const [cam, pp] of this.postProcesses.entries()) {
         try {
@@ -216,13 +211,7 @@ export class ArchInkPostProcessSystem {
             cam,
             undefined,
             engine,
-            false,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            isWebGpu ? ShaderLanguage.WGSL : ShaderLanguage.GLSL
+            false
           );
           pp.onApply = (effect) => {
             effect.setFloat2('uScreenSize', pp.width || engine.getRenderWidth(), pp.height || engine.getRenderHeight());
