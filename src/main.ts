@@ -422,11 +422,14 @@ class ArchvizStudioProApp {
 
     this.scene.activeCamera = this.orbitCam;
 
-    // Light-Blue Silhouette Selection Outline Layer!
+    // Razor-Thin Unobtrusive Architectural Selection Outline Layer!
     this.highlightLayer = new HighlightLayer('archvizBlueSelectionOutline', this.scene, {
-      blurHorizontalSize: 0.9,
-      blurVerticalSize: 0.9,
+      blurHorizontalSize: 0.22,
+      blurVerticalSize: 0.22,
+      mainTextureRatio: 1.0,
     });
+    this.highlightLayer.innerGlow = false;
+    this.highlightLayer.outerGlow = true;
 
     this.charController = new ThirdPersonCharacterController(this.scene, this.canvas, {
       onRegisterShadows: (meshes) => {
@@ -1543,6 +1546,7 @@ class ArchvizStudioProApp {
     document.getElementById('gameViewTopBar')?.classList.toggle('hidden', !active);
     this.camDirector?.setHelpersVisible(!active);
     this.spawnNpcSys?.setInGameOrPlayerMode(active);
+    this.superDuperFlowerBeds?.setGameMode(active);
 
     if (active) {
       this.clearSelection();
@@ -2706,7 +2710,7 @@ class ArchvizStudioProApp {
   // ==================== LIGHT-BLUE SELECTION OUTLINE & INSPECTOR ====================
   private applyLightBlueOutline(meshes: AbstractMesh[]): void {
     this.highlightLayer.removeAllMeshes();
-    const skyBlue = Color3.FromHexString('#38bdf8');
+    const skyBlue = Color3.FromHexString('#2b8fb5');
     // Cap stencil-blur outline vertex budget so selecting ultra-detailed 50k-tri SketchUp models never tanks WebGPU FPS!
     let added = 0;
     let totalVerts = 0;
@@ -2818,6 +2822,7 @@ class ArchvizStudioProApp {
     this.selectedNode = null;
     this.gizmoMgr.attachToNode(null);
     this.highlightLayer.removeAllMeshes();
+    this.superDuperFlowerBeds?.setSelectedBed(null);
     this.bpOverlay.setSelectedUid(null);
     this.updateSelectionBar();
     this.syncSelectedInspectors();
@@ -2825,7 +2830,7 @@ class ArchvizStudioProApp {
 
   private refreshMultiSelectHighlights(): void {
     this.highlightLayer.removeAllMeshes();
-    const col = Color3.FromHexString('#22d3ee');
+    const col = Color3.FromHexString('#2b8fb5');
     for (const node of this.multiSelectedNodes) {
       if (node instanceof Mesh) {
         this.highlightLayer.addMesh(node, col);

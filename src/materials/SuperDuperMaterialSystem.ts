@@ -421,7 +421,7 @@ export class SuperDuperMaterialSystem {
         mat.roughness = 0.90;
         mat.useParallax = true;
         mat.useParallaxOcclusion = true;
-        mat.parallaxScaleBias = 0.065;
+        mat.parallaxScaleBias = 0.022;
         mat.environmentIntensity = 0.78;
         mat.backFaceCulling = false;
         mesh.material = mat;
@@ -431,12 +431,12 @@ export class SuperDuperMaterialSystem {
           soil: {
             variation: 'rich_dark_loam',
             pomEnabled: true,
-            pomDepth: 0.065,
+            pomDepth: 0.022,
             moisture: 0.28,
-            bumpDepth: 1.35,
+            bumpDepth: 0.82,
             uvScale: 3.0,
             roughness: 0.90,
-            tint: '#ffffff',
+            tint: '#c8b4a0',
           },
         };
         this.instances.set(mesh, inst);
@@ -821,9 +821,9 @@ export class SuperDuperMaterialSystem {
   ): { mat: PBRMaterial; dynTex: Texture; normTex: Texture; roughTex?: Texture } {
     const tintMap: Record<SuperDuperSleeperParams['variation'], string> = {
       weathered_oak: '#ffffff',
-      dark_creosote: '#6b5748',
-      silvered_driftwood: '#c8c5c0',
-      warm_jarrah: '#a87458',
+      dark_creosote: '#463428',
+      silvered_driftwood: '#d8dce2',
+      warm_jarrah: '#c46c44',
     };
     const diffTex = new Texture('/assets/textures/pbr/sleeper_timber_diff.jpg', this.scene, false, true);
     diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
@@ -840,7 +840,7 @@ export class SuperDuperMaterialSystem {
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.80;
     mat.backFaceCulling = false;
-    const pomD = opts?.pomDepth ?? 0.045;
+    const pomD = opts?.pomDepth ?? 0.025;
     const tempInst: SuperDuperInstance = {
       kind: 'pro_sleeper',
       material: mat,
@@ -848,7 +848,7 @@ export class SuperDuperMaterialSystem {
         variation,
         pomEnabled: pomD > 0.001,
         pomDepth: pomD,
-        bumpDepth: opts?.bumpDepth ?? 1.45,
+        bumpDepth: opts?.bumpDepth ?? 1.25,
         uvScale: opts?.uvScale ?? 1.0,
         roughness: opts?.roughness ?? 0.86,
         tint: tintMap[variation] || '#ffffff',
@@ -860,18 +860,22 @@ export class SuperDuperMaterialSystem {
 
   /**
    * Public helper for procedural systems (e.g. Super Duper Flower Bed Producer) to generate
-   * a standalone Photographic 2.8K Soil PBR + POM material!
+   * a standalone Photographic 2.8K Soil PBR + POM material with genuinely distinct preset profiles!
    */
   public createStandaloneSoilMaterial(
     variation: SuperDuperSoilParams['variation'],
     opts?: Partial<{ uvScale: number; pomDepth: number; bumpDepth: number; moisture: number; roughness: number }>
   ): { mat: PBRMaterial; dynTex: Texture; normTex: Texture; roughTex?: Texture } {
-    const tintMap: Record<SuperDuperSoilParams['variation'], string> = {
-      rich_dark_loam: '#ffffff',
-      damp_peat: '#b8a99e',
-      bark_mulch: '#d8beaa',
-      highveld_clay: '#d6a488',
+    const presetProfiles: Record<
+      SuperDuperSoilParams['variation'],
+      { tint: string; moisture: number; roughness: number; uvScale: number }
+    > = {
+      rich_dark_loam: { tint: '#c8b4a0', moisture: 0.28, roughness: 0.90, uvScale: 1.0 },
+      damp_peat: { tint: '#483c34', moisture: 0.78, roughness: 0.52, uvScale: 1.25 },
+      bark_mulch: { tint: '#e89660', moisture: 0.12, roughness: 0.95, uvScale: 0.65 },
+      highveld_clay: { tint: '#f29e66', moisture: 0.04, roughness: 0.97, uvScale: 1.5 },
     };
+    const pr = presetProfiles[variation] || presetProfiles.rich_dark_loam;
     const diffTex = new Texture('/assets/textures/pbr/soil_pbr_diff.jpg', this.scene, false, true);
     diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
     diffTex.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -892,11 +896,11 @@ export class SuperDuperMaterialSystem {
     mat.useRoughnessFromMetallicTextureAlpha = false;
     mat.useRoughnessFromMetallicTextureGreen = true;
     mat.useMetallnessFromMetallicTextureBlue = false;
-    mat.roughness = opts?.roughness ?? 0.90;
+    mat.roughness = opts?.roughness ?? pr.roughness;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.78;
     mat.backFaceCulling = false;
-    const pomD = opts?.pomDepth ?? 0.075;
+    const pomD = opts?.pomDepth ?? 0.022;
     const tempInst: SuperDuperInstance = {
       kind: 'pro_soil',
       material: mat,
@@ -904,11 +908,11 @@ export class SuperDuperMaterialSystem {
         variation,
         pomEnabled: pomD > 0.001,
         pomDepth: pomD,
-        moisture: opts?.moisture ?? (variation === 'damp_peat' ? 0.55 : 0.25),
-        bumpDepth: opts?.bumpDepth ?? 1.45,
-        uvScale: opts?.uvScale ?? 1.0,
-        roughness: opts?.roughness ?? 0.90,
-        tint: tintMap[variation] || '#ffffff',
+        moisture: opts?.moisture ?? pr.moisture,
+        bumpDepth: opts?.bumpDepth ?? 0.82,
+        uvScale: opts?.uvScale ?? pr.uvScale,
+        roughness: opts?.roughness ?? pr.roughness,
+        tint: pr.tint,
       },
     };
     this.renderSoilTexture(tempInst);
@@ -1390,11 +1394,11 @@ export class SuperDuperMaterialSystem {
       );
     } else if (activeInst.kind === 'pro_soil' && activeInst.soil) {
       const s = activeInst.soil;
-      const vars: Array<{ id: SuperDuperSoilParams['variation']; label: string; tint: string }> = [
-        { id: 'rich_dark_loam', label: 'RICH PHOTO LOAM', tint: '#ffffff' },
-        { id: 'damp_peat', label: 'DAMP PEAT', tint: '#b8a99e' },
-        { id: 'bark_mulch', label: 'BARK MULCH', tint: '#d8beaa' },
-        { id: 'highveld_clay', label: 'HIGHVELD CLAY', tint: '#d6a488' },
+      const vars: Array<{ id: SuperDuperSoilParams['variation']; label: string; tint: string; moisture: number; roughness: number; uvScale: number }> = [
+        { id: 'rich_dark_loam', label: 'RICH DARK LOAM', tint: '#c8b4a0', moisture: 0.28, roughness: 0.90, uvScale: 3.0 },
+        { id: 'damp_peat', label: 'BLACK WET PEAT', tint: '#483c34', moisture: 0.78, roughness: 0.52, uvScale: 3.8 },
+        { id: 'bark_mulch', label: 'RED BARK MULCH', tint: '#e89660', moisture: 0.12, roughness: 0.95, uvScale: 1.6 },
+        { id: 'highveld_clay', label: 'TERRACOTTA CLAY', tint: '#f29e66', moisture: 0.04, roughness: 0.97, uvScale: 4.5 },
       ];
       const curV = vars.find((v) => v.id === s.variation) || vars[0];
       pods.push(
@@ -1404,14 +1408,14 @@ export class SuperDuperMaterialSystem {
           value: curV.label,
           onClick: () => {
             const nxt = vars[(vars.indexOf(curV) + 1) % vars.length];
-            s.variation = nxt.id; s.tint = nxt.tint;
+            s.variation = nxt.id; s.tint = nxt.tint; s.moisture = nxt.moisture; s.roughness = nxt.roughness; s.uvScale = nxt.uvScale;
             this.renderSoilTexture(activeInst);
             this.openDraggablePie(mesh, activeInst);
           },
         },
-        { kind: 'range', label: 'POM 3D Depth', min: 0, max: 0.14, step: 0.005, val: s.pomDepth ?? 0.065, fmt: (v) => v.toFixed(3), onChange: (v) => { s.pomEnabled = v > 0.001; s.pomDepth = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'range', label: 'POM 3D Depth', min: 0, max: 0.055, step: 0.002, val: s.pomDepth ?? 0.022, fmt: (v) => v.toFixed(3), onChange: (v) => { s.pomEnabled = v > 0.001; s.pomDepth = v; this.renderSoilTexture(activeInst); } },
         { kind: 'range', label: 'Moisture / Wet', min: 0, max: 1, step: 0.05, val: s.moisture, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { s.moisture = v; this.renderSoilTexture(activeInst); } },
-        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.5, step: 0.05, val: s.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.0, step: 0.05, val: s.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); } },
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: s.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); } },
         { kind: 'color', label: 'Soil Tint', val: s.tint, onChange: (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); } }
       );
@@ -1419,9 +1423,9 @@ export class SuperDuperMaterialSystem {
       const sl = activeInst.sleeper;
       const vars: Array<{ id: SuperDuperSleeperParams['variation']; label: string; tint: string }> = [
         { id: 'weathered_oak', label: 'WEATHERED OAK', tint: '#ffffff' },
-        { id: 'dark_creosote', label: 'DARK CREOSOTE', tint: '#6b5748' },
-        { id: 'silvered_driftwood', label: 'SILVERED DRIFT', tint: '#c8c5c0' },
-        { id: 'warm_jarrah', label: 'WARM JARRAH', tint: '#a87458' },
+        { id: 'dark_creosote', label: 'DARK CREOSOTE', tint: '#463428' },
+        { id: 'silvered_driftwood', label: 'SILVERED DRIFT', tint: '#d8dce2' },
+        { id: 'warm_jarrah', label: 'WARM JARRAH', tint: '#c46c44' },
       ];
       const curV = vars.find((v) => v.id === sl.variation) || vars[0];
       pods.push(
@@ -1739,31 +1743,32 @@ export class SuperDuperMaterialSystem {
       addSlider('Surface Roughness', 0.01, 0.25, 0.01, w.roughness, (v) => v.toFixed(2), (v) => { w.roughness = v; this.applyWaterParams(activeInst); });
     } else if (activeInst.kind === 'pro_soil' && activeInst.soil) {
       const s = activeInst.soil;
-      const soilPresets: Record<SuperDuperSoilParams['variation'], string> = {
-        rich_dark_loam: '#ffffff',
-        damp_peat: '#b8a99e',
-        bark_mulch: '#d8beaa',
-        highveld_clay: '#d6a488',
+      const soilPresets: Record<SuperDuperSoilParams['variation'], { tint: string; moisture: number; roughness: number; uvScale: number }> = {
+        rich_dark_loam: { tint: '#c8b4a0', moisture: 0.28, roughness: 0.90, uvScale: 3.0 },
+        damp_peat: { tint: '#483c34', moisture: 0.78, roughness: 0.52, uvScale: 3.8 },
+        bark_mulch: { tint: '#e89660', moisture: 0.12, roughness: 0.95, uvScale: 1.6 },
+        highveld_clay: { tint: '#f29e66', moisture: 0.04, roughness: 0.97, uvScale: 4.5 },
       };
       addSelect(
         'Soil PBR Preset',
         [
-          { id: 'rich_dark_loam', label: 'Rich Garden Loam (2.8K PBR)' },
-          { id: 'damp_peat', label: 'Damp Organic Peat' },
-          { id: 'bark_mulch', label: 'Garden Bark & Humus Mulch' },
-          { id: 'highveld_clay', label: 'Warm Highveld Clay Soil' },
+          { id: 'rich_dark_loam', label: 'Rich Dark Garden Loam' },
+          { id: 'damp_peat', label: 'Deep Black Wet Peat' },
+          { id: 'bark_mulch', label: 'Warm Reddish Bark Mulch' },
+          { id: 'highveld_clay', label: 'Sun-Baked Terracotta Clay' },
         ],
         s.variation,
         (v) => {
           const k = v as SuperDuperSoilParams['variation'];
-          s.variation = k; s.tint = soilPresets[k];
+          const pr = soilPresets[k];
+          s.variation = k; s.tint = pr.tint; s.moisture = pr.moisture; s.roughness = pr.roughness; s.uvScale = pr.uvScale;
           this.renderSoilTexture(activeInst);
           this.renderInspectorControls(mesh, container);
         }
       );
-      addSlider('POM 3D Depth (Heightmap)', 0, 0.14, 0.005, s.pomDepth ?? 0.065, (v) => v.toFixed(3), (v) => { s.pomEnabled = v > 0.001; s.pomDepth = v; this.renderSoilTexture(activeInst); });
+      addSlider('POM 3D Depth (Smooth)', 0, 0.055, 0.002, s.pomDepth ?? 0.022, (v) => v.toFixed(3), (v) => { s.pomEnabled = v > 0.001; s.pomDepth = v; this.renderSoilTexture(activeInst); });
       addSlider('Moisture / Wetness', 0, 1, 0.05, s.moisture, (v) => `${Math.round(v * 100)}%`, (v) => { s.moisture = v; this.renderSoilTexture(activeInst); });
-      addSlider('Normal / Bump Strength', 0, 2.5, 0.05, s.bumpDepth, (v) => v.toFixed(2), (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); });
+      addSlider('Normal / Bump Strength', 0, 2.0, 0.05, s.bumpDepth, (v) => v.toFixed(2), (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); });
       addSlider('Roughness Multiplier', 0.25, 1.0, 0.02, s.roughness, (v) => v.toFixed(2), (v) => { s.roughness = v; this.renderSoilTexture(activeInst); });
       addSlider('UV Scale', 0.25, 40, 0.25, s.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); });
       addColor('Custom Soil Tint', s.tint, (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); });
@@ -1771,9 +1776,9 @@ export class SuperDuperMaterialSystem {
       const sl = activeInst.sleeper;
       const sleeperPresets: Record<SuperDuperSleeperParams['variation'], string> = {
         weathered_oak: '#ffffff',
-        dark_creosote: '#6b5748',
-        silvered_driftwood: '#c8c5c0',
-        warm_jarrah: '#a87458',
+        dark_creosote: '#463428',
+        silvered_driftwood: '#d8dce2',
+        warm_jarrah: '#c46c44',
       };
       addSelect(
         'Sleeper Timber PBR',

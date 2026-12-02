@@ -1232,7 +1232,45 @@ export class AssetMaterialManager {
         rn.metadata = { ...(rn.metadata || {}), furnitureUid: uid, label: spec.name };
       }
       container.setEnabled(true);
-      const childMeshes = container.getChildMeshes(false);
+      let childMeshes = container.getChildMeshes(false);
+
+      // For Plants, Bushes, Flowers & Trees:
+      // 1) Keep only LOD0 when multiple LOD meshes (LOD0/LOD1/LOD2) exist so lower LODs never overlap!
+      // 2) Isolate ONE single plant/bush/flower model from multi-variant Poly Haven packs (_a/_b/_c/... or _large/_medium/_small)
+      //    while keeping all parts of that single plant intact (e.g. bark_a + leaves_a, pot + dirt + leaves)!
+      if (spec.category === 'Plants' || spec.category === 'Trees') {
+        const hasLod0 = childMeshes.some((m) => /_LOD0\b/i.test(m.name));
+        if (hasLod0) {
+          for (const m of childMeshes) {
+            if (/_LOD[1-9]\b/i.test(m.name)) {
+              m.dispose();
+            }
+          }
+          childMeshes = container.getChildMeshes(false);
+        }
+
+        const hasAlphaA = childMeshes.some((m) => /_a(?:_LOD0)?(?:\.\d+)?$/i.test(m.name));
+        const hasAlphaOthers = childMeshes.some((m) => /_(?:[b-j]|tall_[a-z])(?:_LOD0)?(?:\.\d+)?$/i.test(m.name));
+        const hasSizeLarge = childMeshes.some((m) => /_large(?:_LOD0)?(?:\.\d+)?$/i.test(m.name));
+        const hasSizeOthers = childMeshes.some((m) => /_(?:medium|small)(?:_LOD0)?(?:\.\d+)?$/i.test(m.name));
+
+        if (hasAlphaA && hasAlphaOthers) {
+          for (const m of childMeshes) {
+            if (!/_a(?:_LOD0)?(?:\.\d+)?$/i.test(m.name)) {
+              m.dispose();
+            }
+          }
+          childMeshes = container.getChildMeshes(false);
+        } else if (hasSizeLarge && hasSizeOthers) {
+          for (const m of childMeshes) {
+            if (!/_large(?:_LOD0)?(?:\.\d+)?$/i.test(m.name)) {
+              m.dispose();
+            }
+          }
+          childMeshes = container.getChildMeshes(false);
+        }
+      }
+
       for (const m of childMeshes) {
         m.setEnabled(true);
         m.isVisible = true;

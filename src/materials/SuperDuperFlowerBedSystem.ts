@@ -37,14 +37,15 @@ export interface FlowerBedParams {
   borderHeightCm: number;   // 20..80 cm (maps to 1..4 stacked courses)
   sleeperDepthM: number;    // 0.14..0.34 m (wall thickness)
   sleeperLengthM: number;   // 0.45..1.50 m (chord length per sleeper)
+  sleeperEdgeRoundness: number; // 0.0..1.0 (sharp sawn timber -> smooth rounded weathered sleeper edges!)
   curveRoundness: number;   // 0.0..1.0 (Bezier handle tension)
   soilFillFrac: number;     // 0.45..0.96 (soil level relative to top lip)
-  soilCrownM: number;       // 0.0..0.28 m (gentle organic center mound)
-  soilPomDepth: number;     // 0.0..0.14 (real 3D POM heightmap depth on soil!)
+  soilCrownM: number;       // 0.0..0.18 m (gentle smooth center dome, zero sharp peaks)
+  soilPomDepth: number;     // 0.0..0.055 (smooth 3D POM heightmap depth on soil)
   soilMoisture: number;     // 0.0..1.0 (soil dampness & sheen)
-  soilBumpDepth: number;    // 0.0..2.5 (soil normal map strength)
-  sleeperPomDepth: number;  // 0.0..0.12 (3D POM crack depth on weathered sleepers!)
-  sleeperBumpDepth: number; // 0.0..2.5 (sleeper normal map strength)
+  soilBumpDepth: number;    // 0.0..2.0 (soil normal map strength)
+  sleeperPomDepth: number;  // 0.0..0.08 (3D POM crack depth on weathered sleepers)
+  sleeperBumpDepth: number; // 0.0..2.2 (sleeper normal map strength)
   organicJitter: number;    // 0.0..1.0 (hand-laid natural timber variation)
 }
 
@@ -71,7 +72,14 @@ interface FlowerBedInstance {
   showHandles: boolean;
 }
 
-export type FlowerBedShapePreset = 's_curve' | 'kidney' | 'l_courtyard' | 'rounded_rect';
+export type FlowerBedShapePreset =
+  | 'square'
+  | 'rectangle_wide'
+  | 'rectangle_long'
+  | 'rounded_rect'
+  | 'l_courtyard'
+  | 's_curve'
+  | 'kidney';
 
 /**
  * Super Duper Flower Bed Producer — Triple-AAA Parametric Bezier Spline & Stacked Railway Sleeper System:
@@ -98,6 +106,7 @@ export class SuperDuperFlowerBedSystem {
   } | null = null;
 
   public drawModeActive = false;
+  public gameModeActive = false;
   private drawPoints: Array<{ x: number; z: number; y: number }> = [];
   private drawPreviewMeshes: AbstractMesh[] = [];
   private drawHudEl: HTMLDivElement | null = null;
@@ -123,10 +132,31 @@ export class SuperDuperFlowerBedSystem {
     this.installPointerInteractions();
   }
 
-  // ── 1. SHAPE PRESETS (MATCHING REFERENCE S-CURVE & ORGANIC BEDS!) ──────────
+  // ── 1. SHAPE PRESETS (SQUARE, RECTANGULAR & ORGANIC BEDS!) ─────────────────
   public static buildPresetNodes(shape: FlowerBedShapePreset): BezierSplineNode[] {
     const rawPts: Array<[number, number]> =
-      shape === 's_curve'
+      shape === 'square'
+        ? [
+            [-1.35, -1.35],
+            [1.35, -1.35],
+            [1.35, 1.35],
+            [-1.35, 1.35],
+          ]
+        : shape === 'rectangle_wide'
+        ? [
+            [-2.4, -1.0],
+            [2.4, -1.0],
+            [2.4, 1.0],
+            [-2.4, 1.0],
+          ]
+        : shape === 'rectangle_long'
+        ? [
+            [-1.0, -2.4],
+            [1.0, -2.4],
+            [1.0, 2.4],
+            [-1.0, 2.4],
+          ]
+        : shape === 's_curve'
         ? [
             [-2.4, -1.6],
             [-0.4, -2.0],
@@ -195,16 +225,30 @@ export class SuperDuperFlowerBedSystem {
       borderHeightCm: 40,
       sleeperDepthM: 0.22,
       sleeperLengthM: 0.85,
+      sleeperEdgeRoundness: 0.45,
       curveRoundness: 0.8,
       soilFillFrac: 0.84,
-      soilCrownM: 0.08,
-      soilPomDepth: 0.075,
+      soilCrownM: 0.0,
+      soilPomDepth: 0.022,
       soilMoisture: 0.28,
-      soilBumpDepth: 1.45,
-      sleeperPomDepth: 0.045,
-      sleeperBumpDepth: 1.45,
+      soilBumpDepth: 0.82,
+      sleeperPomDepth: 0.025,
+      sleeperBumpDepth: 1.25,
       organicJitter: 0.45,
     };
+  }
+
+  public setGameMode(active: boolean): void {
+    this.gameModeActive = active;
+    if (active) {
+      this.stopDrawMode();
+      this.closePie();
+      this.draggingHandle = null;
+      this.selectedBedId = null;
+      for (const bed of this.beds.values()) {
+        this.setBedHandlesVisible(bed, false);
+      }
+    }
   }
 
   // ── 2. SPAWN, SELECT, DELETE, SERIALIZE ────────────────────────────────────
@@ -227,7 +271,12 @@ export class SuperDuperFlowerBedSystem {
     const nodes = customNodes
       ? customNodes.map((n) => ({ ...n }))
       : SuperDuperFlowerBedSystem.buildPresetNodes(shape);
-    const params: FlowerBedParams = { ...SuperDuperFlowerBedSystem.defaultParams(), ...(customParams || {}) };
+    const isSharpRect = shape === 'square' || shape === 'rectangle_wide' || shape === 'rectangle_long';
+    const params: FlowerBedParams = {
+      ...SuperDuperFlowerBedSystem.defaultParams(),
+      ...(isSharpRect ? { curveRoundness: 0.0 } : {}),
+      ...(customParams || {}),
+    };
 
     const bed: FlowerBedInstance = {
       id,
@@ -266,9 +315,9 @@ export class SuperDuperFlowerBedSystem {
   }
 
   public setSelectedBed(bedId: string | null): void {
-    this.selectedBedId = bedId;
+    this.selectedBedId = this.gameModeActive ? null : bedId;
     for (const [id, bed] of this.beds.entries()) {
-      const show = id === bedId && bed.showHandles;
+      const show = !this.gameModeActive && id === this.selectedBedId && bed.showHandles;
       this.setBedHandlesVisible(bed, show);
     }
   }
@@ -497,7 +546,8 @@ export class SuperDuperFlowerBedSystem {
     height: number,
     depth: number,
     seed: number,
-    jitter: number
+    jitter: number,
+    edgeRoundness = 0.45
   ): void {
     // Subtle natural hand-laid variation (never sterile CG!)
     const hRand = (k: number) => {
@@ -509,23 +559,33 @@ export class SuperDuperFlowerBedSystem {
     const halfL = len * 0.5 + 0.012; // tiny overlap at curves so there are never daylight gaps!
     const halfD = depth * 0.5;
     const halfH = height * 0.5;
-    const bev = Math.min(0.018, Math.min(height, depth) * 0.14);
-    const yOff = hRand(1) * 0.009 * jitter;
-    const dOff = hRand(2) * 0.012 * jitter;
+    // Rounded-edge corner radius driven by sleeperEdgeRoundness (0 = sharp sawn timber, 1 = heavily rounded weathered sleeper!)
+    const maxR = Math.min(halfH, halfD) * 0.42;
+    const rad = Math.max(0.002, maxR * Math.max(0, Math.min(1, edgeRoundness)));
+    const yOff = hRand(1) * 0.007 * jitter;
+    const dOff = hRand(2) * 0.009 * jitter;
     const uShift = (seed * 0.37) % 1.0;
 
-    // 8-point chamfered cross-section profile in (localNormal, localY, vCoord)
-    // Maps Top/Bottom faces cleanly to the Top Plank half (v: 0.52..0.98) and Side faces to the Side Plank half (v: 0.02..0.48)!
-    const prof: Array<[number, number, number]> = [
-      [-halfD + bev, -halfH, 0.54],
-      [halfD - bev, -halfH, 0.96],
-      [halfD, -halfH + bev, 0.04],
-      [halfD, halfH - bev, 0.46],
-      [halfD - bev, halfH, 0.54],
-      [-halfD + bev, halfH, 0.96],
-      [-halfD, halfH - bev, 0.46],
-      [-halfD, -halfH + bev, 0.04],
+    // Smooth 16-point rounded-rectangle cross-section profile (4 arc corners x 4 pts each!)
+    // Top/Bottom faces map cleanly to Top Plank half (v: 0.52..0.98); Side faces map to Side Plank half (v: 0.02..0.48)!
+    const prof: Array<[number, number, number]> = [];
+    const corners: Array<{ cd: number; ch: number; a0: number; a1: number; v0: number; v1: number }> = [
+      { cd: halfD - rad, ch: -halfH + rad, a0: -Math.PI * 0.5, a1: 0, v0: 0.96, v1: 0.04 },
+      { cd: halfD - rad, ch: halfH - rad, a0: 0, a1: Math.PI * 0.5, v0: 0.46, v1: 0.54 },
+      { cd: -halfD + rad, ch: halfH - rad, a0: Math.PI * 0.5, a1: Math.PI, v0: 0.96, v1: 0.46 },
+      { cd: -halfD + rad, ch: -halfH + rad, a0: Math.PI, a1: Math.PI * 1.5, v0: 0.04, v1: 0.54 },
     ];
+    const arcSteps = edgeRoundness > 0.08 ? 3 : 1;
+    for (const c of corners) {
+      for (let s = 0; s <= arcSteps; s++) {
+        const t = s / arcSteps;
+        const ang = c.a0 + (c.a1 - c.a0) * t;
+        const pd = c.cd + Math.cos(ang) * rad;
+        const ph = c.ch + Math.sin(ang) * rad;
+        const pv = c.v0 + (c.v1 - c.v0) * t;
+        prof.push([pd, ph, pv]);
+      }
+    }
 
     const toWorld = (l: number, d: number, h: number): [number, number, number] => [
       cx + tx * l + nx * (d + dOff),
@@ -660,7 +720,8 @@ export class SuperDuperFlowerBedSystem {
           seg.tx, seg.tz,
           seg.len, tierH * 0.985, p.sleeperDepthM,
           t * 101 + i * 7 + 1,
-          p.organicJitter
+          p.organicJitter,
+          p.sleeperEdgeRoundness ?? 0.45
         );
       }
     }
@@ -676,6 +737,7 @@ export class SuperDuperFlowerBedSystem {
     sleeperMesh.material = bed.sleeperMatRes.mat;
     sleeperMesh.receiveShadows = true;
     sleeperMesh.isPickable = true;
+    sleeperMesh.checkCollisions = true;
     sleeperMesh.metadata = {
       archType: 'superDuperFlowerBed',
       flowerBedId: bed.id,
@@ -705,43 +767,59 @@ export class SuperDuperFlowerBedSystem {
       let maxR = 0.5;
       for (const pt of soilPoly) maxR = Math.max(maxR, Math.hypot(pt.x - cx, pt.z - cz));
 
+      // Smooth flat/gently-mounded soil surface (ZERO sharp per-triangle pyramid spikes!)
       const gPos: number[] = [];
       const gNorm: number[] = [];
       const gUv: number[] = [];
       const gIdx: number[] = [];
 
-      // Add subtle perimeter vertices + elevated triangle centroids for lush organic soil crown!
-      for (let t = 0; t < soilTris.length; t += 3) {
-        const a = soilPoly[soilTris[t]];
-        const b = soilPoly[soilTris[t + 1]];
-        const c = soilPoly[soilTris[t + 2]];
-        const mx = (a.x + b.x + c.x) / 3;
-        const mz = (a.z + b.z + c.z) / 3;
-        const distFrac = Math.max(0, 1 - Math.hypot(mx - cx, mz - cz) / maxR);
-        const hump = p.soilCrownM * (0.45 + 0.55 * distFrac) + Math.sin(mx * 3.1 + mz * 2.7) * 0.018;
+      const smoothY = (px: number, pz: number) => {
+        if (p.soilCrownM <= 0.001) return soilBaseY;
+        const dFrac = Math.max(0, 1 - Math.hypot(px - cx, pz - cz) / maxR);
+        return soilBaseY + p.soilCrownM * dFrac * dFrac;
+      };
 
-        const baseI = gPos.length / 3;
-        // Subdivide each ear triangle into 3 sub-triangles around its slightly crowned midpoint!
-        gPos.push(
-          a.x, soilBaseY, a.z,
-          b.x, soilBaseY, b.z,
-          c.x, soilBaseY, c.z,
-          mx, soilBaseY + hump, mz
-        );
-        gUv.push(
-          a.x / 1.35, a.z / 1.35,
-          b.x / 1.35, b.z / 1.35,
-          c.x / 1.35, c.z / 1.35,
-          mx / 1.35, mz / 1.35
-        );
-        // Upward-facing winding (Babylon left-handed Y-up)
-        gIdx.push(
-          baseI, baseI + 3, baseI + 1,
-          baseI + 1, baseI + 3, baseI + 2,
-          baseI + 2, baseI + 3, baseI
-        );
+      for (const pt of soilPoly) {
+        gPos.push(pt.x, soilBaseY, pt.z);
+        gNorm.push(0, 1, 0);
+        gUv.push(pt.x / 1.35, pt.z / 1.35);
       }
-      VertexData.ComputeNormals(gPos, gIdx, gNorm);
+      if (p.soilCrownM > 0.004) {
+        // Gentle smooth radial dome using shared midpoint vertices (zero faceted spikes!)
+        const edgeCache = new Map<string, number>();
+        const getMid = (i0: number, i1: number): number => {
+          const key = i0 < i1 ? `${i0}_${i1}` : `${i1}_${i0}`;
+          const existing = edgeCache.get(key);
+          if (existing !== undefined) return existing;
+          const ax = gPos[i0 * 3], az = gPos[i0 * 3 + 2];
+          const bx = gPos[i1 * 3], bz = gPos[i1 * 3 + 2];
+          const mx = (ax + bx) * 0.5;
+          const mz = (az + bz) * 0.5;
+          const idx = gPos.length / 3;
+          gPos.push(mx, smoothY(mx, mz), mz);
+          gNorm.push(0, 1, 0);
+          gUv.push(mx / 1.35, mz / 1.35);
+          edgeCache.set(key, idx);
+          return idx;
+        };
+        for (let t = 0; t < soilTris.length; t += 3) {
+          const i0 = soilTris[t], i1 = soilTris[t + 1], i2 = soilTris[t + 2];
+          const m01 = getMid(i0, i1);
+          const m12 = getMid(i1, i2);
+          const m20 = getMid(i2, i0);
+          gIdx.push(
+            i0, m20, m01,
+            i1, m01, m12,
+            i2, m12, m20,
+            m01, m20, m12
+          );
+        }
+        VertexData.ComputeNormals(gPos, gIdx, gNorm);
+      } else {
+        for (let t = 0; t < soilTris.length; t += 3) {
+          gIdx.push(soilTris[t], soilTris[t + 2], soilTris[t + 1]);
+        }
+      }
       const soilMesh = new Mesh(`Soil_PBR_${bed.id}`, this.scene);
       const gVd = new VertexData();
       gVd.positions = gPos;
@@ -753,6 +831,7 @@ export class SuperDuperFlowerBedSystem {
       soilMesh.material = bed.soilMatRes.mat;
       soilMesh.receiveShadows = true;
       soilMesh.isPickable = true;
+      soilMesh.checkCollisions = true;
       soilMesh.metadata = {
         archType: 'superDuperFlowerBed',
         flowerBedId: bed.id,
@@ -764,7 +843,7 @@ export class SuperDuperFlowerBedSystem {
 
     // 5. Build Glowing Cyan Parametric Spline Ribbon & Draggable Bezier Control Handles!
     this.buildSplineOverlay(bed, poly, totalH + 0.045);
-    this.setBedHandlesVisible(bed, this.selectedBedId === bed.id && bed.showHandles);
+    this.setBedHandlesVisible(bed, !this.gameModeActive && this.selectedBedId === bed.id && bed.showHandles);
   }
 
   private buildSplineOverlay(bed: FlowerBedInstance, poly: Array<{ x: number; z: number }>, yElev: number): void {
@@ -863,6 +942,9 @@ export class SuperDuperFlowerBedSystem {
 
   private installPointerInteractions(): void {
     this.pointerObs = this.scene.onPointerObservable.add((pi) => {
+      // Strictly non-editable in Game Mode!
+      if (this.gameModeActive) return;
+
       // A. Interactive Click-to-Draw Custom Flower Bed Spline Mode
       if (this.drawModeActive && pi.type === PointerEventTypes.POINTERDOWN && pi.event.button === 0) {
         const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isPickable && !m.metadata?.flowerBedHandle);
@@ -975,9 +1057,12 @@ export class SuperDuperFlowerBedSystem {
       b.addEventListener('click', () => spawnQuick(sh));
       return b;
     };
+    hud.appendChild(mkQuick('+ Square', 'square'));
+    hud.appendChild(mkQuick('+ Wide Rect', 'rectangle_wide'));
+    hud.appendChild(mkQuick('+ Long Rect', 'rectangle_long'));
     hud.appendChild(mkQuick('+ S-Curve', 's_curve'));
     hud.appendChild(mkQuick('+ Kidney', 'kidney'));
-    hud.appendChild(mkQuick('+ Rect', 'rounded_rect'));
+    hud.appendChild(mkQuick('+ Rounded', 'rounded_rect'));
 
     const btnCancel = document.createElement('button');
     btnCancel.type = 'button';
@@ -1149,8 +1234,8 @@ export class SuperDuperFlowerBedSystem {
       },
       { kind: 'range', label: 'Border Height', min: 20, max: 80, step: 10, val: p.borderHeightCm, fmt: (v) => `${v} cm`, onChange: (v) => { p.borderHeightCm = v; this.rebuildBedGeometry(bed, false); } },
       { kind: 'range', label: 'Curve Roundness', min: 0, max: 1, step: 0.05, val: p.curveRoundness, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.curveRoundness = v; this.rebuildBedGeometry(bed, false); } },
+      { kind: 'range', label: 'Sleeper Rounded Edge', min: 0, max: 1, step: 0.05, val: p.sleeperEdgeRoundness ?? 0.45, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.sleeperEdgeRoundness = v; this.rebuildBedGeometry(bed, false); } },
       { kind: 'range', label: 'Sleeper Depth', min: 0.14, max: 0.34, step: 0.02, val: p.sleeperDepthM, fmt: (v) => `${Math.round(v * 100)} cm`, onChange: (v) => { p.sleeperDepthM = v; this.rebuildBedGeometry(bed, false); } },
-      { kind: 'range', label: 'Soil Mound', min: 0, max: 0.25, step: 0.01, val: p.soilCrownM, fmt: (v) => `${Math.round(v * 100)} cm`, onChange: (v) => { p.soilCrownM = v; this.rebuildBedGeometry(bed, false); } },
     ];
 
     const rad = 158;
@@ -1267,15 +1352,25 @@ export class SuperDuperFlowerBedSystem {
     addSelect(
       'Shape Preset',
       [
+        { id: 'square', label: 'Architectural Square (90°)' },
+        { id: 'rectangle_wide', label: 'Wide Rectangle (90°)' },
+        { id: 'rectangle_long', label: 'Long Rectangle (90°)' },
+        { id: 'rounded_rect', label: 'Rounded Rectangle' },
+        { id: 'l_courtyard', label: 'Courtyard L-Shape' },
         { id: 's_curve', label: 'Organic S-Curve' },
         { id: 'kidney', label: 'Garden Kidney' },
-        { id: 'l_courtyard', label: 'Courtyard L-Shape' },
-        { id: 'rounded_rect', label: 'Rounded Rectangle' },
       ],
       's_curve',
       (v) => {
-        bed.nodes = SuperDuperFlowerBedSystem.buildPresetNodes(v as FlowerBedShapePreset);
+        const sh = v as FlowerBedShapePreset;
+        bed.nodes = SuperDuperFlowerBedSystem.buildPresetNodes(sh);
+        if (sh === 'square' || sh === 'rectangle_wide' || sh === 'rectangle_long') {
+          p.curveRoundness = 0.0;
+        } else if (p.curveRoundness < 0.2) {
+          p.curveRoundness = 0.8;
+        }
         this.rebuildBedGeometry(bed, false);
+        this.renderInspectorControls(bedId, container);
         this.onChanged?.();
       }
     );
@@ -1283,7 +1378,7 @@ export class SuperDuperFlowerBedSystem {
     addSelect(
       'Sleeper Material',
       [
-        { id: 'weathered_oak', label: 'Weathered Oak (PBR)' },
+        { id: 'weathered_oak', label: 'Natural Weathered Oak (Photo)' },
         { id: 'dark_creosote', label: 'Dark Creosote Sleeper' },
         { id: 'silvered_driftwood', label: 'Silvered Driftwood' },
         { id: 'warm_jarrah', label: 'Warm Jarrah Hardwood' },
@@ -1296,24 +1391,36 @@ export class SuperDuperFlowerBedSystem {
       }
     );
 
+    const soilPresetMoisture: Record<SuperDuperSoilParams['variation'], number> = {
+      rich_dark_loam: 0.28,
+      damp_peat: 0.78,
+      bark_mulch: 0.12,
+      highveld_clay: 0.04,
+    };
     addSelect(
       'Soil Preset',
       [
-        { id: 'rich_dark_loam', label: 'Rich Damp Earth (PBR)' },
-        { id: 'damp_peat', label: 'Rich Peat PBR' },
-        { id: 'bark_mulch', label: 'Garden Bark & Humus' },
-        { id: 'highveld_clay', label: 'Highveld Clay Loam' },
+        { id: 'rich_dark_loam', label: 'Rich Dark Garden Loam' },
+        { id: 'damp_peat', label: 'Deep Black Wet Peat' },
+        { id: 'bark_mulch', label: 'Warm Reddish Bark Mulch' },
+        { id: 'highveld_clay', label: 'Sun-Baked Terracotta Clay' },
       ],
       p.soilPreset,
       (v) => {
-        p.soilPreset = v as SuperDuperSoilParams['variation'];
+        const k = v as SuperDuperSoilParams['variation'];
+        p.soilPreset = k;
+        p.soilMoisture = soilPresetMoisture[k];
         this.rebuildBedGeometry(bed, true);
+        this.renderInspectorControls(bedId, container);
         this.onChanged?.();
       }
     );
 
     addSlider('Curve Roundness', 0, 1, 0.05, p.curveRoundness, (v) => `${Math.round(v * 100)}%`, (v) => {
       p.curveRoundness = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Sleeper Rounded Edges', 0, 1, 0.05, p.sleeperEdgeRoundness ?? 0.45, (v) => `${Math.round(v * 100)}%`, (v) => {
+      p.sleeperEdgeRoundness = v; this.rebuildBedGeometry(bed, false);
     });
     addSlider('Border Height', 20, 80, 5, p.borderHeightCm, (v) => `${Math.round(v)} cm`, (v) => {
       p.borderHeightCm = v; this.rebuildBedGeometry(bed, false);
@@ -1327,10 +1434,10 @@ export class SuperDuperFlowerBedSystem {
     addSlider('Soil Fill Level', 0.45, 0.96, 0.02, p.soilFillFrac, (v) => `${Math.round(v * 100)}%`, (v) => {
       p.soilFillFrac = v; this.rebuildBedGeometry(bed, false);
     });
-    addSlider('Soil Mound Crown', 0, 0.25, 0.01, p.soilCrownM, (v) => `${Math.round(v * 100)} cm`, (v) => {
+    addSlider('Soil Gentle Mound', 0, 0.16, 0.01, p.soilCrownM, (v) => `${Math.round(v * 100)} cm`, (v) => {
       p.soilCrownM = v; this.rebuildBedGeometry(bed, false);
     });
-    addSlider('Soil POM 3D Depth', 0, 0.14, 0.005, p.soilPomDepth ?? 0.075, (v) => v.toFixed(3), (v) => {
+    addSlider('Soil POM 3D Depth', 0, 0.055, 0.002, p.soilPomDepth ?? 0.022, (v) => v.toFixed(3), (v) => {
       p.soilPomDepth = v;
       if (bed.soilMatRes) {
         bed.soilMatRes.mat.useParallax = v > 0.001;
@@ -1340,19 +1447,13 @@ export class SuperDuperFlowerBedSystem {
     });
     addSlider('Soil Moisture / Wet', 0, 1, 0.05, p.soilMoisture ?? 0.28, (v) => `${Math.round(v * 100)}%`, (v) => {
       p.soilMoisture = v;
-      if (bed.soilMatRes) {
-        const d = 1.0 - v * 0.45;
-        bed.soilMatRes.mat.albedoColor = new Color3(d, d, d);
-        bed.soilMatRes.mat.roughness = Math.max(0.24, 0.90 - v * 0.36);
-        bed.soilMatRes.mat.clearCoat.isEnabled = v > 0.42;
-        bed.soilMatRes.mat.clearCoat.intensity = Math.max(0, (v - 0.42) * 0.62);
-      }
+      this.rebuildBedGeometry(bed, true);
     });
-    addSlider('Soil Normal Strength', 0, 2.5, 0.05, p.soilBumpDepth ?? 1.45, (v) => v.toFixed(2), (v) => {
+    addSlider('Soil Normal Strength', 0, 2.0, 0.05, p.soilBumpDepth ?? 0.82, (v) => v.toFixed(2), (v) => {
       p.soilBumpDepth = v;
       if (bed.soilMatRes?.mat.bumpTexture) bed.soilMatRes.mat.bumpTexture.level = v;
     });
-    addSlider('Sleeper POM Crack Depth', 0, 0.12, 0.005, p.sleeperPomDepth ?? 0.045, (v) => v.toFixed(3), (v) => {
+    addSlider('Sleeper POM Crack Depth', 0, 0.06, 0.002, p.sleeperPomDepth ?? 0.025, (v) => v.toFixed(3), (v) => {
       p.sleeperPomDepth = v;
       if (bed.sleeperMatRes) {
         bed.sleeperMatRes.mat.useParallax = v > 0.001;
@@ -1360,7 +1461,7 @@ export class SuperDuperFlowerBedSystem {
         bed.sleeperMatRes.mat.parallaxScaleBias = v;
       }
     });
-    addSlider('Sleeper Normal Strength', 0, 2.5, 0.05, p.sleeperBumpDepth ?? 1.45, (v) => v.toFixed(2), (v) => {
+    addSlider('Sleeper Normal Strength', 0, 2.2, 0.05, p.sleeperBumpDepth ?? 1.25, (v) => v.toFixed(2), (v) => {
       p.sleeperBumpDepth = v;
       if (bed.sleeperMatRes?.mat.bumpTexture) bed.sleeperMatRes.mat.bumpTexture.level = v;
     });
