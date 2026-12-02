@@ -12,6 +12,7 @@ import {
   MeshBuilder,
   LinesMesh,
   Color3,
+  PointLight,
   GizmoManager,
   Node,
   AbstractMesh,
@@ -291,6 +292,8 @@ class ArchvizStudioProApp {
   private realGrassPainter!: SuperDuperGrassPainterSystem;
   private aerialHeroClouds!: AerialHeroCloudSystem;
   private archInkPostProcess!: ArchInkPostProcessSystem;
+  private shopStudioLights: PointLight[] = [];
+  private isShopFitterScene = false;
   private macroAntiTileTex: DynamicTexture | null = null;
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
@@ -1642,6 +1645,13 @@ class ArchvizStudioProApp {
 
   /** Computes a scenic arrival spawn point OUTSIDE on the lawn/plaza looking directly onto the property! */
   private getExteriorPlayerSpawn(design: BlueprintDesign): { pos: Vector3; look: Vector3 } {
+    if (this.isShopFitterScene) {
+      // Spawn cleanly inside the 1:1 Shop Fitter interior at the exact human-scale reference point!
+      return {
+        pos: new Vector3(-0.4, 0.05, 0.0),
+        look: new Vector3(2.8, 1.45, 0.0),
+      };
+    }
     if (design.isEmptyPlot) {
       return {
         pos: new Vector3(0, 1.65, -Math.max(5, design.depthM * 0.42)),
@@ -2666,6 +2676,43 @@ class ArchvizStudioProApp {
       };
     }
     return out;
+  }
+
+  private clearShopStudioLighting(): void {
+    for (const l of this.shopStudioLights) {
+      try {
+        l.dispose();
+      } catch {}
+    }
+    this.shopStudioLights = [];
+  }
+
+  /**
+   * Dedicated Indoor Shop Fitter Studio Lighting Rig:
+   * - Installs a clean grid of warm-neutral 4000K boutique retail track lights at ceiling height (Y = 2.65m)
+   *   so shelves, counters, products & floors look studio-lit with rich architectural contrast!
+   */
+  private installShopStudioLighting(): void {
+    this.clearShopStudioLighting();
+    const positions: Array<[number, number, number, number]> = [
+      [-4.2, 2.65, -2.0, 2.4],
+      [0.0,  2.65, -2.0, 2.8],
+      [4.2,  2.65, -2.0, 2.4],
+      [-4.2, 2.65,  2.2, 2.4],
+      [0.0,  2.65,  2.2, 2.8],
+      [4.2,  2.65,  2.2, 2.4],
+    ];
+    positions.forEach(([x, y, z, intensity], idx) => {
+      const pl = new PointLight(`ShopStudio_TrackLight_${idx + 1}`, new Vector3(x, y, z), this.scene);
+      pl.diffuse = new Color3(1.0, 0.96, 0.90); // Crisp 4000K architectural retail white
+      pl.specular = new Color3(1.0, 0.98, 0.94);
+      pl.intensity = intensity;
+      pl.range = 14.0;
+      pl.falloffType = PointLight.FALLOFF_PHYSICAL;
+      this.shopStudioLights.push(pl);
+    });
+    this.sunRig.interiorLightsOn = true;
+    this.sunRig.updateSunAndHdri();
   }
 
   private applyDefaultLowpolyManStyle(): void {
@@ -7768,17 +7815,12 @@ class ArchvizStudioProApp {
 
     // Architectural Project Preset (Villa Solis)
     const setProjChip = (activeId: string) => {
-      ['btnLoad3Bed', 'btnLoad4BedDouble'].forEach((id) => {
+      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadShopFitter'].forEach((id) => {
         document.getElementById(id)?.classList.toggle('active', id === activeId);
       });
     };
-    document.getElementById('btnLoad3Bed')?.addEventListener('click', () => {
-      setProjChip('btnLoad3Bed');
-      void this.loadBlueprint(RESIDENTIAL_3BED_BLUEPRINT, true);
-    });
-    document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
-      setProjChip('btnLoad4BedDouble');
-      // Full fresh default scene reset + GPU performance cache release!
+    const resetSceneForTemplate = () => {
+      this.clearShopStudioLighting();
       this.superDuperPools?.clearAll();
       this.superDuperFlowerBeds?.clearAll();
       this.realGrassPainter?.clearAll();
@@ -7791,9 +7833,36 @@ class ArchvizStudioProApp {
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
       this.scene.cleanCachedTextureBuffer();
+    };
+    document.getElementById('btnLoad3Bed')?.addEventListener('click', () => {
+      setProjChip('btnLoad3Bed');
+      this.isShopFitterScene = false;
+      this.clearShopStudioLighting();
+      void this.loadBlueprint(RESIDENTIAL_3BED_BLUEPRINT, true);
+    });
+    document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
+      setProjChip('btnLoad4BedDouble');
+      this.isShopFitterScene = false;
+      resetSceneForTemplate();
       void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(() => {
         this.applyDefaultLowpolyManStyle();
         this.toast('🏛️ Loaded fresh Villa Solis default scene (caches released for peak FPS)');
+      });
+    });
+    document.getElementById('btnLoadShopFitter')?.addEventListener('click', () => {
+      setProjChip('btnLoadShopFitter');
+      this.isShopFitterScene = true;
+      resetSceneForTemplate();
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/shop_fitter_default.glb', 'Shop Fitter — Indoor Retail Studio').then(() => {
+        this.applyDefaultLowpolyManStyle();
+        this.installShopStudioLighting();
+        // Frame the indoor retail shop cleanly & set 3rd-Person spawn right at the 1:1 human-scale reference point!
+        this.orbitCam.setTarget(new Vector3(0.5, 1.35, 0.0));
+        this.orbitCam.alpha = -Math.PI * 0.42;
+        this.orbitCam.beta = Math.PI * 0.44;
+        this.orbitCam.radius = 8.2;
+        this.charController?.refreshArchitectureCache();
+        this.toast('🏪 Shop Fitter Studio loaded (1:1 metric scale + Retail Studio Track Lighting + 3rd-Person Walkthrough Ready!)');
       });
     });
 
@@ -9065,17 +9134,40 @@ class ArchvizStudioProApp {
       this.sunRig.setCloudNinePostProcess({ fxaaEnabled: (e.target as HTMLInputElement).checked });
     });
 
-    // Wire Aerial Concentric Hero Cloud Billboards (Cloud Nine)
+    // Wire Aerial Concentric Hero Cloud Billboards (Cloud Nine) + auto-persist default settings!
+    const syncHeroCloudUi = () => {
+      const c = this.aerialHeroClouds;
+      const setChk = (id: string, v: boolean) => { const el = document.getElementById(id) as HTMLInputElement | null; if (el) el.checked = v; };
+      const setRng = (id: string, valId: string, v: number, fmt: string) => {
+        const el = document.getElementById(id) as HTMLInputElement | null; if (el) el.value = String(v);
+        const ve = document.getElementById(valId); if (ve) ve.textContent = fmt;
+      };
+      setChk('togHeroClouds', c.enabled);
+      setChk('togHeroCloudShadows', c.castShadows);
+      setChk('togHeroCloudGuides', c.showGuides);
+      setRng('slHeroCloudDist', 'valHeroCloudDist', c.distanceMult, `${Math.round(c.distanceMult * 100)}%`);
+      setRng('slHeroCloudSoft', 'valHeroCloudSoft', c.edgeSoftness, `${Math.round(c.edgeSoftness * 100)}%`);
+      setRng('slHeroCloudAlt', 'valHeroCloudAlt', c.altitudeOffsetM, `${c.altitudeOffsetM >= 0 ? '+' : ''}${c.altitudeOffsetM}m`);
+      setRng('slHeroCloudScale', 'valHeroCloudScale', c.globalScale, `${c.globalScale.toFixed(2)}×`);
+      setRng('slHeroCloudOpac', 'valHeroCloudOpac', c.globalOpacity, `${Math.round(c.globalOpacity * 100)}%`);
+      setRng('slHeroCloudRot', 'valHeroCloudRot', c.rotationOffsetDeg, `${Math.round(c.rotationOffsetDeg)}°`);
+      setRng('slHeroCloudDrift', 'valHeroCloudDrift', c.driftSpeed, `${c.driftSpeed.toFixed(2)}°/s`);
+    };
+    syncHeroCloudUi();
+
     document.getElementById('togHeroClouds')?.addEventListener('change', (e) => {
       this.aerialHeroClouds.setEnabled((e.target as HTMLInputElement).checked);
+      this.aerialHeroClouds.saveSettings();
     });
     document.getElementById('togHeroCloudShadows')?.addEventListener('change', (e) => {
       const on = (e.target as HTMLInputElement).checked;
       this.aerialHeroClouds.setCastShadows(on);
+      this.aerialHeroClouds.saveSettings();
       this.toast(on ? '☁️ Hero Cloud Shadows ON — moving clouds now cast soft shadows onto the scene!' : '☁️ Hero Cloud Shadows OFF');
     });
     document.getElementById('togHeroCloudGuides')?.addEventListener('change', (e) => {
       this.aerialHeroClouds.setShowGuides((e.target as HTMLInputElement).checked);
+      this.aerialHeroClouds.saveSettings();
     });
     const selHeroCloudPreset = document.getElementById('selHeroCloudPreset') as HTMLSelectElement | null;
     selHeroCloudPreset?.addEventListener('change', () => {
@@ -9117,12 +9209,14 @@ class ArchvizStudioProApp {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.distanceMult = v;
       this.aerialHeroClouds.updateCloudTransforms();
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudDist');
       if (el) el.textContent = `${Math.round(v * 100)}%`;
     });
     document.getElementById('slHeroCloudSoft')?.addEventListener('input', (e) => {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.setEdgeSoftness(v);
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudSoft');
       if (el) el.textContent = `${Math.round(v * 100)}%`;
     });
@@ -9130,6 +9224,7 @@ class ArchvizStudioProApp {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.altitudeOffsetM = v;
       this.aerialHeroClouds.updateCloudTransforms();
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudAlt');
       if (el) el.textContent = `${v >= 0 ? '+' : ''}${v}m`;
     });
@@ -9137,6 +9232,7 @@ class ArchvizStudioProApp {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.globalScale = v;
       this.aerialHeroClouds.updateCloudTransforms();
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudScale');
       if (el) el.textContent = `${v.toFixed(2)}×`;
     });
@@ -9144,6 +9240,7 @@ class ArchvizStudioProApp {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.globalOpacity = v;
       this.aerialHeroClouds.updateCloudTransforms();
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudOpac');
       if (el) el.textContent = `${Math.round(v * 100)}%`;
     });
@@ -9151,12 +9248,14 @@ class ArchvizStudioProApp {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.rotationOffsetDeg = v;
       this.aerialHeroClouds.updateCloudTransforms();
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudRot');
       if (el) el.textContent = `${Math.round(v)}°`;
     });
     document.getElementById('slHeroCloudDrift')?.addEventListener('input', (e) => {
       const v = Number((e.target as HTMLInputElement).value);
       this.aerialHeroClouds.driftSpeed = v;
+      this.aerialHeroClouds.saveSettings();
       const el = document.getElementById('valHeroCloudDrift');
       if (el) el.textContent = `${v.toFixed(2)}°/s`;
     });

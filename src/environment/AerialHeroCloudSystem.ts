@@ -93,6 +93,7 @@ export class AerialHeroCloudSystem {
     this.softEdgeTex.wrapU = Texture.CLAMP_ADDRESSMODE;
     this.softEdgeTex.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.softEdgeTex.hasAlpha = true;
+    this.loadSavedSettings();
     this.redrawSoftEdgeMask();
     this.buildGuideRings();
 
@@ -315,6 +316,55 @@ export class AerialHeroCloudSystem {
         this.shadowGen.removeShadowCaster(c.mesh, false);
       }
     }
+  }
+
+  public saveSettings(): void {
+    try {
+      localStorage.setItem(
+        'archviz_hero_cloud_settings_v1',
+        JSON.stringify({
+          enabled: this.enabled,
+          castShadows: this.castShadows,
+          showGuides: this.showGuides,
+          driftSpeed: this.driftSpeed,
+          distanceMult: this.distanceMult,
+          altitudeOffsetM: this.altitudeOffsetM,
+          globalScale: this.globalScale,
+          globalOpacity: this.globalOpacity,
+          edgeSoftness: this.edgeSoftness,
+          rotationOffsetDeg: this.rotationOffsetDeg,
+        })
+      );
+    } catch {}
+  }
+
+  public loadSavedSettings(): void {
+    try {
+      const raw = localStorage.getItem('archviz_hero_cloud_settings_v1');
+      if (!raw) return;
+      const s = JSON.parse(raw) as Partial<{
+        enabled: boolean;
+        castShadows: boolean;
+        showGuides: boolean;
+        driftSpeed: number;
+        distanceMult: number;
+        altitudeOffsetM: number;
+        globalScale: number;
+        globalOpacity: number;
+        edgeSoftness: number;
+        rotationOffsetDeg: number;
+      }>;
+      if (typeof s.enabled === 'boolean') this.enabled = s.enabled;
+      if (typeof s.castShadows === 'boolean') this.castShadows = s.castShadows;
+      if (typeof s.showGuides === 'boolean') this.showGuides = s.showGuides;
+      if (typeof s.driftSpeed === 'number') this.driftSpeed = s.driftSpeed;
+      if (typeof s.distanceMult === 'number') this.distanceMult = s.distanceMult;
+      if (typeof s.altitudeOffsetM === 'number') this.altitudeOffsetM = s.altitudeOffsetM;
+      if (typeof s.globalScale === 'number') this.globalScale = s.globalScale;
+      if (typeof s.globalOpacity === 'number') this.globalOpacity = s.globalOpacity;
+      if (typeof s.edgeSoftness === 'number') this.edgeSoftness = s.edgeSoftness;
+      if (typeof s.rotationOffsetDeg === 'number') this.rotationOffsetDeg = s.rotationOffsetDeg;
+    } catch {}
   }
 
   public clearAll(): void {
