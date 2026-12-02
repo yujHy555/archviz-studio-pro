@@ -15,22 +15,28 @@ export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_conc
 
 export interface SuperDuperSleeperParams {
   variation: 'weathered_oak' | 'dark_creosote' | 'silvered_driftwood' | 'warm_jarrah';
-  grainDepth: number;       // 0..1 (deep longitudinal wood fibers)
-  crackWeathering: number;  // 0..1 (drying checks, splits & aged edge patina)
-  bumpDepth: number;        // 0..2.2
+  pomEnabled: boolean;      // True 3D Parallax Occlusion Mapping on deep timber splits & grain!
+  pomDepth: number;         // 0..0.12 (parallaxScaleBias)
+  bumpDepth: number;        // 0..2.5 (normal map strength)
   uvScale: number;          // 0.25..40
-  roughness: number;        // 0.45..0.98
-  tint: string;             // hex
+  roughness: number;        // 0.35..1.0
+  tint: string;             // hex (#ffffff = untouched natural photo)
+  // Legacy optional fields kept for backward-compat with saved projects
+  grainDepth?: number;
+  crackWeathering?: number;
 }
 
 export interface SuperDuperSoilParams {
   variation: 'rich_dark_loam' | 'damp_peat' | 'bark_mulch' | 'highveld_clay';
-  moisture: number;         // 0..1 (darkens soil & lowers roughness for realistic dampness!)
-  clodDetail: number;       // 0..1 (organic granules, pebbles & mulch fibers)
-  bumpDepth: number;        // 0..2.0
+  pomEnabled: boolean;      // True 3D Parallax Occlusion Mapping from real heightmap!
+  pomDepth: number;         // 0..0.14 (parallaxScaleBias)
+  moisture: number;         // 0..1 (darkens soil, lowers roughness & activates damp sheen)
+  bumpDepth: number;        // 0..2.5 (normal map strength)
   uvScale: number;          // 0.25..40
-  roughness: number;        // 0.35..0.98
-  tint: string;             // hex
+  roughness: number;        // 0.25..1.0
+  tint: string;             // hex (#ffffff = untouched natural photo)
+  // Legacy optional field kept for backward-compat
+  clodDetail?: number;
 }
 
 export interface SuperDuperMetalParams {
@@ -391,68 +397,82 @@ export class SuperDuperMaterialSystem {
         this.instances.set(mesh, inst);
         this.applyWaterParams(inst);
       } else if (kind === 'pro_soil') {
-        const dynTex = new DynamicTexture(`SD_SoilDiff_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
-        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
-        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
-        dynTex.anisotropicFilteringLevel = 8;
-        const normTex = new DynamicTexture(`SD_SoilNorm_${mesh.name}_${Date.now()}`, { width: 512, height: 512 }, this.scene, true);
-        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
-        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
-        normTex.anisotropicFilteringLevel = 8;
+        const diffTex = new Texture('/assets/textures/pbr/soil_pbr_diff.jpg', this.scene, false, true);
+        diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        diffTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        diffTex.anisotropicFilteringLevel = 8;
+        const normPomTex = new Texture('/assets/textures/pbr/soil_pbr_normal_pom.png', this.scene, false, true);
+        normPomTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normPomTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normPomTex.anisotropicFilteringLevel = 8;
+        const roughTex = new Texture('/assets/textures/pbr/soil_pbr_rough.jpg', this.scene, false, true);
+        roughTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        roughTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        roughTex.anisotropicFilteringLevel = 8;
+
         const mat = new PBRMaterial(`SD_ProSoilMat_${Date.now()}`, this.scene);
-        mat.albedoTexture = dynTex;
-        mat.bumpTexture = normTex;
+        mat.albedoTexture = diffTex;
+        mat.bumpTexture = normPomTex;
+        mat.metallicTexture = roughTex;
+        mat.useRoughnessFromMetallicTextureAlpha = false;
+        mat.useRoughnessFromMetallicTextureGreen = true;
+        mat.useMetallnessFromMetallicTextureBlue = false;
         mat.metallic = 0.0;
-        mat.roughness = 0.82;
-        mat.environmentIntensity = 0.75;
-        mesh.material = mat;
-        inst = {
-          kind,
-          material: mat,
-          dynTex,
-          normTex,
-          soil: {
-            variation: 'rich_dark_loam',
-            moisture: 0.45,
-            clodDetail: 0.72,
-            bumpDepth: 1.15,
-            uvScale: 4.0,
-            roughness: 0.82,
-            tint: '#2e2117',
-          },
-        };
-        this.instances.set(mesh, inst);
-        this.renderSoilTexture(inst);
-      } else if (kind === 'pro_sleeper') {
-        const dynTex = new DynamicTexture(`SD_Sleeper_${Date.now()}`, 1024, this.scene, true);
-        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
-        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
-        dynTex.anisotropicFilteringLevel = 8;
-        const normTex = new DynamicTexture(`SD_SleeperNorm_${Date.now()}`, 512, this.scene, true);
-        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
-        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
-        normTex.anisotropicFilteringLevel = 8;
-        const mat = new PBRMaterial(`SD_SleeperMat_${Date.now()}`, this.scene);
-        mat.albedoTexture = dynTex;
-        mat.bumpTexture = normTex;
-        mat.roughness = 0.86;
-        mat.metallic = 0.0;
+        mat.roughness = 0.90;
+        mat.useParallax = true;
+        mat.useParallaxOcclusion = true;
+        mat.parallaxScaleBias = 0.065;
         mat.environmentIntensity = 0.78;
         mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
           kind,
           material: mat,
-          dynTex,
-          normTex,
+          soil: {
+            variation: 'rich_dark_loam',
+            pomEnabled: true,
+            pomDepth: 0.065,
+            moisture: 0.28,
+            bumpDepth: 1.35,
+            uvScale: 3.0,
+            roughness: 0.90,
+            tint: '#ffffff',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.renderSoilTexture(inst);
+      } else if (kind === 'pro_sleeper') {
+        const diffTex = new Texture('/assets/textures/pbr/sleeper_timber_diff.jpg', this.scene, false, true);
+        diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        diffTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        diffTex.anisotropicFilteringLevel = 8;
+        const normPomTex = new Texture('/assets/textures/pbr/sleeper_timber_normal_pom.png', this.scene, false, true);
+        normPomTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normPomTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normPomTex.anisotropicFilteringLevel = 8;
+
+        const mat = new PBRMaterial(`SD_SleeperMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = diffTex;
+        mat.bumpTexture = normPomTex;
+        mat.roughness = 0.86;
+        mat.metallic = 0.0;
+        mat.useParallax = true;
+        mat.useParallaxOcclusion = true;
+        mat.parallaxScaleBias = 0.045;
+        mat.environmentIntensity = 0.80;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
           sleeper: {
             variation: 'weathered_oak',
-            grainDepth: 0.78,
-            crackWeathering: 0.72,
-            bumpDepth: 1.35,
+            pomEnabled: true,
+            pomDepth: 0.045,
+            bumpDepth: 1.45,
             uvScale: 1.0,
             roughness: 0.86,
-            tint: '#6e5945',
+            tint: '#ffffff',
           },
         };
         this.instances.set(mesh, inst);
@@ -726,373 +746,173 @@ export class SuperDuperMaterialSystem {
   }
 
   /**
-   * Generates a photorealistic 1024x1024 rich dark organic soil diffuse + 512x512 clod/pebble normal map!
+   * Real-time GPU parameter update for Photographic 2.8K Soil PBR + True 3D Parallax Occlusion Mapping (POM)!
    */
   private renderSoilTexture(inst: SuperDuperInstance): void {
-    if (!inst.dynTex || !inst.normTex || !inst.soil) return;
+    if (!inst.soil) return;
     const p = inst.soil;
-    const S = 1024;
-    const dctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+    const mat = inst.material;
+    const base = Color3.FromHexString(p.tint || '#ffffff');
+    // Moisture darkens albedo organically and adds subtle wet clearcoat sheen
+    const moistDark = 1.0 - p.moisture * 0.45;
+    mat.albedoColor = new Color3(base.r * moistDark, base.g * moistDark, base.b * moistDark);
 
-    const base = Color3.FromHexString(p.tint);
-    const moistDark = 1.0 - p.moisture * 0.42;
-    const br = Math.round(base.r * 255 * moistDark);
-    const bg = Math.round(base.g * 255 * moistDark);
-    const bb = Math.round(base.b * 255 * moistDark);
-    dctx.fillStyle = `rgb(${br},${bg},${bb})`;
-    dctx.fillRect(0, 0, S, S);
-
-    // 1. Macro organic moisture & humus tonal patches (zero tiling feel!)
-    const hash = (n: number) => {
-      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-      return x - Math.floor(x);
-    };
-    for (let i = 0; i < 65; i++) {
-      const cx = hash(i * 3.1) * S;
-      const cy = hash(i * 5.7) * S;
-      const rad = 55 + hash(i * 7.3) * 140;
-      const dark = i % 2 === 0;
-      const g = dctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-      const a = 0.14 + p.moisture * 0.16;
-      g.addColorStop(0, dark ? `rgba(10, 7, 4, ${a})` : `rgba(${Math.min(255, br + 28)}, ${Math.min(255, bg + 22)}, ${Math.min(255, bb + 15)}, ${a * 0.85})`);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      dctx.fillStyle = g;
-      dctx.fillRect(0, 0, S, S);
-    }
-
-    // 2. Dense organic soil clods, humus crumbs & fine mineral grains
-    const clodCount = Math.round(1200 + p.clodDetail * 2600);
-    for (let i = 0; i < clodCount; i++) {
-      const x = hash(i * 11.3 + 1) * S;
-      const y = hash(i * 17.9 + 2) * S;
-      const r = 1.5 + Math.pow(hash(i * 23.1 + 3), 2.2) * (5 + p.clodDetail * 9);
-      const v = (hash(i * 29.7) - 0.45) * 44;
-      const cr = Math.max(0, Math.min(255, Math.round(br + v)));
-      const cg = Math.max(0, Math.min(255, Math.round(bg + v * 0.85)));
-      const cb = Math.max(0, Math.min(255, Math.round(bb + v * 0.7)));
-      dctx.fillStyle = `rgba(${cr},${cg},${cb},0.82)`;
-      dctx.beginPath();
-      dctx.ellipse(x, y, r, r * (0.65 + hash(i * 31.3) * 0.5), hash(i * 37.1) * Math.PI, 0, Math.PI * 2);
-      dctx.fill();
-    }
-
-    // 3. Subtle mineral grit / tiny pebbles & organic mulch twigs/fibers
-    const pebbleCount = Math.round(90 + p.clodDetail * 260);
-    for (let i = 0; i < pebbleCount; i++) {
-      const x = hash(i * 41.7 + 19) * S;
-      const y = hash(i * 53.3 + 23) * S;
-      if (p.variation === 'bark_mulch' && i % 2 === 0) {
-        dctx.save();
-        dctx.translate(x, y);
-        dctx.rotate(hash(i * 61.1) * Math.PI);
-        dctx.fillStyle = i % 4 === 0 ? 'rgba(84, 54, 34, 0.88)' : 'rgba(48, 30, 18, 0.88)';
-        dctx.fillRect(-10, -2.5, 20, 5);
-        dctx.restore();
-      } else {
-        const pr = 1.2 + hash(i * 67.7) * 3.2;
-        const tone = 82 + Math.round(hash(i * 71.3) * 58);
-        dctx.fillStyle = `rgba(${tone},${tone - 6},${tone - 14},0.52)`;
-        dctx.beginPath();
-        dctx.arc(x, y, pr, 0, Math.PI * 2);
-        dctx.fill();
+    const applyUv = (t: unknown) => {
+      if (t instanceof Texture) {
+        t.uScale = p.uvScale;
+        t.vScale = p.uvScale;
       }
-    }
-
-    // 4. Matching 512x512 organic clod/granule heightfield → Sobel Normal Map
-    const N = 512;
-    const nctx = inst.normTex.getContext() as unknown as CanvasRenderingContext2D;
-    const img = nctx.createImageData(N, N);
-    const hBuf = new Float32Array(N * N);
-    const hash2 = (ix: number, iy: number, per: number, sd: number) => {
-      const wx = ((ix % per) + per) % per;
-      const wy = ((iy % per) + per) % per;
-      const q = Math.sin(wx * 127.1 + wy * 311.7 + sd * 59.3) * 43758.5453;
-      return q - Math.floor(q);
     };
-    const vN = (u: number, v: number, per: number, sd: number) => {
-      const x = u * per, y = v * per;
-      const ix = Math.floor(x), iy = Math.floor(y);
-      const fx = x - ix, fy = y - iy;
-      const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
-      const a = hash2(ix, iy, per, sd), b = hash2(ix + 1, iy, per, sd);
-      const c = hash2(ix, iy + 1, per, sd), d = hash2(ix + 1, iy + 1, per, sd);
-      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-    };
-    for (let y = 0; y < N; y++) {
-      const v = y / N;
-      for (let x = 0; x < N; x++) {
-        const u = x / N;
-        hBuf[y * N + x] =
-          vN(u, v, 8, 1) * 0.45 +
-          vN(u, v, 24, 2) * 0.35 +
-          vN(u, v, 64, 3) * (0.20 + p.clodDetail * 0.25);
-      }
+    applyUv(mat.albedoTexture);
+    applyUv(mat.bumpTexture);
+    applyUv(mat.metallicTexture);
+    if (mat.bumpTexture) {
+      mat.bumpTexture.level = p.bumpDepth;
     }
-    const slope = 2.8 + p.clodDetail * 3.4;
-    for (let y = 0; y < N; y++) {
-      const ym = (y - 1 + N) % N, yp = (y + 1) % N;
-      for (let x = 0; x < N; x++) {
-        const xm = (x - 1 + N) % N, xp = (x + 1) % N;
-        const dx = (hBuf[y * N + xp] - hBuf[y * N + xm]) * slope;
-        const dy = (hBuf[yp * N + x] - hBuf[ym * N + x]) * slope;
-        const len = Math.hypot(-dx, -dy, 1.0);
-        const idx = (y * N + x) * 4;
-        img.data[idx] = Math.max(0, Math.min(255, Math.round(((-dx / len) * 0.5 + 0.5) * 255)));
-        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(((-dy / len) * 0.5 + 0.5) * 255)));
-        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(((1.0 / len) * 0.5 + 0.5) * 255)));
-        img.data[idx + 3] = 255;
-      }
-    }
-    nctx.putImageData(img, 0, 0);
 
-    inst.dynTex.uScale = p.uvScale;
-    inst.dynTex.vScale = p.uvScale;
-    inst.dynTex.update(true);
-    inst.normTex.uScale = p.uvScale;
-    inst.normTex.vScale = p.uvScale;
-    inst.normTex.level = p.bumpDepth;
-    inst.normTex.update(true);
+    // Native Babylon.js Parallax Occlusion Mapping (reads heightmap from Alpha channel of soil_pbr_normal_pom.png!)
+    mat.useParallax = Boolean(p.pomEnabled && p.pomDepth > 0.001);
+    mat.useParallaxOcclusion = Boolean(p.pomEnabled && p.pomDepth > 0.001);
+    mat.parallaxScaleBias = p.pomDepth;
 
-    // Wet soil gets lower roughness + subtle specular damp sheen
-    inst.material.roughness = Math.max(0.28, p.roughness - p.moisture * 0.32);
-    inst.material.clearCoat.isEnabled = p.moisture > 0.45;
-    inst.material.clearCoat.intensity = Math.max(0, (p.moisture - 0.45) * 0.55);
-    inst.material.clearCoat.roughness = 0.28;
+    mat.metallic = 0.0;
+    mat.roughness = Math.max(0.22, p.roughness - p.moisture * 0.36);
+    mat.clearCoat.isEnabled = p.moisture > 0.42;
+    mat.clearCoat.intensity = Math.max(0, (p.moisture - 0.42) * 0.62);
+    mat.clearCoat.roughness = 0.24;
   }
 
   /**
-   * Generates a photorealistic 1024x1024 weathered heavy timber Railway Sleeper diffuse + 512x512 deep grain & split normal map!
+   * Real-time GPU parameter update for Photographic Weathered Railway Sleeper PBR + POM!
    */
   private renderSleeperTexture(inst: SuperDuperInstance): void {
-    if (!inst.dynTex || !inst.normTex || !inst.sleeper) return;
+    if (!inst.sleeper) return;
     const p = inst.sleeper;
-    const S = 1024;
-    const dctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+    const mat = inst.material;
+    mat.albedoColor = Color3.FromHexString(p.tint || '#ffffff');
 
-    const base = Color3.FromHexString(p.tint);
-    const br = Math.round(base.r * 255);
-    const bg = Math.round(base.g * 255);
-    const bb = Math.round(base.b * 255);
-    dctx.fillStyle = `rgb(${br},${bg},${bb})`;
-    dctx.fillRect(0, 0, S, S);
-
-    const hash = (n: number) => {
-      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-      return x - Math.floor(x);
+    const applyUv = (t: unknown) => {
+      if (t instanceof Texture) {
+        t.uScale = p.uvScale;
+        t.vScale = p.uvScale;
+      }
     };
-
-    // 1. Heavy weathered timber longitudinal streaks & sun-bleached tonal variation
-    const streakCount = Math.round(160 + p.grainDepth * 220);
-    for (let i = 0; i < streakCount; i++) {
-      const y = hash(i * 5.1) * S;
-      const h = 2 + hash(i * 7.3) * 14;
-      const v = (hash(i * 11.7) - 0.48) * (42 + p.grainDepth * 44);
-      const r = Math.max(0, Math.min(255, Math.round(br + v)));
-      const g = Math.max(0, Math.min(255, Math.round(bg + v * 0.92)));
-      const b = Math.max(0, Math.min(255, Math.round(bb + v * 0.82)));
-      dctx.fillStyle = `rgba(${r},${g},${b},0.46)`;
-      dctx.fillRect(0, y, S, h);
+    applyUv(mat.albedoTexture);
+    applyUv(mat.bumpTexture);
+    if (mat.bumpTexture) {
+      mat.bumpTexture.level = p.bumpDepth;
     }
 
-    // 2. Wavy organic wood grain fibers + subtle weathered knots
-    dctx.lineWidth = 1.6;
-    for (let i = 0; i < 140; i++) {
-      const y0 = (i / 140) * S;
-      const dark = i % 2 === 0;
-      const alpha = (0.14 + p.grainDepth * 0.24) * (0.5 + hash(i * 13.3) * 0.5);
-      dctx.strokeStyle = dark ? `rgba(18,12,8,${alpha})` : `rgba(215,198,175,${alpha * 0.55})`;
-      dctx.beginPath();
-      const freq = 0.008 + hash(i * 17.1) * 0.01;
-      const amp = 3 + hash(i * 19.7) * 10;
-      const ph = hash(i * 23.3) * Math.PI * 2;
-      for (let x = 0; x <= S; x += 32) {
-        const yy = y0 + Math.sin(x * freq + ph) * amp;
-        if (x === 0) dctx.moveTo(x, yy);
-        else dctx.lineTo(x, yy);
-      }
-      dctx.stroke();
-    }
-
-    // 3. Deep aged drying splits / cracks & creosote patina
-    const crackCount = Math.round(8 + p.crackWeathering * 26);
-    for (let i = 0; i < crackCount; i++) {
-      const x0 = hash(i * 29.1) * S;
-      const y0 = hash(i * 31.7) * S;
-      const len = 90 + hash(i * 37.3) * 420;
-      const w = 1.5 + hash(i * 41.9) * (3.5 + p.crackWeathering * 4.0);
-      dctx.strokeStyle = `rgba(12, 8, 5, ${0.58 + p.crackWeathering * 0.34})`;
-      dctx.lineWidth = w;
-      dctx.beginPath();
-      let cx = x0;
-      let cy = y0;
-      dctx.moveTo(cx, cy);
-      const steps = 8;
-      for (let s = 1; s <= steps; s++) {
-        cx += len / steps;
-        cy += (hash(i * 53 + s * 7) - 0.5) * 6;
-        dctx.lineTo(cx, cy);
-      }
-      dctx.stroke();
-      // Subtle sun-bleached highlight lip along crack
-      dctx.strokeStyle = `rgba(210, 195, 172, ${0.14 * p.crackWeathering})`;
-      dctx.lineWidth = 1.2;
-      dctx.beginPath();
-      dctx.moveTo(x0, y0 - w * 0.65);
-      dctx.lineTo(cx, cy - w * 0.65);
-      dctx.stroke();
-    }
-
-    // 4. Aged weathered edge darkening (authentic rough-hewn sleeper feel!)
-    const topGrad = dctx.createLinearGradient(0, 0, 0, 88);
-    topGrad.addColorStop(0, `rgba(16,11,7,${0.32 * p.crackWeathering})`);
-    topGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    dctx.fillStyle = topGrad;
-    dctx.fillRect(0, 0, S, 88);
-    const botGrad = dctx.createLinearGradient(0, S - 88, 0, S);
-    botGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    botGrad.addColorStop(1, `rgba(16,11,7,${0.35 * p.crackWeathering})`);
-    dctx.fillStyle = botGrad;
-    dctx.fillRect(0, S - 88, S, 88);
-
-    // 5. Matching 512x512 anisotropic wood-fiber + deep split Sobel Normal Map!
-    const N = 512;
-    const nctx = inst.normTex.getContext() as unknown as CanvasRenderingContext2D;
-    const img = nctx.createImageData(N, N);
-    const hBuf = new Float32Array(N * N);
-    for (let y = 0; y < N; y++) {
-      const v = y / N;
-      for (let x = 0; x < N; x++) {
-        const u = x / N;
-        const grain =
-          Math.sin(v * Math.PI * 52 + Math.sin(u * Math.PI * 4) * 2.4) * 0.42 +
-          Math.sin(v * Math.PI * 138 + Math.cos(u * Math.PI * 6) * 1.8) * 0.28 +
-          (hash(Math.floor(u * 24) * 37 + Math.floor(v * 180) * 17) - 0.5) * 0.30;
-        const crackBand = Math.pow(Math.abs(Math.sin(v * Math.PI * 9 + Math.sin(u * Math.PI * 2) * 0.6)), 24);
-        hBuf[y * N + x] = grain * (0.45 + p.grainDepth * 0.55) - crackBand * (0.45 + p.crackWeathering * 0.75);
-      }
-    }
-    const slope = 2.6 + p.grainDepth * 2.4;
-    for (let y = 0; y < N; y++) {
-      const ym = (y - 1 + N) % N, yp = (y + 1) % N;
-      for (let x = 0; x < N; x++) {
-        const xm = (x - 1 + N) % N, xp = (x + 1) % N;
-        const dx = (hBuf[y * N + xp] - hBuf[y * N + xm]) * slope * 0.35;
-        const dy = (hBuf[yp * N + x] - hBuf[ym * N + x]) * slope;
-        const len = Math.hypot(-dx, -dy, 1.0);
-        const idx = (y * N + x) * 4;
-        img.data[idx] = Math.max(0, Math.min(255, Math.round(((-dx / len) * 0.5 + 0.5) * 255)));
-        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(((-dy / len) * 0.5 + 0.5) * 255)));
-        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(((1.0 / len) * 0.5 + 0.5) * 255)));
-        img.data[idx + 3] = 255;
-      }
-    }
-    nctx.putImageData(img, 0, 0);
-
-    inst.dynTex.uScale = p.uvScale;
-    inst.dynTex.vScale = p.uvScale;
-    inst.dynTex.update(true);
-    inst.normTex.uScale = p.uvScale;
-    inst.normTex.vScale = p.uvScale;
-    inst.normTex.level = p.bumpDepth;
-    inst.normTex.update(true);
-    inst.material.roughness = p.roughness;
-    inst.material.metallic = 0.0;
+    // True 3D Parallax Occlusion Mapping on deep timber splits & grain!
+    mat.useParallax = Boolean(p.pomEnabled && p.pomDepth > 0.001);
+    mat.useParallaxOcclusion = Boolean(p.pomEnabled && p.pomDepth > 0.001);
+    mat.parallaxScaleBias = p.pomDepth;
+    mat.roughness = p.roughness;
+    mat.metallic = 0.0;
   }
 
   /**
    * Public helper for procedural systems (e.g. Super Duper Flower Bed Producer) to generate
-   * a standalone Railway Sleeper PBR material matching the exact Super Duper Sleeper presets!
+   * a standalone Photographic Railway Sleeper PBR + POM material!
    */
   public createStandaloneSleeperMaterial(
     variation: SuperDuperSleeperParams['variation'],
-    uvScale = 1.0
-  ): { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } {
+    opts?: Partial<{ uvScale: number; pomDepth: number; bumpDepth: number; roughness: number }>
+  ): { mat: PBRMaterial; dynTex: Texture; normTex: Texture; roughTex?: Texture } {
     const tintMap: Record<SuperDuperSleeperParams['variation'], string> = {
-      weathered_oak: '#6e5945',
-      dark_creosote: '#3a2d24',
-      silvered_driftwood: '#7b756d',
-      warm_jarrah: '#5d3826',
+      weathered_oak: '#ffffff',
+      dark_creosote: '#6b5748',
+      silvered_driftwood: '#c8c5c0',
+      warm_jarrah: '#a87458',
     };
-    const dynTex = new DynamicTexture(`SD_FB_Sleeper_${Date.now()}`, 1024, this.scene, true);
-    dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
-    dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
-    dynTex.anisotropicFilteringLevel = 8;
-    const normTex = new DynamicTexture(`SD_FB_SleeperN_${Date.now()}`, 512, this.scene, true);
-    normTex.wrapU = Texture.WRAP_ADDRESSMODE;
-    normTex.wrapV = Texture.WRAP_ADDRESSMODE;
-    normTex.anisotropicFilteringLevel = 8;
+    const diffTex = new Texture('/assets/textures/pbr/sleeper_timber_diff.jpg', this.scene, false, true);
+    diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    diffTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    diffTex.anisotropicFilteringLevel = 8;
+    const normPomTex = new Texture('/assets/textures/pbr/sleeper_timber_normal_pom.png', this.scene, false, true);
+    normPomTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    normPomTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    normPomTex.anisotropicFilteringLevel = 8;
     const mat = new PBRMaterial(`SD_FB_SleeperMat_${Date.now()}`, this.scene);
-    mat.albedoTexture = dynTex;
-    mat.bumpTexture = normTex;
-    mat.roughness = 0.86;
+    mat.albedoTexture = diffTex;
+    mat.bumpTexture = normPomTex;
+    mat.roughness = opts?.roughness ?? 0.86;
     mat.metallic = 0.0;
-    mat.environmentIntensity = 0.78;
+    mat.environmentIntensity = 0.80;
     mat.backFaceCulling = false;
+    const pomD = opts?.pomDepth ?? 0.045;
     const tempInst: SuperDuperInstance = {
       kind: 'pro_sleeper',
       material: mat,
-      dynTex,
-      normTex,
       sleeper: {
         variation,
-        grainDepth: 0.82,
-        crackWeathering: 0.76,
-        bumpDepth: 1.4,
-        uvScale,
-        roughness: 0.86,
-        tint: tintMap[variation] || '#6e5945',
+        pomEnabled: pomD > 0.001,
+        pomDepth: pomD,
+        bumpDepth: opts?.bumpDepth ?? 1.45,
+        uvScale: opts?.uvScale ?? 1.0,
+        roughness: opts?.roughness ?? 0.86,
+        tint: tintMap[variation] || '#ffffff',
       },
     };
     this.renderSleeperTexture(tempInst);
-    return { mat, dynTex, normTex };
+    return { mat, dynTex: diffTex, normTex: normPomTex };
   }
 
   /**
    * Public helper for procedural systems (e.g. Super Duper Flower Bed Producer) to generate
-   * a standalone Rich Dark Soil PBR material matching the exact Super Duper Soil presets!
+   * a standalone Photographic 2.8K Soil PBR + POM material!
    */
   public createStandaloneSoilMaterial(
     variation: SuperDuperSoilParams['variation'],
-    uvScale = 1.0
-  ): { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } {
+    opts?: Partial<{ uvScale: number; pomDepth: number; bumpDepth: number; moisture: number; roughness: number }>
+  ): { mat: PBRMaterial; dynTex: Texture; normTex: Texture; roughTex?: Texture } {
     const tintMap: Record<SuperDuperSoilParams['variation'], string> = {
-      rich_dark_loam: '#2a1d14',
-      damp_peat: '#1c140e',
-      bark_mulch: '#3b2618',
-      highveld_clay: '#4a2b1c',
+      rich_dark_loam: '#ffffff',
+      damp_peat: '#b8a99e',
+      bark_mulch: '#d8beaa',
+      highveld_clay: '#d6a488',
     };
-    const dynTex = new DynamicTexture(`SD_FB_Soil_${Date.now()}`, 1024, this.scene, true);
-    dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
-    dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
-    dynTex.anisotropicFilteringLevel = 8;
-    const normTex = new DynamicTexture(`SD_FB_SoilN_${Date.now()}`, 512, this.scene, true);
-    normTex.wrapU = Texture.WRAP_ADDRESSMODE;
-    normTex.wrapV = Texture.WRAP_ADDRESSMODE;
-    normTex.anisotropicFilteringLevel = 8;
+    const diffTex = new Texture('/assets/textures/pbr/soil_pbr_diff.jpg', this.scene, false, true);
+    diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    diffTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    diffTex.anisotropicFilteringLevel = 8;
+    const normPomTex = new Texture('/assets/textures/pbr/soil_pbr_normal_pom.png', this.scene, false, true);
+    normPomTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    normPomTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    normPomTex.anisotropicFilteringLevel = 8;
+    const roughTex = new Texture('/assets/textures/pbr/soil_pbr_rough.jpg', this.scene, false, true);
+    roughTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    roughTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    roughTex.anisotropicFilteringLevel = 8;
+
     const mat = new PBRMaterial(`SD_FB_SoilMat_${Date.now()}`, this.scene);
-    mat.albedoTexture = dynTex;
-    mat.bumpTexture = normTex;
-    mat.roughness = 0.84;
+    mat.albedoTexture = diffTex;
+    mat.bumpTexture = normPomTex;
+    mat.metallicTexture = roughTex;
+    mat.useRoughnessFromMetallicTextureAlpha = false;
+    mat.useRoughnessFromMetallicTextureGreen = true;
+    mat.useMetallnessFromMetallicTextureBlue = false;
+    mat.roughness = opts?.roughness ?? 0.90;
     mat.metallic = 0.0;
-    mat.environmentIntensity = 0.75;
+    mat.environmentIntensity = 0.78;
     mat.backFaceCulling = false;
+    const pomD = opts?.pomDepth ?? 0.075;
     const tempInst: SuperDuperInstance = {
       kind: 'pro_soil',
       material: mat,
-      dynTex,
-      normTex,
       soil: {
         variation,
-        moisture: variation === 'damp_peat' ? 0.65 : 0.45,
-        clodDetail: 0.78,
-        bumpDepth: 1.25,
-        uvScale,
-        roughness: 0.84,
-        tint: tintMap[variation] || '#2a1d14',
+        pomEnabled: pomD > 0.001,
+        pomDepth: pomD,
+        moisture: opts?.moisture ?? (variation === 'damp_peat' ? 0.55 : 0.25),
+        bumpDepth: opts?.bumpDepth ?? 1.45,
+        uvScale: opts?.uvScale ?? 1.0,
+        roughness: opts?.roughness ?? 0.90,
+        tint: tintMap[variation] || '#ffffff',
       },
     };
     this.renderSoilTexture(tempInst);
-    return { mat, dynTex, normTex };
+    return { mat, dynTex: diffTex, normTex: normPomTex, roughTex };
   }
 
   private async renderGrassTexture(inst: SuperDuperInstance): Promise<void> {
@@ -1571,16 +1391,16 @@ export class SuperDuperMaterialSystem {
     } else if (activeInst.kind === 'pro_soil' && activeInst.soil) {
       const s = activeInst.soil;
       const vars: Array<{ id: SuperDuperSoilParams['variation']; label: string; tint: string }> = [
-        { id: 'rich_dark_loam', label: 'RICH DARK LOAM', tint: '#2e2117' },
-        { id: 'damp_peat', label: 'DAMP PEAT', tint: '#1e1610' },
-        { id: 'bark_mulch', label: 'BARK MULCH', tint: '#3b2618' },
-        { id: 'highveld_clay', label: 'HIGHVELD CLAY', tint: '#4a2b1c' },
+        { id: 'rich_dark_loam', label: 'RICH PHOTO LOAM', tint: '#ffffff' },
+        { id: 'damp_peat', label: 'DAMP PEAT', tint: '#b8a99e' },
+        { id: 'bark_mulch', label: 'BARK MULCH', tint: '#d8beaa' },
+        { id: 'highveld_clay', label: 'HIGHVELD CLAY', tint: '#d6a488' },
       ];
       const curV = vars.find((v) => v.id === s.variation) || vars[0];
       pods.push(
         {
           kind: 'cycle',
-          label: 'Soil Type',
+          label: 'Soil Preset',
           value: curV.label,
           onClick: () => {
             const nxt = vars[(vars.indexOf(curV) + 1) % vars.length];
@@ -1589,19 +1409,19 @@ export class SuperDuperMaterialSystem {
             this.openDraggablePie(mesh, activeInst);
           },
         },
+        { kind: 'range', label: 'POM 3D Depth', min: 0, max: 0.14, step: 0.005, val: s.pomDepth ?? 0.065, fmt: (v) => v.toFixed(3), onChange: (v) => { s.pomEnabled = v > 0.001; s.pomDepth = v; this.renderSoilTexture(activeInst); } },
         { kind: 'range', label: 'Moisture / Wet', min: 0, max: 1, step: 0.05, val: s.moisture, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { s.moisture = v; this.renderSoilTexture(activeInst); } },
-        { kind: 'range', label: 'Clod & Pebbles', min: 0, max: 1, step: 0.05, val: s.clodDetail, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { s.clodDetail = v; this.renderSoilTexture(activeInst); } },
-        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.0, step: 0.05, val: s.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); } },
+        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.5, step: 0.05, val: s.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); } },
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: s.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); } },
         { kind: 'color', label: 'Soil Tint', val: s.tint, onChange: (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); } }
       );
     } else if (activeInst.kind === 'pro_sleeper' && activeInst.sleeper) {
       const sl = activeInst.sleeper;
       const vars: Array<{ id: SuperDuperSleeperParams['variation']; label: string; tint: string }> = [
-        { id: 'weathered_oak', label: 'WEATHERED OAK', tint: '#6e5945' },
-        { id: 'dark_creosote', label: 'DARK CREOSOTE', tint: '#3a2d24' },
-        { id: 'silvered_driftwood', label: 'SILVERED DRIFT', tint: '#7b756d' },
-        { id: 'warm_jarrah', label: 'WARM JARRAH', tint: '#5d3826' },
+        { id: 'weathered_oak', label: 'WEATHERED OAK', tint: '#ffffff' },
+        { id: 'dark_creosote', label: 'DARK CREOSOTE', tint: '#6b5748' },
+        { id: 'silvered_driftwood', label: 'SILVERED DRIFT', tint: '#c8c5c0' },
+        { id: 'warm_jarrah', label: 'WARM JARRAH', tint: '#a87458' },
       ];
       const curV = vars.find((v) => v.id === sl.variation) || vars[0];
       pods.push(
@@ -1616,9 +1436,9 @@ export class SuperDuperMaterialSystem {
             this.openDraggablePie(mesh, activeInst);
           },
         },
-        { kind: 'range', label: 'Grain Depth', min: 0, max: 1, step: 0.05, val: sl.grainDepth, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { sl.grainDepth = v; this.renderSleeperTexture(activeInst); } },
-        { kind: 'range', label: 'Splits & Cracks', min: 0, max: 1, step: 0.05, val: sl.crackWeathering, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { sl.crackWeathering = v; this.renderSleeperTexture(activeInst); } },
-        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.2, step: 0.05, val: sl.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { sl.bumpDepth = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'range', label: 'POM Crack Depth', min: 0, max: 0.12, step: 0.005, val: sl.pomDepth ?? 0.045, fmt: (v) => v.toFixed(3), onChange: (v) => { sl.pomEnabled = v > 0.001; sl.pomDepth = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.5, step: 0.05, val: sl.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { sl.bumpDepth = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'range', label: 'Roughness', min: 0.35, max: 1.0, step: 0.02, val: sl.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { sl.roughness = v; this.renderSleeperTexture(activeInst); } },
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: sl.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { sl.uvScale = v; this.renderSleeperTexture(activeInst); } },
         { kind: 'color', label: 'Timber Tint', val: sl.tint, onChange: (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); } }
       );
@@ -1920,15 +1740,15 @@ export class SuperDuperMaterialSystem {
     } else if (activeInst.kind === 'pro_soil' && activeInst.soil) {
       const s = activeInst.soil;
       const soilPresets: Record<SuperDuperSoilParams['variation'], string> = {
-        rich_dark_loam: '#2e2117',
-        damp_peat: '#1e1610',
-        bark_mulch: '#3b2618',
-        highveld_clay: '#4a2b1c',
+        rich_dark_loam: '#ffffff',
+        damp_peat: '#b8a99e',
+        bark_mulch: '#d8beaa',
+        highveld_clay: '#d6a488',
       };
       addSelect(
-        'Soil Variation',
+        'Soil PBR Preset',
         [
-          { id: 'rich_dark_loam', label: 'Rich Dark Garden Loam' },
+          { id: 'rich_dark_loam', label: 'Rich Garden Loam (2.8K PBR)' },
           { id: 'damp_peat', label: 'Damp Organic Peat' },
           { id: 'bark_mulch', label: 'Garden Bark & Humus Mulch' },
           { id: 'highveld_clay', label: 'Warm Highveld Clay Soil' },
@@ -1941,24 +1761,24 @@ export class SuperDuperMaterialSystem {
           this.renderInspectorControls(mesh, container);
         }
       );
+      addSlider('POM 3D Depth (Heightmap)', 0, 0.14, 0.005, s.pomDepth ?? 0.065, (v) => v.toFixed(3), (v) => { s.pomEnabled = v > 0.001; s.pomDepth = v; this.renderSoilTexture(activeInst); });
       addSlider('Moisture / Wetness', 0, 1, 0.05, s.moisture, (v) => `${Math.round(v * 100)}%`, (v) => { s.moisture = v; this.renderSoilTexture(activeInst); });
-      addSlider('Clod & Pebble Detail', 0, 1, 0.05, s.clodDetail, (v) => `${Math.round(v * 100)}%`, (v) => { s.clodDetail = v; this.renderSoilTexture(activeInst); });
-      addSlider('Normal / Bump Depth', 0, 2.0, 0.05, s.bumpDepth, (v) => v.toFixed(2), (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); });
+      addSlider('Normal / Bump Strength', 0, 2.5, 0.05, s.bumpDepth, (v) => v.toFixed(2), (v) => { s.bumpDepth = v; this.renderSoilTexture(activeInst); });
+      addSlider('Roughness Multiplier', 0.25, 1.0, 0.02, s.roughness, (v) => v.toFixed(2), (v) => { s.roughness = v; this.renderSoilTexture(activeInst); });
       addSlider('UV Scale', 0.25, 40, 0.25, s.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); });
-      addSlider('Roughness', 0.35, 0.98, 0.02, s.roughness, (v) => v.toFixed(2), (v) => { s.roughness = v; this.renderSoilTexture(activeInst); });
       addColor('Custom Soil Tint', s.tint, (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); });
     } else if (activeInst.kind === 'pro_sleeper' && activeInst.sleeper) {
       const sl = activeInst.sleeper;
       const sleeperPresets: Record<SuperDuperSleeperParams['variation'], string> = {
-        weathered_oak: '#6e5945',
-        dark_creosote: '#3a2d24',
-        silvered_driftwood: '#7b756d',
-        warm_jarrah: '#5d3826',
+        weathered_oak: '#ffffff',
+        dark_creosote: '#6b5748',
+        silvered_driftwood: '#c8c5c0',
+        warm_jarrah: '#a87458',
       };
       addSelect(
-        'Sleeper Timber',
+        'Sleeper Timber PBR',
         [
-          { id: 'weathered_oak', label: 'Weathered Oak (PBR)' },
+          { id: 'weathered_oak', label: 'Natural Weathered Oak (Photo)' },
           { id: 'dark_creosote', label: 'Dark Creosote Sleeper' },
           { id: 'silvered_driftwood', label: 'Silvered Aged Driftwood' },
           { id: 'warm_jarrah', label: 'Warm Jarrah Hardwood' },
@@ -1971,11 +1791,10 @@ export class SuperDuperMaterialSystem {
           this.renderInspectorControls(mesh, container);
         }
       );
-      addSlider('Timber Grain Depth', 0, 1, 0.05, sl.grainDepth, (v) => `${Math.round(v * 100)}%`, (v) => { sl.grainDepth = v; this.renderSleeperTexture(activeInst); });
-      addSlider('Splits & Weathering', 0, 1, 0.05, sl.crackWeathering, (v) => `${Math.round(v * 100)}%`, (v) => { sl.crackWeathering = v; this.renderSleeperTexture(activeInst); });
-      addSlider('Normal / Bump Depth', 0, 2.2, 0.05, sl.bumpDepth, (v) => v.toFixed(2), (v) => { sl.bumpDepth = v; this.renderSleeperTexture(activeInst); });
+      addSlider('POM 3D Crack Depth', 0, 0.12, 0.005, sl.pomDepth ?? 0.045, (v) => v.toFixed(3), (v) => { sl.pomEnabled = v > 0.001; sl.pomDepth = v; this.renderSleeperTexture(activeInst); });
+      addSlider('Normal / Bump Depth', 0, 2.5, 0.05, sl.bumpDepth, (v) => v.toFixed(2), (v) => { sl.bumpDepth = v; this.renderSleeperTexture(activeInst); });
+      addSlider('Roughness', 0.35, 1.0, 0.02, sl.roughness, (v) => v.toFixed(2), (v) => { sl.roughness = v; this.renderSleeperTexture(activeInst); });
       addSlider('UV Scale', 0.25, 40, 0.25, sl.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { sl.uvScale = v; this.renderSleeperTexture(activeInst); });
-      addSlider('Roughness', 0.45, 0.98, 0.02, sl.roughness, (v) => v.toFixed(2), (v) => { sl.roughness = v; this.renderSleeperTexture(activeInst); });
       addColor('Timber Stain Tint', sl.tint, (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;

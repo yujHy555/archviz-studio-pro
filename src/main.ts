@@ -5965,33 +5965,12 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdSoil')?.addEventListener('click', () => applySuperDuperToSelected('pro_soil'));
     document.getElementById('btnSdSleeper')?.addEventListener('click', () => applySuperDuperToSelected('pro_sleeper'));
 
-    // 3F. Super Duper Flower Bed Producer — Parametric Bezier Spline Stacked Railway Sleeper + Rich Soil Bed!
+    // 3F. Super Duper Flower Bed Producer — Starts cleanly in Draw Spline Mode (ZERO bed created by default until user draws or picks a shape!)
     document.getElementById('btnFlowerBedProducer')?.addEventListener('click', () => {
-      // Spawn an organic S-Curve railway sleeper flower bed right in front of the current camera target (or let user click Draw New Spline in Inspector!)
       const tgt = this.orbitCam.target;
       const sx = Math.abs(tgt.x) < 40 ? tgt.x : 0;
       const sz = Math.abs(tgt.z) < 40 ? tgt.z + 6.5 : 10.5;
-      const mesh = this.superDuperFlowerBeds.spawnFlowerBed(sx, sz, 's_curve');
-      const bedId = this.superDuperFlowerBeds.getBedIdFromMesh(mesh);
-      const bedRoot = bedId ? this.superDuperFlowerBeds.getBedRoot(bedId) : null;
-      if (bedId && bedRoot) {
-        this.multiSelectedNodes = [bedRoot];
-        this.selectedFurniture = null;
-        this.selectedIesLight = null;
-        this.selectedNode = bedRoot;
-        this.gizmoMgr.attachToNode(bedRoot);
-        this.updateSelectionBar();
-        this.syncSelectedInspectors();
-        this.superDuperFlowerBeds.openDraggablePie(bedId);
-        this.quickUndoStack.push({
-          label: 'Super Duper Flower Bed',
-          undo: () => { this.superDuperFlowerBeds.deleteFlowerBed(bedId); this.clearSelection(); },
-          redo: () => { this.superDuperFlowerBeds.spawnFlowerBed(sx, sz, 's_curve'); },
-        });
-        this.quickRedoStack = [];
-        this.syncUndoRedoButtons();
-      }
-      this.toast('🌺 Super Duper Flower Bed spawned! Drag any glowing cyan node or gold Bezier handle in 3D, or click "✏️ Draw New Spline" in Inspector.');
+      this.superDuperFlowerBeds.startDrawMode({ x: sx, z: sz });
     });
 
     // 3E. Super Duper Smart Edge — Triple-AAA Round Bevel Edge Shader (WebGPU + WebGL2) with Draggable Pie Menu & Inspector!

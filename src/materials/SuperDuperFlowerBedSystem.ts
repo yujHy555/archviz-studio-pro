@@ -9,7 +9,7 @@ import {
   Color3,
   StandardMaterial,
   PBRMaterial,
-  DynamicTexture,
+  Texture,
   LinesMesh,
   PointerEventTypes,
   Observer,
@@ -40,6 +40,11 @@ export interface FlowerBedParams {
   curveRoundness: number;   // 0.0..1.0 (Bezier handle tension)
   soilFillFrac: number;     // 0.45..0.96 (soil level relative to top lip)
   soilCrownM: number;       // 0.0..0.28 m (gentle organic center mound)
+  soilPomDepth: number;     // 0.0..0.14 (real 3D POM heightmap depth on soil!)
+  soilMoisture: number;     // 0.0..1.0 (soil dampness & sheen)
+  soilBumpDepth: number;    // 0.0..2.5 (soil normal map strength)
+  sleeperPomDepth: number;  // 0.0..0.12 (3D POM crack depth on weathered sleepers!)
+  sleeperBumpDepth: number; // 0.0..2.5 (sleeper normal map strength)
   organicJitter: number;    // 0.0..1.0 (hand-laid natural timber variation)
 }
 
@@ -56,8 +61,8 @@ interface FlowerBedInstance {
   root: TransformNode;
   sleeperMesh: Mesh | null;
   soilMesh: Mesh | null;
-  sleeperMatRes: { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } | null;
-  soilMatRes: { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } | null;
+  sleeperMatRes: { mat: PBRMaterial; dynTex: Texture; normTex: Texture; roughTex?: Texture } | null;
+  soilMatRes: { mat: PBRMaterial; dynTex: Texture; normTex: Texture; roughTex?: Texture } | null;
   splineRibbon: Mesh | null;
   handleMeshes: Mesh[];
   handleLines: LinesMesh[];
@@ -193,6 +198,11 @@ export class SuperDuperFlowerBedSystem {
       curveRoundness: 0.8,
       soilFillFrac: 0.84,
       soilCrownM: 0.08,
+      soilPomDepth: 0.075,
+      soilMoisture: 0.28,
+      soilBumpDepth: 1.45,
+      sleeperPomDepth: 0.045,
+      sleeperBumpDepth: 1.45,
       organicJitter: 0.45,
     };
   }
@@ -504,16 +514,17 @@ export class SuperDuperFlowerBedSystem {
     const dOff = hRand(2) * 0.012 * jitter;
     const uShift = (seed * 0.37) % 1.0;
 
-    // 8-point chamfered cross-section profile in (localNormal, localY)
+    // 8-point chamfered cross-section profile in (localNormal, localY, vCoord)
+    // Maps Top/Bottom faces cleanly to the Top Plank half (v: 0.52..0.98) and Side faces to the Side Plank half (v: 0.02..0.48)!
     const prof: Array<[number, number, number]> = [
-      [-halfD + bev, -halfH, 0.0],
-      [halfD - bev, -halfH, 0.2],
-      [halfD, -halfH + bev, 0.25],
-      [halfD, halfH - bev, 0.45],
-      [halfD - bev, halfH, 0.5],
-      [-halfD + bev, halfH, 0.7],
-      [-halfD, halfH - bev, 0.75],
-      [-halfD, -halfH + bev, 0.95],
+      [-halfD + bev, -halfH, 0.54],
+      [halfD - bev, -halfH, 0.96],
+      [halfD, -halfH + bev, 0.04],
+      [halfD, halfH - bev, 0.46],
+      [halfD - bev, halfH, 0.54],
+      [-halfD + bev, halfH, 0.96],
+      [-halfD, halfH - bev, 0.46],
+      [-halfD, -halfH + bev, 0.04],
     ];
 
     const toWorld = (l: number, d: number, h: number): [number, number, number] => [
@@ -587,12 +598,14 @@ export class SuperDuperFlowerBedSystem {
       if (bed.sleeperMatRes) {
         bed.sleeperMatRes.dynTex.dispose();
         bed.sleeperMatRes.normTex.dispose();
+        bed.sleeperMatRes.roughTex?.dispose();
         bed.sleeperMatRes.mat.dispose();
         bed.sleeperMatRes = null;
       }
       if (bed.soilMatRes) {
         bed.soilMatRes.dynTex.dispose();
         bed.soilMatRes.normTex.dispose();
+        bed.soilMatRes.roughTex?.dispose();
         bed.soilMatRes.mat.dispose();
         bed.soilMatRes = null;
       }
@@ -603,12 +616,21 @@ export class SuperDuperFlowerBedSystem {
     this.disposeBedVisuals(bed, rebuildMaterials);
     const p = bed.params;
 
-    // 1. Ensure PBR Materials (from SuperDuperMaterialSystem!)
+    // 1. Ensure Photographic PBR + POM Materials (from SuperDuperMaterialSystem!)
     if (!bed.sleeperMatRes) {
-      bed.sleeperMatRes = this.superDuperMats.createStandaloneSleeperMaterial(p.sleeperPreset, 1.0);
+      bed.sleeperMatRes = this.superDuperMats.createStandaloneSleeperMaterial(p.sleeperPreset, {
+        uvScale: 1.0,
+        pomDepth: p.sleeperPomDepth ?? 0.045,
+        bumpDepth: p.sleeperBumpDepth ?? 1.45,
+      });
     }
     if (!bed.soilMatRes) {
-      bed.soilMatRes = this.superDuperMats.createStandaloneSoilMaterial(p.soilPreset, 1.0);
+      bed.soilMatRes = this.superDuperMats.createStandaloneSoilMaterial(p.soilPreset, {
+        uvScale: 1.0,
+        pomDepth: p.soilPomDepth ?? 0.075,
+        moisture: p.soilMoisture ?? 0.28,
+        bumpDepth: p.soilBumpDepth ?? 1.45,
+      });
     }
 
     // 2. Sample smooth closed Cubic Bezier spline
@@ -921,30 +943,51 @@ export class SuperDuperFlowerBedSystem {
     });
   }
 
-  public startDrawMode(): void {
+  public startDrawMode(quickSpawnCenter?: { x: number; z: number }): void {
     this.stopDrawMode();
     this.drawModeActive = true;
     this.drawPoints = [];
     const hud = document.createElement('div');
     hud.id = 'sdFlowerBedDrawHud';
     hud.style.cssText =
-      'position:fixed;top:96px;left:50%;transform:translateX(-50%);z-index:9700;padding:8px 14px;border-radius:10px;background:rgba(15,23,42,0.95);border:1.5px solid #22d3ee;color:#f8fafc;display:flex;align-items:center;gap:10px;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,0.55);';
-    hud.innerHTML = `<span style="color:#67e8f9;font-weight:800">🌺 DRAW FLOWER BED SPLINE</span><span>Click points on the ground to plot your shape (click first dot or press Generate)</span>`;
+      'position:fixed;top:96px;left:50%;transform:translateX(-50%);z-index:9700;padding:8px 14px;border-radius:10px;background:rgba(15,23,42,0.95);border:1.5px solid #22d3ee;color:#f8fafc;display:flex;align-items:center;gap:8px;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,0.55);flex-wrap:wrap;';
+    hud.innerHTML = `<span style="color:#67e8f9;font-weight:800">🌺 FLOWER BED PRODUCER</span><span>Click points on the ground to draw your Bezier shape (or pick a starter):</span>`;
     const btnDone = document.createElement('button');
     btnDone.type = 'button';
     btnDone.className = 'chip-btn accent-cyan';
     btnDone.textContent = '✓ Generate Bed';
     btnDone.addEventListener('click', () => this.finishDrawMode());
+    hud.appendChild(btnDone);
+
+    const spawnQuick = (shape: FlowerBedShapePreset) => {
+      const cx = quickSpawnCenter?.x ?? 0;
+      const cz = quickSpawnCenter?.z ?? 9.5;
+      this.stopDrawMode();
+      const mesh = this.spawnFlowerBed(cx, cz, shape);
+      const bedId = this.getBedIdFromMesh(mesh);
+      this.onSelectBedMesh?.(mesh);
+      if (bedId) this.openDraggablePie(bedId);
+    };
+    const mkQuick = (lbl: string, sh: FlowerBedShapePreset) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip-btn'; b.style.fontSize = '10px';
+      b.textContent = lbl;
+      b.addEventListener('click', () => spawnQuick(sh));
+      return b;
+    };
+    hud.appendChild(mkQuick('+ S-Curve', 's_curve'));
+    hud.appendChild(mkQuick('+ Kidney', 'kidney'));
+    hud.appendChild(mkQuick('+ Rect', 'rounded_rect'));
+
     const btnCancel = document.createElement('button');
     btnCancel.type = 'button';
     btnCancel.className = 'chip-btn';
     btnCancel.textContent = '✕ Cancel';
     btnCancel.addEventListener('click', () => this.stopDrawMode());
-    hud.appendChild(btnDone);
     hud.appendChild(btnCancel);
     document.body.appendChild(hud);
     this.drawHudEl = hud;
-    this.onStatusToast?.('🌺 Flower Bed Draw Mode: Click points on the ground to draw your Bezier spline shape!');
+    this.onStatusToast?.('🌺 Flower Bed Producer: Click points on the ground to draw your Bezier spline (nothing is placed until you generate!).');
   }
 
   private rebuildDrawPreview(): void {
@@ -1286,6 +1329,40 @@ export class SuperDuperFlowerBedSystem {
     });
     addSlider('Soil Mound Crown', 0, 0.25, 0.01, p.soilCrownM, (v) => `${Math.round(v * 100)} cm`, (v) => {
       p.soilCrownM = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Soil POM 3D Depth', 0, 0.14, 0.005, p.soilPomDepth ?? 0.075, (v) => v.toFixed(3), (v) => {
+      p.soilPomDepth = v;
+      if (bed.soilMatRes) {
+        bed.soilMatRes.mat.useParallax = v > 0.001;
+        bed.soilMatRes.mat.useParallaxOcclusion = v > 0.001;
+        bed.soilMatRes.mat.parallaxScaleBias = v;
+      }
+    });
+    addSlider('Soil Moisture / Wet', 0, 1, 0.05, p.soilMoisture ?? 0.28, (v) => `${Math.round(v * 100)}%`, (v) => {
+      p.soilMoisture = v;
+      if (bed.soilMatRes) {
+        const d = 1.0 - v * 0.45;
+        bed.soilMatRes.mat.albedoColor = new Color3(d, d, d);
+        bed.soilMatRes.mat.roughness = Math.max(0.24, 0.90 - v * 0.36);
+        bed.soilMatRes.mat.clearCoat.isEnabled = v > 0.42;
+        bed.soilMatRes.mat.clearCoat.intensity = Math.max(0, (v - 0.42) * 0.62);
+      }
+    });
+    addSlider('Soil Normal Strength', 0, 2.5, 0.05, p.soilBumpDepth ?? 1.45, (v) => v.toFixed(2), (v) => {
+      p.soilBumpDepth = v;
+      if (bed.soilMatRes?.mat.bumpTexture) bed.soilMatRes.mat.bumpTexture.level = v;
+    });
+    addSlider('Sleeper POM Crack Depth', 0, 0.12, 0.005, p.sleeperPomDepth ?? 0.045, (v) => v.toFixed(3), (v) => {
+      p.sleeperPomDepth = v;
+      if (bed.sleeperMatRes) {
+        bed.sleeperMatRes.mat.useParallax = v > 0.001;
+        bed.sleeperMatRes.mat.useParallaxOcclusion = v > 0.001;
+        bed.sleeperMatRes.mat.parallaxScaleBias = v;
+      }
+    });
+    addSlider('Sleeper Normal Strength', 0, 2.5, 0.05, p.sleeperBumpDepth ?? 1.45, (v) => v.toFixed(2), (v) => {
+      p.sleeperBumpDepth = v;
+      if (bed.sleeperMatRes?.mat.bumpTexture) bed.sleeperMatRes.mat.bumpTexture.level = v;
     });
     addSlider('Hand-Laid Variation', 0, 1, 0.05, p.organicJitter, (v) => `${Math.round(v * 100)}%`, (v) => {
       p.organicJitter = v; this.rebuildBedGeometry(bed, false);
