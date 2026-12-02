@@ -263,4 +263,28 @@ export class HorizonBackdropSystem {
     this.cylinderMat.diffuseTexture = customTex;
     this.cylinderMat.emissiveTexture = customTex;
   }
+
+  public setMasterRotationDeg(deg: number): void {
+    if (!this.cylinderMesh) return;
+    this.cylinderMesh.unfreezeWorldMatrix();
+    this.cylinderMesh.rotation.y = (deg * Math.PI) / 180;
+    this.cylinderMesh.freezeWorldMatrix();
+  }
+
+  public setMasterElevation(yOffset: number): void {
+    if (!this.cylinderMesh) return;
+    this.cylinderMesh.unfreezeWorldMatrix();
+    this.cylinderMesh.position.y = yOffset;
+    this.cylinderMesh.freezeWorldMatrix();
+  }
+
+  public setMasterTileRepeat(repeat: number): void {
+    if (this.cylinderTex) {
+      this.cylinderTex.uScale = Math.max(1, Math.min(6, Math.round(repeat)));
+    }
+  }
+
+  public getMasterElevation(): number {
+    return this.cylinderMesh ? this.cylinderMesh.position.y : 196;
+  }
 }

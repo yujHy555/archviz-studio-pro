@@ -440,6 +440,22 @@ export class HdriSunRig {
     return item;
   }
 
+  /** Loads a user-uploaded custom .HDR file live into the skybox & IBL environment! */
+  public loadCustomHdriFile(file: File): void {
+    const url = URL.createObjectURL(file);
+    const id = `custom_hdri_${Date.now()}`;
+    const item: HdriLibraryItem = {
+      id,
+      sourceId: id,
+      name: `${file.name.replace(/\.[^.]+$/, '')} (Custom)`,
+      mood: 'Custom HDRI',
+      url,
+      thumb: '',
+    };
+    this.hdriLibrary.push(item);
+    this.selectHdriById(id);
+  }
+
   /** Resolves once the currently active 2K HDRI cubemap is 100% uploaded to GPU + rendered cleanly! */
   public async waitForHdriReady(timeoutMs = 3000): Promise<void> {
     const start = performance.now();

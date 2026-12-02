@@ -300,12 +300,13 @@ export class MapNgTerrainSystem {
     this.outerCollarMat = this.buildCrispWorldPbrMat('TerrainOuterCollarMat', 1.0, 1.0, 0, 0);
     const collarMat = this.outerCollarMat;
 
+    const tempStrips: Mesh[] = [];
     const makeStrip = (name: string, x0: number, x1: number, z0: number, z1: number) => {
       const w = x1 - x0;
       const d = z1 - z0;
       if (w < 0.1 || d < 0.1) return;
       const g = MeshBuilder.CreateGround(name, { width: w, height: d, subdivisions: 2 }, this.scene);
-      g.position.set((x0 + x1) * 0.5, -0.004, (z0 + z1) * 0.5);
+      g.position.set((x0 + x1) * 0.5, -0.005, (z0 + z1) * 0.5);
       const uvs = g.getVerticesData('uv');
       const pos = g.getVerticesData('position');
       if (uvs && pos) {
@@ -316,21 +317,31 @@ export class MapNgTerrainSystem {
         g.setVerticesData('uv', uvs);
       }
       g.material = collarMat;
-      g.receiveShadows = true;
-      g.isPickable = true;
-      g.metadata = {
-        archType: 'groundPlane',
-        groundZone: 'outer_collar',
-        label: 'Ground Plane 2 — Outer Estate Collar',
-      };
-      g.freezeWorldMatrix();
-      this.outerCollarMeshes.push(g);
+      tempStrips.push(g);
     };
 
-    makeStrip('TerrainOuterCollar_N', -outer, outer, hd - 0.05, outer);
-    makeStrip('TerrainOuterCollar_S', -outer, outer, -outer, -hd + 0.05);
-    makeStrip('TerrainOuterCollar_W', -outer, -hw + 0.05, -hd + 0.05, hd - 0.05);
-    makeStrip('TerrainOuterCollar_E', hw - 0.05, outer, -hd + 0.05, hd - 0.05);
+    // Build 4 exact non-overlapping strips & merge into ONE single seamless hollow-frame mesh (zero sub-pieces!)
+    makeStrip('TerrainOuterCollar_N', -outer, outer, hd, outer);
+    makeStrip('TerrainOuterCollar_S', -outer, outer, -outer, -hd);
+    makeStrip('TerrainOuterCollar_W', -outer, -hw, -hd, hd);
+    makeStrip('TerrainOuterCollar_E', hw, outer, -hd, hd);
+
+    if (tempStrips.length > 0) {
+      const merged = Mesh.MergeMeshes(tempStrips, true, true, undefined, false, false);
+      if (merged) {
+        merged.name = 'GroundPlane2_OuterEstateCollar';
+        merged.material = collarMat;
+        merged.receiveShadows = true;
+        merged.isPickable = true;
+        merged.metadata = {
+          archType: 'groundPlane',
+          groundZone: 'outer_collar',
+          label: 'Ground Plane 2 — Outer Estate Collar',
+        };
+        merged.freezeWorldMatrix();
+        this.outerCollarMeshes.push(merged);
+      }
+    }
   }
 
   /**

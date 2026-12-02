@@ -53,6 +53,7 @@ import {
   TerrainPaintMaterialId,
 } from './terrain/MapNgTerrainSystem';
 import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
+import { SuperDuperHorizonsSystem } from './environment/SuperDuperHorizonsSystem';
 import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
 import { AmbientBirdsSystem, BirdBehaviorPreset, BirdAnimationPreset } from './environment/AmbientBirdsSystem';
 import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
@@ -277,6 +278,7 @@ class ArchvizStudioProApp {
   private solidObstacleCacheTime = 0;
   private terrainSystem!: MapNgTerrainSystem;
   private horizonBackdrop!: HorizonBackdropSystem;
+  private superDuperHorizons!: SuperDuperHorizonsSystem;
   private lushGrass!: Lush3DGrassSystem;
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
@@ -554,6 +556,17 @@ class ArchvizStudioProApp {
       this.syncUndoRedoButtons();
     };
     this.horizonBackdrop = new HorizonBackdropSystem(this.scene);
+    this.superDuperHorizons = new SuperDuperHorizonsSystem(this.scene, this.horizonBackdrop, this.orbitCam);
+    this.superDuperHorizons.getHdriList = () => this.sunRig.hdriLibrary.map((h) => ({ id: h.id, name: h.name }));
+    this.superDuperHorizons.getActiveHdriId = () => this.sunRig.activeHdriId;
+    this.superDuperHorizons.onSelectHdriId = (id) => {
+      const h = this.sunRig.selectHdriById(id);
+      if (h) this.toast(`🌅 HDRI Sky → ${h.name}`);
+    };
+    this.superDuperHorizons.onUploadCustomHdri = (file) => {
+      this.sunRig.loadCustomHdriFile(file);
+      this.toast(`🌅 Loaded custom HDRI Sky: ${file.name}`);
+    };
     this.ambientBirds = new AmbientBirdsSystem(this.scene);
     this.superDuperMats = new SuperDuperMaterialSystem(this.scene);
     this.superDuperPools = new SuperDuperPoolSystem(this.scene, this.matMgr);
@@ -1953,7 +1966,8 @@ class ArchvizStudioProApp {
       maxElevationM: 12,
       resolution: 128,
     });
-    this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial('garden_lawn_pbr'), false, -0.012);
+    // Keep Plane 3 cleanly at Y = -0.14m (13.5cm below Plane 2) so zero Z-fighting/clipping ever occurs at the outer corners!
+    this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial('garden_lawn_pbr'), false, -0.14);
   }
 
   /**
@@ -7282,6 +7296,9 @@ class ArchvizStudioProApp {
         if (this.gameViewActive) {
           this.setGameViewMode(false);
         }
+        if (mode !== 'horizons') {
+          this.superDuperHorizons?.closeWorkspace();
+        }
         if (mode === 'blueprint') {
           // Ensure Technical CAD sub-tab is shown (not Character Selector stretched to 100%!)
           document.querySelectorAll('.cad-pane-tab').forEach((b) => {
@@ -7306,6 +7323,7 @@ class ArchvizStudioProApp {
             this.showBakingRoomSplash(true);
           }
         } else if (mode === 'cloudnine') {
+          this.superDuperHorizons?.closeWorkspace();
           // ☁️ CLOUD NINE: Master Environment, UE5 Volumetric Sky, Weather & Triple-AAA Post-Processing!
           this.setSplitView(true, 38);
           this.selectCadPaneTab('cloudnine');
@@ -7313,7 +7331,13 @@ class ArchvizStudioProApp {
             this.cloudNineSplashShown = true;
             this.showCloudNineSplash(true);
           }
+        } else if (mode === 'horizons') {
+          // 🏔️ SUPER DUPER HORIZONS: Concentric Planetary Rings, Billboard Cards, HDRI/PNG Swapper & Live Camera View Box!
+          this.setSplitView(true, 34);
+          this.selectCadPaneTab('horizons');
+          this.toast('🏔️ Super Duper Horizons Studio — rotate rings on Z, add transparent .PNG billboards & watch the Live Camera Box!');
         } else if (mode === 'export') {
+          this.superDuperHorizons?.closeWorkspace();
           // 🚀 EXPORT STUDIO: Automated GitHub/Vercel Playable Game + Full Scene 3D Formats (.BLEND, .GLB, .OBJ, .STL, ZIP)
           this.setSplitView(true, 42);
           this.selectCadPaneTab('export');
@@ -9205,8 +9229,20 @@ class ArchvizStudioProApp {
     document.getElementById('cadSpawnsPane')?.classList.toggle('hidden', tab !== 'spawns');
     document.getElementById('cadUvEditorPane')?.classList.toggle('hidden', tab !== 'uv');
     document.getElementById('cadCloudNinePane')?.classList.toggle('hidden', tab !== 'cloudnine');
+    document.getElementById('cadHorizonsPane')?.classList.toggle('hidden', tab !== 'horizons');
     document.getElementById('cadExportStudioPane')?.classList.toggle('hidden', tab !== 'export');
     this.spawnNpcSys?.setSpawnsTabActive(tab === 'spawns');
+
+    if (tab === 'horizons') {
+      this.charSelector.setVisible(false);
+      if (this.splitPct < 26 || this.splitPct >= 95) this.setSplitView(true, 34);
+      else this.applyAdaptiveSplitLayout(this.splitPct);
+      const bodyEl = document.getElementById('superDuperHorizonsBody');
+      if (bodyEl) this.superDuperHorizons?.openWorkspace(bodyEl);
+      return;
+    } else {
+      this.superDuperHorizons?.closeWorkspace();
+    }
 
     if (tab === 'models') {
       this.charSelector.setVisible(false);
