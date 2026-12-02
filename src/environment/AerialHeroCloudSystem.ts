@@ -28,9 +28,9 @@ export const HERO_CLOUD_LIBRARY: HeroCloudAsset[] = [
   },
   {
     id: 'hero_cirrus_2',
-    name: '🌤️ Feathered Stratocumulus 2 (Wide Band)',
+    name: '🌤️ Fair-Weather Cumulus Cluster 2',
     url: '/assets/clouds/hero_cirrus_2.png',
-    aspect: 0.52,
+    aspect: 0.67,
   },
 ];
 

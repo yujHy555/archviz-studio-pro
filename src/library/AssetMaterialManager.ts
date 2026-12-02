@@ -501,6 +501,15 @@ export class AssetMaterialManager {
     // Ensure flagship Tropical Palm Tree, Executive Office Workspace Suite & Smart Appliances are always in the App Model Library!
     const builtins: ModelLibraryItem[] = [
       {
+        id: 'pf_date_palm_phoenix',
+        name: 'Date Palm — Phoenix Dactylifera (6-LOD Draco)',
+        category: 'PlantFactory',
+        rootUrl: '/assets/models/plant_factory/',
+        fileName: 'date_palm_phoenix.glb',
+        thumb: '/assets/models/plant_factory/date_palm_phoenix.png',
+        defaultScale: 1.0,
+      },
+      {
         id: 'tropical_palm_tree',
         name: 'Tropical Twin Coconut Palm Tree (7.5m)',
         category: 'Trees',
@@ -1277,9 +1286,35 @@ export class AssetMaterialManager {
         }
       }
 
+      // True 6-Tier Distance-Based PlantFactory LOD Switching (PF_LOD0..PF_LOD4 + PF_Billboard)!
+      const pfLodBuckets: AbstractMesh[][] = [[], [], [], [], [], []];
+      let hasPfLods = false;
       for (const m of childMeshes) {
-        m.setEnabled(true);
-        m.isVisible = true;
+        const mn = m.name || '';
+        const lodMatch = /PF_LOD([0-4])/i.exec(mn);
+        if (lodMatch) {
+          pfLodBuckets[parseInt(lodMatch[1], 10)].push(m);
+          hasPfLods = true;
+        } else if (/PF_Billboard/i.test(mn)) {
+          pfLodBuckets[5].push(m);
+          hasPfLods = true;
+        }
+      }
+      if (hasPfLods) {
+        for (let t = 0; t < pfLodBuckets.length; t++) {
+          for (const m of pfLodBuckets[t]) {
+            m.setEnabled(t === 0);
+            m.isVisible = t === 0;
+          }
+        }
+        this.registerPlantFactoryLodGroup(container, pfLodBuckets);
+      }
+
+      for (const m of childMeshes) {
+        if (!hasPfLods) {
+          m.setEnabled(true);
+          m.isVisible = true;
+        }
         m.receiveShadows = !isPreview;
         m.isPickable = !isPreview;
         m.metadata = { ...(m.metadata || {}), furnitureUid: uid, label: spec.name };
@@ -2536,5 +2571,58 @@ export class AssetMaterialManager {
         );
       })
     );
+  }
+
+  private plantFactoryLodGroups: Array<{
+    root: TransformNode;
+    buckets: AbstractMesh[][];
+    activeTier: number;
+  }> = [];
+  private pfLodHookInstalled = false;
+  private pfLodFrameTick = 0;
+
+  private registerPlantFactoryLodGroup(root: TransformNode, buckets: AbstractMesh[][]): void {
+    this.plantFactoryLodGroups.push({ root, buckets, activeTier: 0 });
+    if (this.pfLodHookInstalled) return;
+    this.pfLodHookInstalled = true;
+    // Distance thresholds (m): 0..18 LOD0, 18..34 LOD1, 34..58 LOD2, 58..92 LOD3, 92..145 LOD4, 145+ Billboard
+    const distThresholds = [18, 34, 58, 92, 145];
+    this.scene.onBeforeRenderObservable.add(() => {
+      if (this.plantFactoryLodGroups.length === 0) return;
+      this.pfLodFrameTick++;
+      if (this.pfLodFrameTick % 6 !== 0) return; // 10Hz LOD update -> virtually 0 CPU cost!
+      const cam = this.scene.activeCamera;
+      if (!cam) return;
+      const camPos = cam.globalPosition;
+
+      for (let i = this.plantFactoryLodGroups.length - 1; i >= 0; i--) {
+        const g = this.plantFactoryLodGroups[i];
+        if (g.root.isDisposed()) {
+          this.plantFactoryLodGroups.splice(i, 1);
+          continue;
+        }
+        const dist = Vector3.Distance(camPos, g.root.getAbsolutePosition());
+        let desired = 5;
+        for (let t = 0; t < distThresholds.length; t++) {
+          if (dist < distThresholds[t]) {
+            desired = t;
+            break;
+          }
+        }
+        // Fallback to nearest populated bucket if desired tier is empty
+        while (desired > 0 && g.buckets[desired].length === 0) desired--;
+        if (desired === g.activeTier) continue;
+        for (let t = 0; t < g.buckets.length; t++) {
+          const show = t === desired;
+          for (const m of g.buckets[t]) {
+            if (!m.isDisposed()) {
+              m.setEnabled(show);
+              m.isVisible = show;
+            }
+          }
+        }
+        g.activeTier = desired;
+      }
+    });
   }
 }
