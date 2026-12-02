@@ -76,6 +76,7 @@ export class SuperDuperGrassPainterSystem {
   public active = false;
   public gameModeActive = false;
   public clumps: PaintedGrassClump[] = [];
+  public isPointExcluded: ((x: number, z: number) => boolean) | null = null;
   private spatialGrid = new Map<string, number[]>();
   private undoStrokes: PaintedGrassClump[][] = [];
   private redoStrokes: PaintedGrassClump[][] = [];
@@ -455,9 +456,16 @@ export class SuperDuperGrassPainterSystem {
     return false;
   }
 
-  // ── 3. MILLIMETER-ACCURATE RAYCAST PICKING ON ANY 3D SURFACE ───────────────
+  // ── 3. MILLIMETER-ACCURATE RAYCAST PICKING ON ANY 3D SURFACE (EXCLUDING POOLS) ──
   private isValidPaintTargetMesh = (m: AbstractMesh): boolean => {
     if (!m || !m.isVisible || !m.isEnabled() || !m.isPickable) return false;
+    // Strictly forbid painting grass on ANY pool mesh (water, coping, skirt, walls, basin, floor, stairs)
+    if (m.metadata?.isSuperDuperPool) return false;
+    let p: TransformNode | AbstractMesh | null = m.parent as TransformNode | null;
+    while (p) {
+      if (p.metadata?.isSuperDuperPool) return false;
+      p = p.parent as TransformNode | null;
+    }
     const n = m.name.toLowerCase();
     if (
       n.includes('skybox') ||
@@ -468,17 +476,42 @@ export class SuperDuperGrassPainterSystem {
       n.includes('sd_fb_splineribbon') ||
       n.includes('sd_fb_node') ||
       n.includes('sd_fb_in') ||
-      n.includes('sd_fb_out')
+      n.includes('sd_fb_out') ||
+      n.includes('sdpool') ||
+      n.includes('superduperpool') ||
+      n.includes('_water') ||
+      n.includes('coping') ||
+      n.includes('copskirt') ||
+      n.includes('sunshelf') ||
+      n.includes('floordeep')
     ) {
       return false;
     }
     return true;
   };
 
+  /**
+   * Instantly clears any painted grass clumps inside a rectangular footprint (e.g., when placing/moving a Pool).
+   */
+  public eraseClumpsInRect(cx: number, cz: number, halfW: number, halfL: number): void {
+    if (this.clumps.length === 0) return;
+    const before = this.clumps.length;
+    this.clumps = this.clumps.filter(
+      (c) => Math.abs(c.x - cx) > halfW || Math.abs(c.z - cz) > halfL
+    );
+    if (this.clumps.length !== before) {
+      this.rebuildSpatialGrid();
+      this.rebuildLodThinInstances(true);
+    }
+  }
+
   private pickAnySurfaceUnderCursor(): { point: Vector3; normal: Vector3 } | null {
     const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, this.isValidPaintTargetMesh);
     if (!pick?.hit || !pick.pickedPoint) return null;
     const pt = pick.pickedPoint.clone();
+    if (this.params.mode !== 'erase' && this.isPointExcluded?.(pt.x, pt.z)) {
+      return null;
+    }
     let norm = pick.getNormal(true, true) || Vector3.Up();
     if (norm.y < 0) norm = norm.scale(-1);
     norm.normalize();
@@ -565,6 +598,7 @@ export class SuperDuperGrassPainterSystem {
         hn.normalize();
       }
 
+      if (this.isPointExcluded?.(hp.x, hp.z)) continue;
       if (this.isTooCloseSpatial(hp.x, hp.y, hp.z, minSpacingSq)) continue;
 
       const v = this.params.variation;

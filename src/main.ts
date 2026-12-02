@@ -612,8 +612,10 @@ class ArchvizStudioProApp {
     };
     this.superDuperSmartEdge = new SuperDuperSmartEdgeSystem(this.scene);
     this.superDuperSmartEdge.onChanged = () => this.syncSelectedInspectors();
-    this.superDuperPools.onCarveTerrain = (cx, cz, w, l, d, surfY) => {
-      this.terrainSystem?.carveRectPit(cx, cz, w, l, d, surfY);
+    this.superDuperPools.onCarveTerrain = (cx, cz, w, l, d, surfY, copingW) => {
+      const cW = copingW ?? 0.42;
+      this.terrainSystem?.carveRectPit(cx, cz, w, l, d, surfY, cW);
+      this.realGrassPainter?.eraseClumpsInRect(cx, cz, w * 0.5 + cW + 0.14, l * 0.5 + cW + 0.14);
     };
     this.lushGrass = new Lush3DGrassSystem(this.scene);
     this.lushGrass.sampleGroundY = (x, z) => {
@@ -623,6 +625,7 @@ class ArchvizStudioProApp {
     };
     this.lushGrass.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
     this.realGrassPainter = new SuperDuperGrassPainterSystem(this.scene, this.sunRig.shadowGen);
+    this.realGrassPainter.isPointExcluded = (x, z) => this.superDuperPools.isPointInsideAnyPool(x, z, 0.12);
     this.realGrassPainter.onCameraLock = (locked) => {
       if (locked) this.orbitCam.detachControl();
       else this.orbitCam.attachControl(this.canvas, true);
@@ -3715,10 +3718,11 @@ class ArchvizStudioProApp {
       return out;
     };
 
+    type TerrainSnap = ReturnType<MapNgTerrainSystem['captureHeightSnapshot']>;
     const pushTransformUndo = (
       label: string,
       before: Array<{ node: TransformNode | AbstractMesh; pos: Vector3; rot: Vector3; scl: Vector3 }>,
-      terrainBefore?: Float32Array | null
+      terrainBefore?: TerrainSnap | null
     ) => {
       if (before.length === 0) return;
       const after = before.map((b) => ({
@@ -3734,7 +3738,7 @@ class ArchvizStudioProApp {
       );
       if (!changed) return;
       const terrainAfter = terrainBefore && this.terrainSystem?.isActive ? this.terrainSystem.captureHeightSnapshot() : null;
-      const applySet = (list: typeof before, terrainSnap?: Float32Array | null) => {
+      const applySet = (list: typeof before, terrainSnap?: TerrainSnap | null) => {
         if (terrainSnap && this.terrainSystem?.isActive) {
           this.terrainSystem.restoreHeightSnapshot(terrainSnap);
         }
@@ -3767,7 +3771,7 @@ class ArchvizStudioProApp {
 
       let lastPos: Vector3 | null = null;
       let startSnap: ReturnType<typeof captureAffectedTransforms> = [];
-      let startTerrainSnap: Float32Array | null = null;
+      let startTerrainSnap: TerrainSnap | null = null;
       posG.onDragStartObservable.add(() => {
         const n = this.selectedNode as TransformNode | AbstractMesh | null;
         lastPos = n && 'position' in n ? n.position.clone() : null;

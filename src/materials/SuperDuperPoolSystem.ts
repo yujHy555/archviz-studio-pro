@@ -87,7 +87,7 @@ export class SuperDuperPoolSystem {
   private time = 0;
   private mirrorRefreshAcc = 0;
 
-  public onCarveTerrain?: (cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY: number) => void;
+  public onCarveTerrain?: (cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY: number, copingWidthM?: number) => void;
   public onParamsChanged?: (pool: PlacedSuperDuperPool) => void;
   public onDeletePool?: (pool: PlacedSuperDuperPool) => void;
 
@@ -171,6 +171,28 @@ export class SuperDuperPoolSystem {
       cur = cur.parent as TransformNode | null;
     }
     return null;
+  }
+
+  /**
+   * Returns true if world point (x, z) falls anywhere inside a pool's basin or coping footprint (+ optional margin).
+   * Used by the Real Grass Painter & Scatter tools so grass can NEVER be drawn on any pool surface!
+   */
+  public isPointInsideAnyPool(x: number, z: number, marginM = 0.10): boolean {
+    for (const pool of this.pools) {
+      const dx = x - pool.root.position.x;
+      const dz = z - pool.root.position.z;
+      const rotY = pool.root.rotation.y || 0;
+      const cos = Math.cos(-rotY);
+      const sin = Math.sin(-rotY);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const halfW = pool.params.widthM * 0.5 + pool.params.copingWidthM + marginM;
+      const halfL = pool.params.lengthM * 0.5 + pool.params.copingWidthM + marginM;
+      if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfL) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -802,8 +824,8 @@ export class SuperDuperPoolSystem {
     const D = p.depthM;
     const C = p.copingWidthM;
 
-    // 1. TRUE DOWNWARD EXCAVATION
-    this.onCarveTerrain?.(pool.root.position.x, pool.root.position.z, W + 0.16, L + 0.16, D + 0.25, pool.root.position.y);
+    // 1. CAD-EXACT FLUSH DOWNWARD EXCAVATION (outer terrain ring stays 100% flush under coping!)
+    this.onCarveTerrain?.(pool.root.position.x, pool.root.position.z, W, L, D + 0.25, pool.root.position.y, C);
     this.cutFlatGroundVoid(pool.root.position.x, pool.root.position.z, W + 0.06, L + 0.06, pool.root.position.y);
 
     const copingMat = this.getCopingMaterial(pool, p.copingMatId);
@@ -865,10 +887,11 @@ export class SuperDuperPoolSystem {
       return b;
     };
 
-    // 2. ARCHITECTURAL COPING SURROUND — Strictly ABOVE lawn, ZERO corner/wall overlap!
-    const copH = 0.055;
-    const copBottomY = 0.003;
-    const copY = copBottomY + copH * 0.5;
+    // 2. FLUSH ARCHITECTURAL COPING SURROUND — Sleek 2.6cm flush reveal above lawn + solid outer ground apron (ZERO gap!)
+    const copTopY = 0.026;
+    const copBottomY = -0.024;
+    const copH = copTopY - copBottomY;
+    const copY = (copTopY + copBottomY) * 0.5;
     const ov = 0.03;
     const copSpanZ = C + ov;
     const copSpanX = C + ov;
@@ -880,6 +903,17 @@ export class SuperDuperPoolSystem {
     addBox(`${pool.id}_CopS`, W + C * 2, copH, copSpanZ, 0, copY, -copCenterZ, copingMat, copTileM);
     addBox(`${pool.id}_CopW`, copSpanX, copH, L - ov * 2 - 0.004, -copCenterX, copY, 0, copingMat, copTileM);
     addBox(`${pool.id}_CopE`, copSpanX, copH, L - ov * 2 - 0.004, copCenterX, copY, 0, copingMat, copTileM);
+
+    // Outer perimeter retaining skirt (strictly outside the basin walls, embedded 24cm into ground so ZERO gap can ever appear!)
+    const skirtT = Math.min(0.14, C * 0.45);
+    const skirtH = 0.24;
+    const skirtY = copBottomY - skirtH * 0.5 + 0.002;
+    const skirtOutZ = L * 0.5 + C - skirtT * 0.5;
+    const skirtOutX = W * 0.5 + C - skirtT * 0.5;
+    addBox(`${pool.id}_CopSkirtN`, W + C * 2, skirtH, skirtT, 0, skirtY, skirtOutZ, copingMat, copTileM);
+    addBox(`${pool.id}_CopSkirtS`, W + C * 2, skirtH, skirtT, 0, skirtY, -skirtOutZ, copingMat, copTileM);
+    addBox(`${pool.id}_CopSkirtW`, skirtT, skirtH, L + (C - skirtT) * 2 - 0.004, -skirtOutX, skirtY, 0, copingMat, copTileM);
+    addBox(`${pool.id}_CopSkirtE`, skirtT, skirtH, L + (C - skirtT) * 2 - 0.004, skirtOutX, skirtY, 0, copingMat, copTileM);
 
     // 3. RECESSED STRUCTURAL BASIN WALLS
     const wallT = 0.14;

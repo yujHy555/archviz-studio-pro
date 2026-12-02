@@ -187,15 +187,32 @@ export class MapNgTerrainSystem {
     this.brushRing = ring;
   }
 
-  public captureHeightSnapshot(): Float32Array {
-    return new Float32Array(this.heights);
+  public captureHeightSnapshot(): { heights: Float32Array; positions: Float32Array; uvs: Float32Array | null } {
+    const curUvs = this.terrainMesh?.getVerticesData(VertexBuffer.UVKind);
+    return {
+      heights: new Float32Array(this.heights),
+      positions: new Float32Array(this.positions),
+      uvs: curUvs ? new Float32Array(curUvs) : null,
+    };
   }
 
-  public restoreHeightSnapshot(snap: Float32Array): void {
-    if (!this.isActive || !this.terrainMesh || snap.length !== this.heights.length) return;
-    this.heights.set(snap);
-    for (let i = 0; i < this.heights.length; i++) {
-      this.positions[i * 3 + 1] = this.heights[i];
+  public restoreHeightSnapshot(snap: Float32Array | { heights: Float32Array; positions: Float32Array; uvs: Float32Array | null }): void {
+    if (!this.isActive || !this.terrainMesh) return;
+    if (snap instanceof Float32Array) {
+      if (snap.length !== this.heights.length) return;
+      this.heights.set(snap);
+      for (let i = 0; i < this.heights.length; i++) {
+        this.positions[i * 3 + 1] = this.heights[i];
+      }
+    } else {
+      if (snap.heights.length !== this.heights.length) return;
+      this.heights.set(snap.heights);
+      if (snap.positions.length === this.positions.length) {
+        this.positions.set(snap.positions);
+      }
+      if (snap.uvs) {
+        this.terrainMesh.updateVerticesData(VertexBuffer.UVKind, new Float32Array(snap.uvs));
+      }
     }
     this.recomputeNormalsRegion(0, this.res, 0, this.res);
     this.terrainMesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
@@ -205,38 +222,99 @@ export class MapNgTerrainSystem {
   }
 
   /**
-   * CubeGrid-style Terrain Excavation: cleanly depresses terrain vertices downwards inside a rectangular
-   * footprint (e.g., for Super Duper Parametric Swimming Pools!) so the basin sits recessed inside the ground!
+   * CAD-Exact Flush Terrain Excavation:
+   * Snaps the terrain grid perimeter ring horizontally UNDER the pool's coping slab so:
+   *  - Outside the coping: ground stays 100% dead-flat flush at surfaceY (ZERO gap or dip!)
+   *  - Under the coping: terrain drops straight down from surfaceY to surfaceY - depthM
+   *  - Inside the basin: every terrain triangle sits strictly below the basin floor (ZERO grass inside pool!)
    */
-  public carveRectPit(cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY = 0): void {
+  public carveRectPit(cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY = 0, copingWidthM = 0.42): void {
     if (!this.isActive || !this.terrainMesh) return;
     const gridW = this.res + 1;
-    // Expand carve half-extents by +0.36m (staying hidden under the 0.42m limestone coping!) so the 0.59m terrain
-    // grid slope NEVER angles through the pool walls or water surface!
-    const hw = widthM * 0.5 + 0.36;
-    const hl = lengthM * 0.5 + 0.36;
+    const cellX = this.widthM / this.res;
+    const cellZ = this.depthM / this.res;
+
+    // Inner pit walls sit tucked 4cm inside the structural basin wall (wallT = 14cm)
+    const pitMinX = cx - widthM * 0.5 - 0.04;
+    const pitMaxX = cx + widthM * 0.5 + 0.04;
+    const pitMinZ = cz - lengthM * 0.5 - 0.04;
+    const pitMaxZ = cz + lengthM * 0.5 + 0.04;
+
+    // Outer lip sits tucked 5cm INSIDE the outer edge of the coping so the ground outside is 100% flush!
+    const copTuck = Math.max(0.20, copingWidthM - 0.05);
+    const copMinX = cx - widthM * 0.5 - copTuck;
+    const copMaxX = cx + widthM * 0.5 + copTuck;
+    const copMinZ = cz - lengthM * 0.5 - copTuck;
+    const copMaxZ = cz + lengthM * 0.5 + copTuck;
+
+    // Exact grid indices straddling the pit boundaries
+    const iLeft = Math.max(1, Math.min(this.res - 3, Math.floor((pitMinX / this.widthM + 0.5) * this.res)));
+    const iRight = Math.max(iLeft + 3, Math.min(this.res - 1, Math.ceil((pitMaxX / this.widthM + 0.5) * this.res)));
+    const jBottom = Math.max(1, Math.min(this.res - 3, Math.floor((pitMinZ / this.depthM + 0.5) * this.res)));
+    const jTop = Math.max(jBottom + 3, Math.min(this.res - 1, Math.ceil((pitMaxZ / this.depthM + 0.5) * this.res)));
+
     const targetY = surfaceY - depthM;
+    const uvsData = this.terrainMesh.getVerticesData(VertexBuffer.UVKind);
+    const uvs = uvsData ? new Float32Array(uvsData) : null;
     let changed = false;
 
-    for (let j = 0; j < gridW; j++) {
-      const z = (j / this.res - 0.5) * this.depthM;
-      if (z < cz - hl - 0.8 || z > cz + hl + 0.8) continue;
-      for (let i = 0; i < gridW; i++) {
-        const x = (i / this.res - 0.5) * this.widthM;
-        if (x < cx - hw - 0.8 || x > cx + hw + 0.8) continue;
+    const setVert = (i: number, j: number, x: number, y: number, z: number) => {
+      const idx = j * gridW + i;
+      this.positions[idx * 3] = x;
+      this.positions[idx * 3 + 1] = y;
+      this.positions[idx * 3 + 2] = z;
+      this.heights[idx] = y;
+      if (uvs) {
+        uvs[idx * 2] = x / this.widthM + 0.5;
+        uvs[idx * 2 + 1] = z / this.depthM + 0.5;
+      }
+      changed = true;
+    };
+
+    for (let j = jBottom; j <= jTop; j++) {
+      const baseZ = (j / this.res - 0.5) * this.depthM;
+      for (let i = iLeft; i <= iRight; i++) {
+        const baseX = (i / this.res - 0.5) * this.widthM;
         const idx = j * gridW + i;
-        if (x >= cx - hw && x <= cx + hw && z >= cz - hl && z <= cz + hl) {
-          this.heights[idx] = Math.min(this.heights[idx], targetY);
-          this.positions[idx * 3 + 1] = this.heights[idx];
-          changed = true;
+        let x = this.positions[idx * 3];
+        let y = this.heights[idx];
+        let z = this.positions[idx * 3 + 2];
+
+        const onOuterRing = i === iLeft || i === iRight || j === jBottom || j === jTop;
+        if (onOuterRing) {
+          // Outer lip stays 100% flush at ground surfaceY, snapped horizontally under the coping overhang!
+          if (i === iLeft) x = Math.max(baseX, Math.min(copMinX, pitMinX - 0.06));
+          else if (i === iRight) x = Math.min(baseX, Math.max(copMaxX, pitMaxX + 0.06));
+          if (j === jBottom) z = Math.max(baseZ, Math.min(copMinZ, pitMinZ - 0.06));
+          else if (j === jTop) z = Math.min(baseZ, Math.max(copMaxZ, pitMaxZ + 0.06));
+          // Prevent any vertex from crossing its uncarved neighbor
+          if (i === iLeft) x = Math.min(x, pitMinX - 0.06);
+          if (i === iRight) x = Math.max(x, pitMaxX + 0.06);
+          if (j === jBottom) z = Math.min(z, pitMinZ - 0.06);
+          if (j === jTop) z = Math.max(z, pitMaxZ + 0.06);
+          y = surfaceY;
+          setVert(i, j, x, y, z);
+        } else {
+          // Inside pit: drop strictly to targetY and snap the inner wall ring cleanly to pitMin/pitMax!
+          if (i === iLeft + 1) x = pitMinX;
+          else if (i === iRight - 1) x = pitMaxX;
+          else x = Math.max(pitMinX + cellX * 0.05, Math.min(pitMaxX - cellX * 0.05, baseX));
+
+          if (j === jBottom + 1) z = pitMinZ;
+          else if (j === jTop - 1) z = pitMaxZ;
+          else z = Math.max(pitMinZ + cellZ * 0.05, Math.min(pitMaxZ - cellZ * 0.05, baseZ));
+
+          y = Math.min(y, targetY);
+          setVert(i, j, x, y, z);
         }
       }
     }
+
     if (changed) {
-      // Use our analytic upward (+Y) normal solver instead of VertexData.ComputeNormals (winding is CW and would invert normals upside-down!)
       this.recomputeNormalsRegion(0, this.res, 0, this.res);
       this.terrainMesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
       this.terrainMesh.updateVerticesData(VertexBuffer.NormalKind, this.normals);
+      if (uvs) this.terrainMesh.updateVerticesData(VertexBuffer.UVKind, uvs);
       this.terrainMesh.refreshBoundingInfo();
       this.onTerrainChanged?.();
     }
