@@ -3,9 +3,10 @@ import {
   TransformNode,
   Mesh,
   MeshBuilder,
-  ShaderMaterial,
   PBRMaterial,
   StandardMaterial,
+  DynamicTexture,
+  Texture,
   Color3,
   Vector3,
   AbstractMesh,
@@ -31,7 +32,9 @@ export interface PlacedSuperDuperPool {
   params: SuperDuperPoolParams;
   meshes: AbstractMesh[];
   waterMesh: Mesh | null;
-  waterMat: ShaderMaterial | null;
+  waterMat: PBRMaterial | null;
+  waterNormTex: DynamicTexture | null;
+  waterDiffTex: DynamicTexture | null;
   ledLight: PointLight | null;
   groundY: number;
 }
@@ -46,6 +49,8 @@ export class SuperDuperPoolSystem {
   private scene: Scene;
   private matMgr: AssetMaterialManager;
   public pools: PlacedSuperDuperPool[] = [];
+  private groundVoidSlabs: Mesh[] = [];
+  private hiddenOriginalLawn: AbstractMesh | null = null;
   private pieEl: HTMLDivElement | null = null;
   private piePos = { x: 0, y: 0, initialized: false };
   private time = 0;
@@ -82,6 +87,8 @@ export class SuperDuperPoolSystem {
       meshes: [],
       waterMesh: null,
       waterMat: null,
+      waterNormTex: null,
+      waterDiffTex: null,
       ledLight: null,
       groundY: pos.y,
     };
@@ -103,12 +110,126 @@ export class SuperDuperPoolSystem {
     return null;
   }
 
+  /**
+   * Physically cuts a true rectangular hole through the flat estate lawn (`Site_AAA_Estate_Lawn`)
+   * around the pool footprint (replacing it with 4 exact watertight grass strips N/S/E/W)
+   * so the swimming pool genuinely pushes DOWNWARDS into the ground with zero clipping!
+   */
+  private cutFlatGroundVoid(cx: number, cz: number, holeW: number, holeL: number, groundY: number): void {
+    // Restore previous strips first
+    for (const s of this.groundVoidSlabs) s.dispose();
+    this.groundVoidSlabs = [];
+
+    const orig = this.hiddenOriginalLawn || this.scene.getMeshByName('Site_AAA_Estate_Lawn');
+    if (!orig || orig.isDisposed()) return;
+    this.hiddenOriginalLawn = orig;
+    orig.computeWorldMatrix(true);
+    const bb = orig.getBoundingInfo().boundingBox;
+    const gMinX = bb.minimumWorld.x;
+    const gMaxX = bb.maximumWorld.x;
+    const gMinZ = bb.minimumWorld.z;
+    const gMaxZ = bb.maximumWorld.z;
+    const gY = Math.max(bb.maximumWorld.y, groundY);
+    const mat = orig.material;
+
+    const hMinX = Math.max(gMinX + 0.5, cx - holeW * 0.5);
+    const hMaxX = Math.min(gMaxX - 0.5, cx + holeW * 0.5);
+    const hMinZ = Math.max(gMinZ + 0.5, cz - holeL * 0.5);
+    const hMaxZ = Math.min(gMaxZ - 0.5, cz + holeL * 0.5);
+    if (hMaxX <= hMinX || hMaxZ <= hMinZ) return;
+
+    orig.isVisible = false;
+    orig.isPickable = false;
+
+    const makeStrip = (name: string, x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      if (w < 0.05 || d < 0.05) return;
+      const g = MeshBuilder.CreateGround(name, { width: w, height: d, subdivisions: 2 }, this.scene);
+      g.position.set((x0 + x1) * 0.5, gY, (z0 + z1) * 0.5);
+      // Match exact 4.2m/tile world-space UVs so the 4 strips are 100% invisible seams!
+      const uvs = g.getVerticesData('uv');
+      const pos = g.getVerticesData('position');
+      if (uvs && pos) {
+        for (let i = 0; i < pos.length / 3; i++) {
+          const wx = pos[i * 3] + g.position.x;
+          const wz = pos[i * 3 + 2] + g.position.z;
+          uvs[i * 2] = wx / 4.2;
+          uvs[i * 2 + 1] = wz / 4.2;
+        }
+        g.setVerticesData('uv', uvs);
+      }
+      g.material = mat;
+      g.receiveShadows = true;
+      g.isPickable = true;
+      g.freezeWorldMatrix();
+      this.groundVoidSlabs.push(g);
+    };
+
+    // 4 exact abutting strips surrounding the open rectangular excavation pit!
+    makeStrip('PoolCut_Lawn_N', gMinX, gMaxX, hMaxZ, gMaxZ);
+    makeStrip('PoolCut_Lawn_S', gMinX, gMaxX, gMinZ, hMinZ);
+    makeStrip('PoolCut_Lawn_W', gMinX, hMinX, hMinZ, hMaxZ);
+    makeStrip('PoolCut_Lawn_E', hMaxX, gMaxX, hMinZ, hMaxZ);
+  }
+
+  private createAnimatedWaterTextures(): { diff: DynamicTexture; norm: DynamicTexture } {
+    const S = 256;
+    const diff = new DynamicTexture(`SDPoolWaterDiff_${Date.now()}`, { width: S, height: S }, this.scene, true);
+    const dctx = diff.getContext() as unknown as CanvasRenderingContext2D;
+    dctx.fillStyle = '#0f8ca8';
+    dctx.fillRect(0, 0, S, S);
+    // Shimmering sunlit caustic web
+    dctx.strokeStyle = 'rgba(175, 248, 255, 0.45)';
+    dctx.lineWidth = 2.4;
+    for (let i = 0; i < 22; i++) {
+      const x = (i * 73) % S;
+      const y = (i * 113) % S;
+      dctx.beginPath();
+      dctx.ellipse(x, y, 22 + (i % 4) * 8, 12 + ((i + 1) % 3) * 7, i * 0.5, 0, Math.PI * 2);
+      dctx.stroke();
+    }
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    diff.uScale = 2.6;
+    diff.vScale = 4.2;
+    diff.update(true);
+
+    const norm = new DynamicTexture(`SDPoolWaterNorm_${Date.now()}`, { width: S, height: S }, this.scene, true);
+    const nctx = norm.getContext() as unknown as CanvasRenderingContext2D;
+    const img = nctx.createImageData(S, S);
+    const tau = Math.PI * 2;
+    for (let y = 0; y < S; y++) {
+      const v = (y / S) * tau;
+      for (let x = 0; x < S; x++) {
+        const u = (x / S) * tau;
+        const dx = Math.cos(u * 3 + Math.sin(v * 2)) * 0.5 + Math.cos(u * 6 - v * 4) * 0.35;
+        const dy = Math.sin(v * 3 + Math.cos(u * 2)) * 0.5 + Math.sin(v * 6 + u * 4) * 0.35;
+        const idx = (y * S + x) * 4;
+        img.data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 38)));
+        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 38)));
+        img.data[idx + 2] = 255;
+        img.data[idx + 3] = 255;
+      }
+    }
+    nctx.putImageData(img, 0, 0);
+    norm.wrapU = Texture.WRAP_ADDRESSMODE;
+    norm.wrapV = Texture.WRAP_ADDRESSMODE;
+    norm.uScale = 3.2;
+    norm.vScale = 5.0;
+    norm.level = 0.42;
+    norm.update(true);
+    return { diff, norm };
+  }
+
   public rebuildPoolGeometry(pool: PlacedSuperDuperPool): void {
     // Clean previous geometry
     for (const m of pool.meshes) m.dispose();
     pool.meshes = [];
     pool.waterMesh = null;
     if (pool.waterMat) { pool.waterMat.dispose(); pool.waterMat = null; }
+    if (pool.waterNormTex) { pool.waterNormTex.dispose(); pool.waterNormTex = null; }
+    if (pool.waterDiffTex) { pool.waterDiffTex.dispose(); pool.waterDiffTex = null; }
     if (pool.ledLight) { pool.ledLight.dispose(); pool.ledLight = null; }
 
     const p = pool.params;
@@ -117,14 +238,14 @@ export class SuperDuperPoolSystem {
     const D = p.depthM;
     const C = p.copingWidthM;
 
-    // 1. CubeGrid-style Terrain Excavation: depress terrain downwards inside pool footprint so ZERO grass pokes through!
+    // 1. TRUE DOWNWARD EXCAVATION: carve sculpted terrain AND cut a real rectangular void in flat estate lawn!
     this.onCarveTerrain?.(pool.root.position.x, pool.root.position.z, W + 0.2, L + 0.2, D + 0.25, pool.root.position.y);
+    this.cutFlatGroundVoid(pool.root.position.x, pool.root.position.z, W + 0.08, L + 0.08, pool.root.position.y);
 
     const copingMat = this.matMgr.getMaterial(p.copingMatId);
     const basinMat = this.buildBasinMaterial(p.basinStyle);
     const meta = { isSuperDuperPool: true, poolId: pool.id, label: `Super Duper Pool (${W.toFixed(1)}m × ${L.toFixed(1)}m)` };
 
-    // 2. Flush Perimeter Travertine/Stone Coping Surround (sits +3.5cm above ground going downwards!)
     const addBox = (name: string, w: number, h: number, d: number, x: number, y: number, z: number, mat: PBRMaterial | StandardMaterial) => {
       const b = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, this.scene);
       b.position.set(x, y, z);
@@ -136,44 +257,50 @@ export class SuperDuperPoolSystem {
       return b;
     };
 
-    const copH = 0.16;
-    const copY = 0.08 - copH * 0.5;
+    // 2. Flush Ground-Level Coping Surround (+3.5cm architectural lip framing the downward excavation!)
+    const copH = 0.14;
+    const copY = 0.035 - copH * 0.5;
     addBox(`${pool.id}_CopN`, W + C * 2, copH, C, 0, copY, L * 0.5 + C * 0.5, copingMat);
     addBox(`${pool.id}_CopS`, W + C * 2, copH, C, 0, copY, -L * 0.5 - C * 0.5, copingMat);
     addBox(`${pool.id}_CopW`, C, copH, L, -W * 0.5 - C * 0.5, copY, 0, copingMat);
     addBox(`${pool.id}_CopE`, C, copH, L, W * 0.5 + C * 0.5, copY, 0, copingMat);
 
-    // 3. Recessed Underwater Mosaic Basin going DOWNWARDS (-D below ground level!) + Visible Mosaic Floor Deck!
-    const wallT = 0.12;
-    addBox(`${pool.id}_FloorDeep`, W + wallT * 2, 0.14, L + wallT * 2, 0, -D, 0, basinMat);
-    // Crisp mosaic liner right beneath water (+0.02m) so even on un-carved flat planes the pool NEVER clips green grass!
-    addBox(`${pool.id}_FloorLiner`, W - 0.02, 0.02, L - 0.02, 0, 0.022, 0, basinMat);
-    addBox(`${pool.id}_WallN`, W + wallT * 2, D + 0.08, wallT, 0, -D * 0.5 + 0.04, L * 0.5 + wallT * 0.5, basinMat);
-    addBox(`${pool.id}_WallS`, W + wallT * 2, D + 0.08, wallT, 0, -D * 0.5 + 0.04, -L * 0.5 - wallT * 0.5, basinMat);
-    addBox(`${pool.id}_WallW`, wallT, D + 0.08, L, -W * 0.5 - wallT * 0.5, -D * 0.5 + 0.04, 0, basinMat);
-    addBox(`${pool.id}_WallE`, wallT, D + 0.08, L, W * 0.5 + wallT * 0.5, -D * 0.5 + 0.04, 0, basinMat);
+    // 3. True Recessed Underwater Basin going DOWNWARDS (-D below ground!) with Shallow Sun-Shelf & Entry Steps!
+    const wallT = 0.14;
+    addBox(`${pool.id}_FloorDeep`, W + wallT * 2, 0.16, L + wallT * 2, 0, -D, 0, basinMat);
+    addBox(`${pool.id}_WallN`, W + wallT * 2, D + 0.04, wallT, 0, -D * 0.5, L * 0.5 + wallT * 0.5, basinMat);
+    addBox(`${pool.id}_WallS`, W + wallT * 2, D + 0.04, wallT, 0, -D * 0.5, -L * 0.5 - wallT * 0.5, basinMat);
+    addBox(`${pool.id}_WallW`, wallT, D + 0.04, L, -W * 0.5 - wallT * 0.5, -D * 0.5, 0, basinMat);
+    addBox(`${pool.id}_WallE`, wallT, D + 0.04, L, W * 0.5 + wallT * 0.5, -D * 0.5, 0, basinMat);
 
-    // 4. Animated Next-Gen Beer-Lambert + Voronoi Caustics Water Surface (flush inside the coping lip at +0.065m!)
-    const waterMat = new ShaderMaterial(
-      `${pool.id}_WaterShader`,
-      this.scene,
-      { vertex: 'archvizPoolWater', fragment: 'archvizPoolWater' },
-      {
-        attributes: ['position', 'uv'],
-        uniforms: ['world', 'worldViewProjection', 'uTime', 'uCamPos', 'uSunDir', 'uSunColor', 'uNightFactor'],
-        needAlphaBlending: true,
-      }
-    );
+    // Recessed underwater Baja sun-shelf & entry steps visible crystal-clear through the water!
+    const shelfD = Math.min(1.6, L * 0.22);
+    const shelfH = Math.max(0.25, D - 0.35);
+    addBox(`${pool.id}_SunShelf`, W - 0.04, shelfH, shelfD, 0, -D + shelfH * 0.5, L * 0.5 - shelfD * 0.5, basinMat);
+    const s1H = Math.max(0.2, D - 0.72);
+    const s2H = Math.max(0.15, D - 1.08);
+    addBox(`${pool.id}_Step1`, W * 0.48, s1H, 0.38, 0, -D + s1H * 0.5, L * 0.5 - shelfD - 0.19, basinMat);
+    addBox(`${pool.id}_Step2`, W * 0.48, s2H, 0.38, 0, -D + s2H * 0.5, L * 0.5 - shelfD - 0.57, basinMat);
+
+    // 4. WebGPU + WebGL2 Native Crystal-Clear Animated Reflective Turquoise Water PBR Surface (recessed at -0.06m!)
+    const { diff, norm } = this.createAnimatedWaterTextures();
+    const waterMat = new PBRMaterial(`${pool.id}_WaterPBR`, this.scene);
+    waterMat.albedoTexture = diff;
+    waterMat.albedoColor = Color3.FromHexString('#14b8d4');
+    waterMat.bumpTexture = norm;
+    waterMat.metallic = 0.02;
+    waterMat.roughness = 0.05;
+    waterMat.indexOfRefraction = 1.333;
+    waterMat.alpha = 0.62;
+    waterMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    waterMat.clearCoat.isEnabled = true;
+    waterMat.clearCoat.intensity = 1.0;
+    waterMat.clearCoat.roughness = 0.03;
+    waterMat.environmentIntensity = 1.45;
     waterMat.backFaceCulling = false;
-    waterMat.disableDepthWrite = true;
-    waterMat.setFloat('uTime', 0);
-    waterMat.setVector3('uCamPos', this.scene.activeCamera?.globalPosition || new Vector3(0, 6, 12));
-    waterMat.setVector3('uSunDir', new Vector3(0.45, 0.72, 0.45).normalize());
-    waterMat.setColor3('uSunColor', new Color3(1.0, 0.96, 0.9));
-    waterMat.setFloat('uNightFactor', p.nightLedsOn ? 0.18 : 0.0);
 
-    const water = MeshBuilder.CreateGround(`${pool.id}_Water`, { width: W - 0.02, height: L - 0.02, subdivisions: 24 }, this.scene);
-    water.position.set(0, 0.065, 0);
+    const water = MeshBuilder.CreateGround(`${pool.id}_Water`, { width: W - 0.02, height: L - 0.02, subdivisions: 4 }, this.scene);
+    water.position.set(0, -0.06, 0);
     water.material = waterMat;
     water.parent = pool.root;
     water.alphaIndex = 12;
@@ -181,6 +308,8 @@ export class SuperDuperPoolSystem {
     pool.meshes.push(water);
     pool.waterMesh = water;
     pool.waterMat = waterMat;
+    pool.waterNormTex = norm;
+    pool.waterDiffTex = diff;
 
     // 5. Optional Underwater Night Aqua LED Glow
     if (p.nightLedsOn) {
@@ -206,18 +335,25 @@ export class SuperDuperPoolSystem {
     return mat;
   }
 
-  public update(dt: number, sunDir: Vector3, sunColor: Color3, timeHour: number): void {
+  public update(dt: number, _sunDir: Vector3, _sunColor: Color3, timeHour: number): void {
     if (this.pools.length === 0) return;
     this.time += Math.min(0.05, Math.max(0.001, dt));
-    const camPos = this.scene.activeCamera?.globalPosition || new Vector3(0, 6, 12);
     const isNight = timeHour >= 18.2 || timeHour <= 6.2 ? 1.0 : 0.0;
     for (const pool of this.pools) {
-      if (!pool.waterMat) continue;
-      pool.waterMat.setFloat('uTime', this.time * pool.params.rippleSpeed);
-      pool.waterMat.setVector3('uCamPos', camPos);
-      pool.waterMat.setVector3('uSunDir', sunDir);
-      pool.waterMat.setColor3('uSunColor', sunColor);
-      pool.waterMat.setFloat('uNightFactor', pool.params.nightLedsOn ? Math.max(isNight, 0.12) : isNight * 0.6);
+      if (pool.waterNormTex) {
+        pool.waterNormTex.uOffset = (this.time * 0.045 * pool.params.rippleSpeed) % 1;
+        pool.waterNormTex.vOffset = (this.time * 0.032 * pool.params.rippleSpeed) % 1;
+      }
+      if (pool.waterDiffTex) {
+        pool.waterDiffTex.uOffset = (-this.time * 0.022 * pool.params.rippleSpeed) % 1;
+        pool.waterDiffTex.vOffset = (this.time * 0.018 * pool.params.rippleSpeed) % 1;
+      }
+      if (pool.waterMat) {
+        pool.waterMat.emissiveColor =
+          pool.params.nightLedsOn && isNight > 0.2
+            ? Color3.FromHexString('#0d586e')
+            : Color3.Black();
+      }
       if (pool.ledLight) {
         pool.ledLight.setEnabled(pool.params.nightLedsOn && isNight > 0.2);
       }
@@ -391,9 +527,18 @@ export class SuperDuperPoolSystem {
 
   public clearAll(): void {
     this.closePie();
+    for (const s of this.groundVoidSlabs) s.dispose();
+    this.groundVoidSlabs = [];
+    if (this.hiddenOriginalLawn && !this.hiddenOriginalLawn.isDisposed()) {
+      this.hiddenOriginalLawn.isVisible = true;
+      this.hiddenOriginalLawn.isPickable = true;
+    }
+    this.hiddenOriginalLawn = null;
     for (const pool of this.pools) {
       for (const m of pool.meshes) m.dispose();
       if (pool.waterMat) pool.waterMat.dispose();
+      if (pool.waterNormTex) pool.waterNormTex.dispose();
+      if (pool.waterDiffTex) pool.waterDiffTex.dispose();
       if (pool.ledLight) pool.ledLight.dispose();
       pool.root.dispose();
     }

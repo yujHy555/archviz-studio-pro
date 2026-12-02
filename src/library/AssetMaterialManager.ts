@@ -982,6 +982,11 @@ export class AssetMaterialManager {
         mat.roughness = 0.92;
         mat.metallicF0Factor = 0.05;
         mat.environmentIntensity = 0.56;
+      } else if (spec.id === 'pool_mosaic_teal') {
+        mat.albedoColor = Color3.FromHexString('#1aa0bd');
+        mat.metallic = 0.05;
+        mat.roughness = 0.24;
+        mat.environmentIntensity = 0.9;
       } else if (spec.id === 'oak_floor') {
         mat.clearCoat.isEnabled = true;
         mat.clearCoat.intensity = 0.14;

@@ -34,13 +34,42 @@ export class HorizonBackdropSystem {
   }
 
   private createInfiniteGroundSkirt(): void {
-    // Radius = 1200m (extends far past the 750m-radius horizon backdrop cylinder so ZERO gap ever appears!)
-    const disc = MeshBuilder.CreateDisc(
-      'Horizon_Infinite_Ground_Skirt',
-      { radius: 1200, tessellation: 72 },
-      this.scene
-    );
-    disc.rotation.x = Math.PI * 0.5;
+    // Hollow annular ring (innerRadius = 104m, outerRadius = 1200m) so the center 208m estate lawn can have
+    // TRUE downward excavations (Super Duper Pools & sculpted valleys) without the outer skirt blocking them!
+    const innerR = 104;
+    const outerR = 1200;
+    const segs = 96;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Inner vertex
+      positions.push(ca * innerR, 0, sa * innerR);
+      normals.push(0, 1, 0);
+      uvs.push((ca * innerR) / 2400 + 0.5, (sa * innerR) / 2400 + 0.5);
+      // Outer vertex
+      positions.push(ca * outerR, 0, sa * outerR);
+      normals.push(0, 1, 0);
+      uvs.push((ca * outerR) / 2400 + 0.5, (sa * outerR) / 2400 + 0.5);
+    }
+    for (let i = 0; i < segs; i++) {
+      const i0 = i * 2;
+      const o0 = i0 + 1;
+      const i1 = i0 + 2;
+      const o1 = i0 + 3;
+      indices.push(i0, i1, o1, i0, o1, o0);
+    }
+    const disc = new Mesh('Horizon_Infinite_Ground_Skirt', this.scene);
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.uvs = uvs;
+    vd.indices = indices;
+    vd.applyToMesh(disc, false);
     disc.position.y = -0.208;
     const mat = new PBRMaterial('HorizonInfiniteGroundMat', this.scene);
     mat.albedoColor = Color3.FromHexString('#587842');
@@ -49,6 +78,7 @@ export class HorizonBackdropSystem {
     mat.environmentIntensity = 0.85;
     mat.specularIntensity = 0.1;
     mat.fogEnabled = true;
+    mat.backFaceCulling = false;
     disc.material = mat;
     disc.isPickable = false;
     // Only the center estate plot receives sharp directional shadows — prevents shadow-frustum border streaks across the 1200m skirt!
