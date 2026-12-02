@@ -101,6 +101,7 @@ export class MapNgTerrainSystem {
   private readonly texSize = 2048;
   private readonly tileSize = 256;
   private splatWeights: Float32Array = new Float32Array(2048 * 2048);
+  private crispBaseMat: PBRMaterial | null = null;
   private outerCollarMeshes: Mesh[] = [];
   private outerCollarMat: PBRMaterial | null = null;
   private strokeStartHeights: Float32Array | null = null;
@@ -226,6 +227,7 @@ export class MapNgTerrainSystem {
     for (const c of this.outerCollarMeshes) c.dispose();
     this.outerCollarMeshes = [];
     if (this.outerCollarMat) { this.outerCollarMat.dispose(); this.outerCollarMat = null; }
+    if (this.crispBaseMat) { this.crispBaseMat.dispose(); this.crispBaseMat = null; }
     if (this.albedoTex) { this.albedoTex.dispose(); this.albedoTex = null; }
     if (this.bumpTex) { this.bumpTex.dispose(); this.bumpTex = null; }
     if (this.terrainMat) { this.terrainMat.dispose(); this.terrainMat = null; }
@@ -234,9 +236,56 @@ export class MapNgTerrainSystem {
     if (this.brushRing) this.brushRing.isVisible = false;
   }
 
+  public getOuterCollarMeshes(): Mesh[] {
+    return this.outerCollarMeshes;
+  }
+
+  public applyMaterialToOuterCollar(mat: PBRMaterial): void {
+    for (const c of this.outerCollarMeshes) {
+      if (!c.isDisposed()) c.material = mat;
+    }
+  }
+
+  /**
+   * Builds a razor-sharp 2K tiled PBR material for the inner sculptable plot (488px/m vs 27px/m!)
+   * aligned mathematically to exact 4.2m/tile world-space UVs so Plane 1, Plane 2 & Plane 3 blend seamlessly!
+   */
+  private buildCrispWorldPbrMat(name: string, uvTileScaleX: number, uvTileScaleY: number, uOff = 0, vOff = 0): PBRMaterial {
+    const m = new PBRMaterial(name, this.scene);
+    const diff = new Texture('/assets/textures/garden_lawn_pbr/diffuse.jpg', this.scene);
+    diff.wrapU = Texture.WRAP_ADDRESSMODE;
+    diff.wrapV = Texture.WRAP_ADDRESSMODE;
+    diff.uScale = uvTileScaleX;
+    diff.vScale = uvTileScaleY;
+    diff.uOffset = uOff;
+    diff.vOffset = vOff;
+    diff.anisotropicFilteringLevel = 16;
+
+    const norm = new Texture('/assets/textures/garden_lawn_pbr/normal.jpg', this.scene);
+    norm.wrapU = Texture.WRAP_ADDRESSMODE;
+    norm.wrapV = Texture.WRAP_ADDRESSMODE;
+    norm.uScale = uvTileScaleX;
+    norm.vScale = uvTileScaleY;
+    norm.uOffset = uOff;
+    norm.vOffset = vOff;
+    norm.level = 0.65;
+    norm.anisotropicFilteringLevel = 8;
+
+    m.albedoTexture = diff;
+    m.bumpTexture = norm;
+    m.albedoColor = Color3.White();
+    m.roughness = 0.90;
+    m.metallic = 0.0;
+    m.environmentIntensity = 0.85;
+    m.directIntensity = 1.1;
+    m.specularIntensity = 0.12;
+    m.backFaceCulling = false;
+    return m;
+  }
+
   /**
    * Builds 4 watertight outer grass collar strips from the sculpted terrain perimeter (±widthM/2, ±depthM/2)
-   * out to ±125m (overlapping the 104m hollow horizon ring!) so Sculpting Mode NEVER shows a circular moat/gap!
+   * out to ±125m (overlapping the 104m hollow horizon ring!) — selectable as Ground Plane 2!
    */
   private buildOuterSculptCollar(): void {
     for (const c of this.outerCollarMeshes) c.dispose();
@@ -248,26 +297,15 @@ export class MapNgTerrainSystem {
     const outer = Math.max(125, Math.max(hw, hd) + 60);
     if (outer <= hw + 0.5) return;
 
-    const origLawn = this.scene.getMeshByName('Site_AAA_Estate_Lawn');
-    let collarMat = origLawn?.material || null;
-    if (!collarMat) {
-      const m = new PBRMaterial('TerrainOuterCollarMat', this.scene);
-      const t = new Texture('/assets/textures/garden_lawn_pbr/diffuse.jpg', this.scene);
-      t.wrapU = Texture.WRAP_ADDRESSMODE;
-      t.wrapV = Texture.WRAP_ADDRESSMODE;
-      m.albedoTexture = t;
-      m.roughness = 0.92;
-      m.metallic = 0.0;
-      this.outerCollarMat = m;
-      collarMat = m;
-    }
+    this.outerCollarMat = this.buildCrispWorldPbrMat('TerrainOuterCollarMat', 1.0, 1.0, 0, 0);
+    const collarMat = this.outerCollarMat;
 
     const makeStrip = (name: string, x0: number, x1: number, z0: number, z1: number) => {
       const w = x1 - x0;
       const d = z1 - z0;
       if (w < 0.1 || d < 0.1) return;
       const g = MeshBuilder.CreateGround(name, { width: w, height: d, subdivisions: 2 }, this.scene);
-      g.position.set((x0 + x1) * 0.5, -0.02, (z0 + z1) * 0.5);
+      g.position.set((x0 + x1) * 0.5, -0.004, (z0 + z1) * 0.5);
       const uvs = g.getVerticesData('uv');
       const pos = g.getVerticesData('position');
       if (uvs && pos) {
@@ -279,15 +317,20 @@ export class MapNgTerrainSystem {
       }
       g.material = collarMat;
       g.receiveShadows = true;
-      g.isPickable = false;
+      g.isPickable = true;
+      g.metadata = {
+        archType: 'groundPlane',
+        groundZone: 'outer_collar',
+        label: 'Ground Plane 2 — Outer Estate Collar',
+      };
       g.freezeWorldMatrix();
       this.outerCollarMeshes.push(g);
     };
 
-    makeStrip('TerrainOuterCollar_N', -outer, outer, hd - 0.15, outer);
-    makeStrip('TerrainOuterCollar_S', -outer, outer, -outer, -hd + 0.15);
-    makeStrip('TerrainOuterCollar_W', -outer, -hw + 0.15, -hd + 0.15, hd - 0.15);
-    makeStrip('TerrainOuterCollar_E', hw - 0.15, outer, -hd + 0.15, hd - 0.15);
+    makeStrip('TerrainOuterCollar_N', -outer, outer, hd - 0.05, outer);
+    makeStrip('TerrainOuterCollar_S', -outer, outer, -outer, -hd + 0.05);
+    makeStrip('TerrainOuterCollar_W', -outer, -hw + 0.05, -hd + 0.05, hd - 0.05);
+    makeStrip('TerrainOuterCollar_E', hw - 0.05, outer, -hd + 0.05, hd - 0.05);
   }
 
   /**
@@ -421,13 +464,29 @@ export class MapNgTerrainSystem {
     mat.backFaceCulling = false;
     this.terrainMat = mat;
 
-    mesh.material = mat;
+    // Use ultra-crisp 2K world-space tiled PBR (488px/m!) by default when no satellite image is loaded,
+    // matching Ground Plane 2 & Ground Plane 3 seamlessly to the millimeter!
+    if (!this.satellitePixels) {
+      const uScale = this.widthM / 4.2;
+      const vScale = this.depthM / 4.2;
+      this.crispBaseMat = this.buildCrispWorldPbrMat(
+        'MapNG_CrispGrass_PBR',
+        uScale,
+        -vScale,
+        -0.5 * uScale,
+        0.5 * vScale
+      );
+      mesh.material = this.crispBaseMat;
+    } else {
+      mesh.material = mat;
+    }
     mesh.receiveShadows = true;
     mesh.checkCollisions = true;
     mesh.isPickable = true;
     mesh.metadata = {
-      archType: 'terrain',
-      label: hmData ? `MapNG Real-World Terrain (${this.widthM}m × ${this.depthM}m)` : `Sculptable Plot Terrain (${this.widthM}m × ${this.depthM}m)`,
+      archType: 'groundPlane',
+      groundZone: 'inner_sculpt',
+      label: hmData ? `Ground Plane 1 — MapNG Terrain (${this.widthM}m × ${this.depthM}m)` : `Ground Plane 1 — Inner Sculptable Plot (${this.widthM}m × ${this.depthM}m)`,
       bakeable: false,
     };
 
@@ -645,6 +704,9 @@ export class MapNgTerrainSystem {
 
   public paintAt(worldPos: Vector3): void {
     if (!this.isActive || !this.albedoTex) return;
+    if (this.terrainMesh && this.terrainMat && this.terrainMesh.material !== this.terrainMat) {
+      this.terrainMesh.material = this.terrainMat;
+    }
     const ux = worldPos.x / this.widthM + 0.5;
     const vz = worldPos.z / this.depthM + 0.5;
     if (ux < 0 || ux > 1 || vz < 0 || vz > 1) return;

@@ -70,10 +70,10 @@ export class AmbientBirdsSystem {
     flockingPreset: 'thermal_soar',
     animPreset: 'natural_cruise',
     birdCount: 15,
-    altitudeM: 28,
+    altitudeM: 18,
     flightSpeed: 1.0,
-    flockSpreadM: 64,
-    birdScale: 1.0,
+    flockSpreadM: 42,
+    birdScale: 1.2,
     wingSpeedMult: 1.0,
   };
 
@@ -164,14 +164,16 @@ export class AmbientBirdsSystem {
       const pivot = new TransformNode(`SDBirdPivot_${i}`, this.scene);
       pivot.parent = root;
       // Align glTF beak (-Z) to forward (+Z) so atan2(dx, dz) always flies head-first!
+      // Sketchfab_model already embeds 0.2087x scale (0.78m wingspan at 1.0), so 1.25x gives crisp visible birds!
       pivot.rotation.y = Math.PI;
-      const baseSc = 0.24 * this.params.birdScale * (0.86 + (i % 4) * 0.10);
+      const baseSc = 1.25 * this.params.birdScale * (0.86 + (i % 4) * 0.10);
       pivot.scaling.setAll(baseSc);
 
+      // Skinned glTF meshes MUST use doNotInstantiate: true so each cluster animates its own skeleton cleanly!
       const inst = container.instantiateModelsToScene(
         (name) => `sdBird_${i}_${name}`,
         false,
-        { doNotInstantiate: false }
+        { doNotInstantiate: true }
       );
       const meshes: AbstractMesh[] = [];
       for (const rn of inst.rootNodes) {
@@ -179,7 +181,7 @@ export class AmbientBirdsSystem {
         for (const cm of rn.getChildMeshes(false)) {
           cm.isPickable = false;
           cm.receiveShadows = false;
-          cm.alwaysSelectAsActiveMesh = false;
+          cm.alwaysSelectAsActiveMesh = true;
           meshes.push(cm);
         }
       }
@@ -239,7 +241,7 @@ export class AmbientBirdsSystem {
   public setBirdScale(scale: number): void {
     this.params.birdScale = Math.max(0.4, Math.min(2.5, scale));
     for (const cl of this.clusters) {
-      cl.pivot.scaling.setAll(0.24 * this.params.birdScale * cl.scaleJitter);
+      cl.pivot.scaling.setAll(1.25 * this.params.birdScale * cl.scaleJitter);
     }
   }
 

@@ -1889,6 +1889,8 @@ class ArchvizStudioProApp {
       }
       this.syncInteriorFloorShadows();
       this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
+      // Initialize unified 3-plane ground architecture (Inner 2K Sculptable Plot + Outer Collar + Infinite Horizon Ring) from startup!
+      this.initUnified3PlaneGround();
 
       // Sync player controller & elevator bounds for seamless 3rd-person walkthrough inside SketchUp/GLB scenes!
       this.charController.setSiteBounds(res.blueprint.widthM, res.blueprint.depthM);
@@ -1924,6 +1926,104 @@ class ArchvizStudioProApp {
     } finally {
       this.hideScenePreloader();
     }
+  }
+
+  /**
+   * Starts every scene immediately with the unified 3-plane ground architecture:
+   *   1) Ground Plane 1: High-Res 2K Sculptable Inner Plot (MapNG_RealWorld_Terrain, 76m×76m)
+   *   2) Ground Plane 2: Watertight Outer Estate Collar (TerrainOuterCollar_N/S/E/W, ±38m → ±125m)
+   *   3) Ground Plane 3: Infinite Horizon Ground Ring (Horizon_Infinite_Ground_Skirt, 104m → 1200m)
+   * All 3 planes share exact 4.2m/tile world-space UVs & crisp 2K PBR grass for 100% seamless blending!
+   */
+  private initUnified3PlaneGround(): void {
+    for (const m of this.scene.meshes) {
+      if (!m || m.isDisposed()) continue;
+      if (m.name === 'Site_AAA_Estate_Lawn' || m.name === 'Plot_Land_Surface' || m.name.startsWith('PoolCut_Lawn_')) {
+        m.setEnabled(false);
+        m.isVisible = false;
+        m.isPickable = false;
+      }
+    }
+    const w = Math.max(76, this.activeDesign?.widthM ? Math.round(this.activeDesign.widthM * 2.2) : 76);
+    const d = Math.max(76, this.activeDesign?.depthM ? Math.round(this.activeDesign.depthM * 2.2) : 76);
+    this.terrainSystem.createTerrain({
+      widthM: w,
+      depthM: d,
+      minElevationM: -4,
+      maxElevationM: 12,
+      resolution: 128,
+    });
+    this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial('garden_lawn_pbr'), false, -0.012);
+  }
+
+  /**
+   * Copies the selected ground plane's exact PBR material (textures, tint, roughness, bump, POM, or Super Duper Material)
+   * seamlessly across ALL 3 ground planes (Inner Sculptable Plot + Outer Estate Collar + Infinite Horizon Ring)
+   * with exact 4.2m/tile world-space UV alignment so transitions between all 3 planes disappear completely!
+   */
+  private syncMaterialAcrossAll3GroundPlanes(sourceMesh: AbstractMesh): void {
+    if (!(sourceMesh.material instanceof PBRMaterial)) return;
+    const srcMat = sourceMesh.material;
+    const srcZone = sourceMesh.metadata?.groundZone as string | undefined;
+
+    // Determine the base world-space tile multiplier (1.0 = 4.2m/tile) from the source mesh
+    let worldMultX = 1.0;
+    let worldMultY = 1.0;
+    if (srcMat.albedoTexture instanceof Texture) {
+      if (srcZone === 'inner_sculpt' && this.terrainSystem.isActive) {
+        const refX = this.terrainSystem.widthM / 4.2;
+        const refY = this.terrainSystem.depthM / 4.2;
+        worldMultX = Math.abs(srcMat.albedoTexture.uScale) / Math.max(1, refX);
+        worldMultY = Math.abs(srcMat.albedoTexture.vScale) / Math.max(1, refY);
+      } else {
+        worldMultX = Math.abs(srcMat.albedoTexture.uScale) || 1.0;
+        worldMultY = Math.abs(srcMat.albedoTexture.vScale) || 1.0;
+      }
+    }
+
+    const cloneScaledForPlane = (name: string, scaleX: number, scaleY: number, offX = 0, offY = 0): PBRMaterial => {
+      const c = srcMat.clone(`${name}_${Date.now()}`);
+      const fixTex = (t: unknown) => {
+        if (t instanceof Texture) {
+          const clonedTex = t.clone();
+          clonedTex.wrapU = Texture.WRAP_ADDRESSMODE;
+          clonedTex.wrapV = Texture.WRAP_ADDRESSMODE;
+          clonedTex.uScale = scaleX;
+          clonedTex.vScale = scaleY;
+          clonedTex.uOffset = offX;
+          clonedTex.vOffset = offY;
+          return clonedTex;
+        }
+        return t;
+      };
+      if (c.albedoTexture) c.albedoTexture = fixTex(c.albedoTexture) as Texture;
+      if (c.bumpTexture) c.bumpTexture = fixTex(c.bumpTexture) as Texture;
+      if (c.metallicTexture) c.metallicTexture = fixTex(c.metallicTexture) as Texture;
+      c.backFaceCulling = false;
+      return c;
+    };
+
+    // 1. Plane 1: Inner Sculptable Plot (UVs [0..1] across widthM × depthM → world-space scale)
+    if (this.terrainSystem.terrainMesh && !this.terrainSystem.terrainMesh.isDisposed()) {
+      const uS = (this.terrainSystem.widthM / 4.2) * worldMultX;
+      const vS = (this.terrainSystem.depthM / 4.2) * worldMultY;
+      this.terrainSystem.terrainMesh.material = cloneScaledForPlane('GroundSync_Inner', uS, -vS, -0.5 * uS, 0.5 * vS);
+    }
+
+    // 2. Plane 2: Outer Estate Collar (vertex UVs already wx/4.2, wz/4.2)
+    const collarMat = cloneScaledForPlane('GroundSync_Collar', worldMultX, worldMultY, 0, 0);
+    this.terrainSystem.applyMaterialToOuterCollar(collarMat);
+
+    // 3. Plane 3: Infinite Horizon Ring (vertex UVs already wx/4.2, wz/4.2)
+    const horizonMesh = this.horizonBackdrop?.getInfiniteGroundMesh();
+    if (horizonMesh && !horizonMesh.isDisposed()) {
+      const horizMat = cloneScaledForPlane('GroundSync_Horizon', worldMultX, worldMultY, 0, 0);
+      horizMat.fogEnabled = true;
+      horizonMesh.material = horizMat;
+    }
+
+    this.syncSelectedInspectors();
+    this.toast('🔗 Synced material seamlessly across all 3 ground planes (Inner Plot + Outer Collar + Horizon Ring)!');
   }
 
   private async importBlenderMeshFromUrl(
@@ -2867,6 +2967,14 @@ class ArchvizStudioProApp {
         seParamsEl.style.display = 'none';
         seParamsEl.innerHTML = '';
       }
+    }
+    // Show 1-click "Sync Material Seamlessly to All 3 Ground Planes" button whenever any of the 3 ground planes is selected!
+    const btnSyncGround = document.getElementById('btnSyncAllGroundPlanes');
+    if (btnSyncGround) {
+      const isGroundPlane = Boolean(
+        this.selectedNode instanceof AbstractMesh && this.selectedNode.metadata?.archType === 'groundPlane'
+      );
+      btnSyncGround.style.display = isGroundPlane ? 'block' : 'none';
     }
     if (!mat) return;
 
@@ -5747,6 +5855,9 @@ class ArchvizStudioProApp {
       const prevMat = targetMesh.material;
       this.superDuperMats.applyToMesh(targetMesh, kind, true);
       const nextMat = targetMesh.material;
+      if (targetMesh.metadata?.groundZone === 'outer_collar' && nextMat instanceof PBRMaterial) {
+        this.terrainSystem.applyMaterialToOuterCollar(nextMat);
+      }
       this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: `Super Duper ${kind.replace('_', ' ')}`,
@@ -5811,6 +5922,11 @@ class ArchvizStudioProApp {
     };
     document.getElementById('btnSmartEdge')?.addEventListener('click', triggerSmartEdgeOnSelected);
     document.getElementById('btnInspSmartEdge')?.addEventListener('click', triggerSmartEdgeOnSelected);
+    document.getElementById('btnSyncAllGroundPlanes')?.addEventListener('click', () => {
+      if (this.selectedNode instanceof AbstractMesh) {
+        this.syncMaterialAcrossAll3GroundPlanes(this.selectedNode);
+      }
+    });
 
     // Drag-and-Drop any Super Duper Material Preset (including Pro Metal & AAA Water!) directly onto ANY 3D surface/object!
     document.querySelectorAll<HTMLElement>('[data-sd-kind]').forEach((btn) => {
@@ -6198,7 +6314,15 @@ class ArchvizStudioProApp {
     // Per-Object POM Micro-Displacement
     const syncSelectedObjPom = () => {
       const mat = this.getSelectedPrimaryMaterial();
-      if (!mat) return;
+      // Show 1-click "Sync Material Seamlessly to All 3 Ground Planes" button whenever any of the 3 ground planes is selected!
+    const btnSyncGround = document.getElementById('btnSyncAllGroundPlanes');
+    if (btnSyncGround) {
+      const isGroundPlane = Boolean(
+        this.selectedNode instanceof AbstractMesh && this.selectedNode.metadata?.archType === 'groundPlane'
+      );
+      btnSyncGround.style.display = isGroundPlane ? 'block' : 'none';
+    }
+    if (!mat) return;
       const on = (document.getElementById('chkInspPom') as HTMLInputElement | null)?.checked ?? false;
       const d = Number((document.getElementById('slInspPomDepth') as HTMLInputElement | null)?.value ?? 0.045);
       const vd = document.getElementById('valInspPomDepth'); if (vd) vd.textContent = d.toFixed(3);
@@ -7651,7 +7775,15 @@ class ArchvizStudioProApp {
         return;
       }
       const mat = this.getSelectedPrimaryMaterial();
-      if (!mat) return;
+      // Show 1-click "Sync Material Seamlessly to All 3 Ground Planes" button whenever any of the 3 ground planes is selected!
+    const btnSyncGround = document.getElementById('btnSyncAllGroundPlanes');
+    if (btnSyncGround) {
+      const isGroundPlane = Boolean(
+        this.selectedNode instanceof AbstractMesh && this.selectedNode.metadata?.archType === 'groundPlane'
+      );
+      btnSyncGround.style.display = isGroundPlane ? 'block' : 'none';
+    }
+    if (!mat) return;
       for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
         if (t instanceof Texture) {
           t.wrapU = Texture.WRAP_ADDRESSMODE;

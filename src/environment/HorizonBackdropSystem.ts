@@ -47,14 +47,14 @@ export class HorizonBackdropSystem {
       const a = (i / segs) * Math.PI * 2;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      // Inner vertex
+      // Inner vertex (exact 4.2m/tile world-space UVs for 100% seamless matching with Inner Plot & Outer Collar!)
       positions.push(ca * innerR, 0, sa * innerR);
       normals.push(0, 1, 0);
-      uvs.push((ca * innerR) / 2400 + 0.5, (sa * innerR) / 2400 + 0.5);
+      uvs.push((ca * innerR) / 4.2, (sa * innerR) / 4.2);
       // Outer vertex
       positions.push(ca * outerR, 0, sa * outerR);
       normals.push(0, 1, 0);
-      uvs.push((ca * outerR) / 2400 + 0.5, (sa * outerR) / 2400 + 0.5);
+      uvs.push((ca * outerR) / 4.2, (sa * outerR) / 4.2);
     }
     for (let i = 0; i < segs; i++) {
       const i0 = i * 2;
@@ -80,12 +80,21 @@ export class HorizonBackdropSystem {
     mat.fogEnabled = true;
     mat.backFaceCulling = false;
     disc.material = mat;
-    disc.isPickable = false;
+    disc.isPickable = true;
+    disc.metadata = {
+      archType: 'groundPlane',
+      groundZone: 'horizon_ring',
+      label: 'Ground Plane 3 — Infinite Horizon Ring',
+    };
     // Only the center estate plot receives sharp directional shadows — prevents shadow-frustum border streaks across the 1200m skirt!
     disc.receiveShadows = false;
     disc.freezeWorldMatrix();
     this.infiniteGroundMesh = disc;
     this.infiniteGroundMat = mat;
+  }
+
+  public getInfiniteGroundMesh(): Mesh | null {
+    return this.infiniteGroundMesh;
   }
 
   public setInfiniteHorizonEnabled(enabled: boolean): void {
@@ -122,11 +131,23 @@ export class HorizonBackdropSystem {
       const tiled = new Texture(sourceMat.albedoTexture.url, this.scene);
       tiled.wrapU = Texture.WRAP_ADDRESSMODE;
       tiled.wrapV = Texture.WRAP_ADDRESSMODE;
-      // Match the exact ~4.2m/tile world-space scale of the center estate lawn (diameter 2400m / 4.2m ≈ 571 repeats)
-      tiled.uScale = 571;
-      tiled.vScale = 571;
+      // Vertex UVs are already in exact 4.2m/tile world-space coordinates, so 1.0x matches Plane 1 & Plane 2 seamlessly!
+      tiled.uScale = 1.0;
+      tiled.vScale = 1.0;
       tiled.anisotropicFilteringLevel = 8;
       this.infiniteGroundMat.albedoTexture = tiled;
+    }
+    if (sourceMat.bumpTexture instanceof Texture && sourceMat.bumpTexture.url) {
+      const prevB = this.infiniteGroundMat.bumpTexture;
+      if (prevB && prevB !== sourceMat.bumpTexture) prevB.dispose();
+      const bTex = new Texture(sourceMat.bumpTexture.url, this.scene);
+      bTex.wrapU = Texture.WRAP_ADDRESSMODE;
+      bTex.wrapV = Texture.WRAP_ADDRESSMODE;
+      bTex.uScale = 1.0;
+      bTex.vScale = 1.0;
+      bTex.level = sourceMat.bumpTexture.level;
+      bTex.anisotropicFilteringLevel = 8;
+      this.infiniteGroundMat.bumpTexture = bTex;
     }
   }
 

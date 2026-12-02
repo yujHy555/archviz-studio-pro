@@ -1349,6 +1349,7 @@
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
               <button id="btnInspSmartEdge" type="button" class="chip-btn full-w" style="margin-top: 4px; border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply or edit Super Duper Smart Edge Triple-AAA Bevel Shader on selected object(s)">✨ Super Duper Smart Edge (Round Bevel)</button>
+              <button id="btnSyncAllGroundPlanes" type="button" class="chip-btn accent-cyan full-w" style="display: none; margin-top: 6px" title="Apply this exact material &amp; world-space UV scale seamlessly across all 3 ground planes (Inner Plot + Outer Collar + Horizon Ring)">🔗 Sync Material Seamlessly to All 3 Ground Planes</button>
               <div id="inspSuperDuperParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.35);"></div>
               <div id="inspSmartEdgeParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(167, 139, 250, 0.45);"></div>
             </div>
@@ -1713,20 +1714,20 @@
             <input id="slBirdCount" type="range" min="5" max="75" step="5" value="15" class="studio-range" />
           </div>
           <div class="slider-group">
-            <div class="slider-head"><span>Flight Altitude</span><span id="valBirdAlt" class="slider-val">28 m</span></div>
-            <input id="slBirdAlt" type="range" min="10" max="70" step="2" value="28" class="studio-range" />
+            <div class="slider-head"><span>Flight Altitude</span><span id="valBirdAlt" class="slider-val">18 m</span></div>
+            <input id="slBirdAlt" type="range" min="10" max="70" step="2" value="18" class="studio-range" />
           </div>
           <div class="slider-group">
             <div class="slider-head"><span>Flight Speed</span><span id="valBirdSpeed" class="slider-val">1.00×</span></div>
             <input id="slBirdSpeed" type="range" min="0.2" max="2.5" step="0.05" value="1.0" class="studio-range" />
           </div>
           <div class="slider-group">
-            <div class="slider-head"><span>Flock Spread</span><span id="valBirdSpread" class="slider-val">64 m</span></div>
-            <input id="slBirdSpread" type="range" min="20" max="140" step="4" value="64" class="studio-range" />
+            <div class="slider-head"><span>Flock Spread</span><span id="valBirdSpread" class="slider-val">42 m</span></div>
+            <input id="slBirdSpread" type="range" min="20" max="140" step="4" value="42" class="studio-range" />
           </div>
           <div class="slider-group">
-            <div class="slider-head"><span>Bird Size</span><span id="valBirdScale" class="slider-val">1.00×</span></div>
-            <input id="slBirdScale" type="range" min="0.4" max="2.5" step="0.05" value="1.0" class="studio-range" />
+            <div class="slider-head"><span>Bird Size</span><span id="valBirdScale" class="slider-val">1.20×</span></div>
+            <input id="slBirdScale" type="range" min="0.4" max="2.5" step="0.05" value="1.2" class="studio-range" />
           </div>
           <div class="slider-group">
             <div class="slider-head"><span>Wing Flap Rate</span><span id="valBirdWingRate" class="slider-val">1.00×</span></div>
