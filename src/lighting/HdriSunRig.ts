@@ -532,6 +532,20 @@ export class HdriSunRig {
     }
   }
 
+  /**
+   * Applies WebGPU/WebGL Super Resolution (FSR-style Contrast-Adaptive Sharpening + MSAA/FXAA) profile live.
+   */
+  public applySuperResolutionProfile(msaaSamples: number, fxaa: boolean, sharpenEdge: number): void {
+    if (!this.pipeline) return;
+    this.pipeline.samples = Math.max(1, Math.min(4, Math.round(msaaSamples)));
+    this.pipeline.fxaaEnabled = fxaa;
+    this.pipeline.sharpenEnabled = sharpenEdge > 0.01;
+    if (this.pipeline.sharpenEnabled) {
+      this.pipeline.sharpen.edgeAmount = Math.max(0.0, Math.min(1.25, sharpenEdge));
+      this.pipeline.sharpen.colorAmount = 1.0;
+    }
+  }
+
   /** Applies UE5 Archviz Cinema Color Grading & Lens Profile cleanly to the active rendering pipeline. */
   public setCinemaLook(look: CinemaLookId): void {
     this.cinemaLook = look;

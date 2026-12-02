@@ -153,6 +153,8 @@ class ArchvizStudioProApp {
   private resizeRafId = 0;
   private resizeCommitTimer: number | null = null;
   private lastAppliedCanvasW = 0;
+  private superResPreset: 'off' | 'low' | 'medium' | 'balanced' | 'high' | 'ultra' = 'off';
+  private superResSharpness = 0.50;
   private lastAppliedCanvasH = 0;
   private matMgr: AssetMaterialManager;
   private bpGen: BlueprintGenerator;
@@ -366,6 +368,44 @@ class ArchvizStudioProApp {
         }, 120);
       });
     }
+
+    // Wire Super Resolution (FSR Upscaling + RCAS Sharpening) Low -> High Presets
+    const selSuperRes = document.getElementById('selSuperResPreset') as HTMLSelectElement | null;
+    const slSuperResSharp = document.getElementById('slSuperResSharp') as HTMLInputElement | null;
+    const valSuperResSharp = document.getElementById('valSuperResSharp');
+    try {
+      const savedPreset = localStorage.getItem('archviz_super_res_preset');
+      if (savedPreset && ['off', 'low', 'medium', 'balanced', 'high', 'ultra'].includes(savedPreset)) {
+        this.superResPreset = savedPreset as typeof this.superResPreset;
+      }
+      const savedSharp = Number(localStorage.getItem('archviz_super_res_sharpness'));
+      if (Number.isFinite(savedSharp) && savedSharp >= 0 && savedSharp <= 1) {
+        this.superResSharpness = savedSharp;
+      }
+    } catch {}
+    if (selSuperRes) {
+      selSuperRes.value = this.superResPreset;
+      selSuperRes.addEventListener('change', () => {
+        const v = selSuperRes.value as typeof this.superResPreset;
+        this.superResPreset = v;
+        try { localStorage.setItem('archviz_super_res_preset', v); } catch {}
+        this.applySuperResolution(true);
+        const prof = this.getSuperResProfile(v);
+        this.toast(`⚡ Super Resolution: ${prof.label}`);
+      });
+    }
+    if (slSuperResSharp) {
+      slSuperResSharp.value = String(Math.round(this.superResSharpness * 100));
+      if (valSuperResSharp) valSuperResSharp.textContent = `${Math.round(this.superResSharpness * 100)}%`;
+      slSuperResSharp.addEventListener('input', () => {
+        const pct = Number(slSuperResSharp.value);
+        this.superResSharpness = Math.max(0, Math.min(1, pct / 100));
+        if (valSuperResSharp) valSuperResSharp.textContent = `${pct}%`;
+        try { localStorage.setItem('archviz_super_res_sharpness', String(this.superResSharpness)); } catch {}
+        this.applySuperResolution(false);
+      });
+    }
+    setTimeout(() => this.applySuperResolution(true), 300);
 
     // Surface discrete GPU badge when running inside the Standalone Desktop App
     const desktopBridge = (window as unknown as {
@@ -1003,17 +1043,69 @@ class ArchvizStudioProApp {
     }, 65);
   }
 
-  private applyAdaptiveResolution(): void {
+  private getSuperResProfile(preset: 'off' | 'low' | 'medium' | 'balanced' | 'high' | 'ultra'): {
+    label: string;
+    scale: number;
+    msaa: number;
+    fxaa: boolean;
+    baseSharpen: number;
+  } {
+    switch (preset) {
+      case 'low':
+        return { label: 'Low — Ultra Perf (50%)', scale: 0.50, msaa: 1, fxaa: true, baseSharpen: 0.78 };
+      case 'medium':
+        return { label: 'Medium — Perf (67%)', scale: 0.67, msaa: 1, fxaa: true, baseSharpen: 0.64 };
+      case 'balanced':
+        return { label: 'Balanced (77%)', scale: 0.77, msaa: 2, fxaa: true, baseSharpen: 0.52 };
+      case 'high':
+        return { label: 'High — Quality (85%)', scale: 0.85, msaa: 2, fxaa: true, baseSharpen: 0.42 };
+      case 'ultra':
+        return { label: 'Ultra — Native AA (100%)', scale: 1.0, msaa: 4, fxaa: true, baseSharpen: 0.38 };
+      case 'off':
+      default:
+        return { label: 'Off — Native (100%)', scale: 1.0, msaa: 2, fxaa: true, baseSharpen: 0.26 };
+    }
+  }
+
+  private applySuperResolution(force = false): void {
+    const prof = this.getSuperResProfile(this.superResPreset);
+    // Blend preset's tuned RCAS base sharpness with user's FSR Sharpness slider (0..1 -> 0.25x..1.65x)
+    const sharpMult = this.superResPreset === 'off' ? 1.0 : 0.25 + this.superResSharpness * 1.4;
+    const sharpenEdge = this.superResPreset === 'off' ? prof.baseSharpen : Math.min(1.15, prof.baseSharpen * sharpMult);
+    this.sunRig?.applySuperResolutionProfile(prof.msaa, prof.fxaa, sharpenEdge);
+    this.applyAdaptiveResolution(force);
+  }
+
+  private applyAdaptiveResolution(force = false): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (w < 4 || h < 4) return;
+    const prof = this.getSuperResProfile(this.superResPreset);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetW = Math.round(w * dpr);
-    const targetH = Math.round(h * dpr);
-    if (targetW === this.lastAppliedCanvasW && targetH === this.lastAppliedCanvasH) return;
-    this.lastAppliedCanvasW = targetW;
-    this.lastAppliedCanvasH = targetH;
-    this.engine.setHardwareScalingLevel(1 / dpr);
+    const displayW = Math.round(w * dpr);
+    const displayH = Math.round(h * dpr);
+    const internalW = Math.max(320, Math.round(displayW * prof.scale));
+    const internalH = Math.max(180, Math.round(displayH * prof.scale));
+
+    const telEl = document.getElementById('superResTelemetry');
+    if (telEl) {
+      const pixelPct = Math.round(prof.scale * prof.scale * 100);
+      if (this.superResPreset === 'off') {
+        telEl.textContent = `Native: ${displayW}×${displayH} (100% pixels)`;
+        telEl.style.color = '#94a3b8';
+      } else if (this.superResPreset === 'ultra') {
+        telEl.textContent = `Native AA: ${displayW}×${displayH} · 4× MSAA + FSR RCAS`;
+        telEl.style.color = '#38bdf8';
+      } else {
+        telEl.textContent = `Internal: ${internalW}×${internalH} → ${displayW}×${displayH} (−${100 - pixelPct}% GPU pixels)`;
+        telEl.style.color = '#34d399';
+      }
+    }
+
+    if (!force && internalW === this.lastAppliedCanvasW && internalH === this.lastAppliedCanvasH) return;
+    this.lastAppliedCanvasW = internalW;
+    this.lastAppliedCanvasH = internalH;
+    this.engine.setHardwareScalingLevel(1 / (dpr * prof.scale));
     this.engine.resize(false);
   }
 

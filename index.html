@@ -1535,6 +1535,25 @@
               <option value="webgl2">WebGL2 (Compatibility)</option>
             </select>
           </div>
+          <div class="slider-row" style="margin-top: 6px">
+            <span>Super Res (FSR)</span>
+            <select id="selSuperResPreset" class="mini-select" style="width: 152px" title="WebGPU/WebGL Super Resolution upscaling presets (Low to High)">
+              <option value="off" selected>Off — Native (100%)</option>
+              <option value="low">Low — Ultra Perf (50%)</option>
+              <option value="medium">Medium — Perf (67%)</option>
+              <option value="balanced">Balanced (77%)</option>
+              <option value="high">High — Quality (85%)</option>
+              <option value="ultra">Ultra — Native AA (100%)</option>
+            </select>
+          </div>
+          <div class="slider-row" style="margin-top: 6px">
+            <span>FSR Sharpness</span>
+            <span id="valSuperResSharp" class="val">50%</span>
+          </div>
+          <input id="slSuperResSharp" type="range" min="0" max="100" step="2" value="50" />
+          <div id="superResTelemetry" style="font-size: 10px; color: #94a3b8; margin-top: 3px; text-align: right;">
+            Internal: Native 100%
+          </div>
         </div>
 
         <div class="divider"></div>
