@@ -7862,6 +7862,91 @@ class ArchvizStudioProApp {
     });
 
     // Selected Material & Texture Inspector bindings
+    document.getElementById('btnInspNewBlankMat')?.addEventListener('click', () => {
+      const targets: AbstractMesh[] = [];
+      const addFromNode = (n: Node | null) => {
+        if (!n) return;
+        if (n instanceof AbstractMesh && n.getTotalVertices() > 0) targets.push(n);
+        else if (n instanceof TransformNode) {
+          for (const cm of n.getChildMeshes(false)) {
+            if (cm.getTotalVertices() > 0) targets.push(cm);
+          }
+        }
+      };
+      if (this.multiSelectedNodes.length > 0) {
+        for (const n of this.multiSelectedNodes) addFromNode(n);
+      } else if (this.selectedFurniture) {
+        for (const m of this.selectedFurniture.meshes) addFromNode(m);
+      } else {
+        addFromNode(this.selectedNode);
+      }
+      if (targets.length === 0) {
+        this.toast('Select any 3D object or surface first to assign a New Blank Material!');
+        return;
+      }
+      const prevMats = targets.map((m) => ({ mesh: m, mat: m.material }));
+      const blankMat = new PBRMaterial(`CustomBlankPBR_${Date.now()}`, this.scene);
+      blankMat.albedoColor = Color3.White();
+      blankMat.albedoTexture = null;
+      blankMat.bumpTexture = null;
+      blankMat.metallicTexture = null;
+      blankMat.roughness = 0.55;
+      blankMat.metallic = 0.0;
+      blankMat.environmentIntensity = 0.85;
+      blankMat.backFaceCulling = false;
+      for (const m of targets) {
+        m.material = blankMat;
+        if (m.metadata?.groundZone === 'outer_collar') {
+          this.terrainSystem.applyMaterialToOuterCollar(blankMat);
+        }
+      }
+      this.syncSelectedInspectors();
+      this.quickUndoStack.push({
+        label: 'New Blank Material',
+        undo: () => {
+          for (const entry of prevMats) entry.mesh.material = entry.mat;
+          this.syncSelectedInspectors();
+        },
+        redo: () => {
+          for (const m of targets) m.material = blankMat;
+          this.syncSelectedInspectors();
+        },
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+      this.toast('✨ Assigned New Blank PBR Material — all 3 texture slots (Diffuse, Normal, Roughness) are empty & ready to load!');
+    });
+
+    document.getElementById('btnInspClearTexSlots')?.addEventListener('click', () => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (!mat) return;
+      const prevDiff = mat.albedoTexture;
+      const prevBump = mat.bumpTexture;
+      const prevRough = mat.metallicTexture;
+      mat.albedoTexture = null;
+      mat.bumpTexture = null;
+      mat.metallicTexture = null;
+      this.syncSelectedInspectors();
+      this.quickUndoStack.push({
+        label: 'Clear Texture Slots',
+        undo: () => {
+          mat.albedoTexture = prevDiff;
+          mat.bumpTexture = prevBump;
+          mat.metallicTexture = prevRough;
+          this.syncSelectedInspectors();
+        },
+        redo: () => {
+          mat.albedoTexture = null;
+          mat.bumpTexture = null;
+          mat.metallicTexture = null;
+          this.syncSelectedInspectors();
+        },
+      });
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+      this.toast('✕ Cleared Diffuse, Normal & Roughness slots — click any slot to upload new maps.');
+    });
+
     (document.getElementById('inspMatSwap') as HTMLSelectElement).addEventListener('change', (e) => {
       const matId = (e.target as HTMLSelectElement).value;
       if (!matId) return;
