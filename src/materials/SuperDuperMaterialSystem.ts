@@ -1176,7 +1176,9 @@ export class SuperDuperMaterialSystem {
     inst.glassPlugin.baseOpacity = g.baseOpacity;
     inst.glassPlugin.edgeOpacity = Math.min(0.95, g.baseOpacity + 0.58);
     const tc = Color3.FromHexString(g.tint);
-    inst.glassPlugin.edgeTint = tc.scale(0.45);
+    inst.material.albedoColor = tc;
+    inst.material.subSurface.tintColor = tc;
+    inst.glassPlugin.edgeTint = tc.scale(0.55);
     inst.material.indexOfRefraction = g.ior;
     inst.material.roughness = g.roughness;
     inst.material.alpha = g.baseOpacity;

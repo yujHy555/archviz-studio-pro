@@ -1109,6 +1109,11 @@ class ArchvizStudioProApp {
       this.charController.preloadCharacters(CHARACTER_ROSTER),
     ]);
 
+    // 2B. Apply Lowpoly Male Standing's saved glossy red reference material (#CF0202, roughness 0.12) by default,
+    //     and if the user saved a custom Developer Zone Default Scene, restore it automatically!
+    this.applyDefaultLowpolyManStyle();
+    await this.tryRestoreDevDefaultScene();
+
     // 3. Guarantee EVERY GPU texture, HDRI irradiance map, CAD overlay & 3D frame is 100% rendered BEFORE closing splash!
     this.setScenePreloader(94, 'Warming Up GPU Shaders', 'Finalizing HDRI lighting, shadows & 3D viewport...');
     this.applyAdaptiveSplitLayout(this.splitPct);
@@ -2520,6 +2525,7 @@ class ArchvizStudioProApp {
       paintedRealGrass: this.realGrassPainter?.exportAll() || [],
       superDuperSmartEdges: (this.superDuperSmartEdge?.exportAll() || {}) as unknown as Record<string, Record<string, unknown>>,
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
+      archMeshTransforms: this.captureArchMeshTransforms(),
       customPlotSpec: this.activeDesign.isEmptyPlot
         ? {
             name: this.activeDesign.name,
@@ -2530,6 +2536,42 @@ class ArchvizStudioProApp {
           }
         : undefined,
     };
+  }
+
+  private captureArchMeshTransforms(): Record<string, { pos: [number, number, number]; rot: [number, number, number]; scale: [number, number, number] }> {
+    const out: Record<string, { pos: [number, number, number]; rot: [number, number, number]; scale: [number, number, number] }> = {};
+    if (!this.activeResult) return out;
+    for (const m of this.activeResult.root.getChildMeshes()) {
+      const r = m.rotationQuaternion ? m.rotationQuaternion.toEulerAngles() : m.rotation;
+      out[m.name] = {
+        pos: [m.position.x, m.position.y, m.position.z],
+        rot: [r.x, r.y, r.z],
+        scale: [m.scaling.x, m.scaling.y, m.scaling.z],
+      };
+    }
+    return out;
+  }
+
+  private applyDefaultLowpolyManStyle(): void {
+    const man = this.scene.getMeshByName('Lowpoly Male Standing');
+    if (man && man.material instanceof PBRMaterial) {
+      man.material.albedoColor = Color3.FromHexString('#CF0202');
+      man.material.roughness = 0.12;
+      man.material.metallic = 0.0;
+    }
+  }
+
+  private async tryRestoreDevDefaultScene(): Promise<void> {
+    try {
+      const raw = localStorage.getItem('archviz_studio_pro_dev_default_v1');
+      if (!raw) return;
+      const snap = JSON.parse(raw) as ProjectSnapshot;
+      if (snap && snap.version) {
+        await this.restoreSnapshot(snap);
+      }
+    } catch (err) {
+      console.warn('[DevZone] Could not restore Dev Default Scene:', err);
+    }
   }
 
   private captureMeshPbrTweaks(): Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }> {
@@ -2715,6 +2757,17 @@ class ArchvizStudioProApp {
       }
       if (snap.superDuperSmartEdges) {
         this.superDuperSmartEdge?.restoreAll(snap.superDuperSmartEdges as unknown as Record<string, SuperDuperSmartEdgeParams>);
+      }
+      if (snap.archMeshTransforms && this.activeResult) {
+        for (const m of this.activeResult.root.getChildMeshes()) {
+          const xf = snap.archMeshTransforms[m.name];
+          if (!xf) continue;
+          m.position.set(xf.pos[0], xf.pos[1], xf.pos[2]);
+          if (m.rotationQuaternion) m.rotationQuaternion = null;
+          m.rotation.set(xf.rot[0], xf.rot[1], xf.rot[2]);
+          m.scaling.set(xf.scale[0], xf.scale[1], xf.scale[2]);
+          m.computeWorldMatrix(true);
+        }
       }
 
       if (Math.abs(this.sunRig.timeHour - snap.timeHour) > 0.01) {
@@ -8355,6 +8408,62 @@ class ArchvizStudioProApp {
       document.getElementById('controlsModal')?.classList.add('hidden');
     };
     document.getElementById('btnShowControls')?.addEventListener('click', openControlsModal);
+
+    // Developer Zone Modal — Save Current Scene as Permanent Startup Default!
+    const devModal = document.getElementById('devZoneModal');
+    const devStatusEl = document.getElementById('devZoneStatus');
+    const syncDevZoneStatus = () => {
+      if (!devStatusEl) return;
+      const raw = localStorage.getItem('archviz_studio_pro_dev_default_v1');
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as ProjectSnapshot;
+          devStatusEl.textContent = `✅ Custom Dev Default Saved (${new Date(parsed.savedAt).toLocaleString()})`;
+          return;
+        } catch {
+          // ignore
+        }
+      }
+      devStatusEl.textContent = 'Status: Factory Default Scene Active';
+    };
+    document.getElementById('btnDevZone')?.addEventListener('click', () => {
+      syncDevZoneStatus();
+      devModal?.classList.remove('hidden');
+    });
+    document.getElementById('btnCloseDevZoneModal')?.addEventListener('click', () => devModal?.classList.add('hidden'));
+    devModal?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) devModal.classList.add('hidden');
+    });
+    document.getElementById('btnDevSaveDefault')?.addEventListener('click', () => {
+      const snap = this.captureProjectSnapshot();
+      try {
+        localStorage.setItem('archviz_studio_pro_dev_default_v1', JSON.stringify(snap));
+        syncDevZoneStatus();
+        this.toast('🛠️ Saved Current Scene as Permanent App Default! Next launch will open straight into this exact scene.');
+      } catch (err) {
+        this.toast(`Could not save Dev Default: ${String(err)}`);
+      }
+    });
+    document.getElementById('btnDevExportDefault')?.addEventListener('click', () => {
+      const snap = this.captureProjectSnapshot();
+      const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'dev_default_scene.archviz';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.toast('📥 Exported dev_default_scene.archviz');
+    });
+    document.getElementById('btnDevResetDefault')?.addEventListener('click', () => {
+      localStorage.removeItem('archviz_studio_pro_dev_default_v1');
+      syncDevZoneStatus();
+      devModal?.classList.add('hidden');
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(() => {
+        this.applyDefaultLowpolyManStyle();
+      });
+      this.toast('↺ Restored Factory Default Scene');
+    });
     document.getElementById('btnGameControls')?.addEventListener('click', openControlsModal);
     document.getElementById('btnCloseControlsModal')?.addEventListener('click', closeControlsModal);
     document.getElementById('controlsModal')?.addEventListener('click', (e) => {

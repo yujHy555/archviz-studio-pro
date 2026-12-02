@@ -198,11 +198,11 @@ export class SuperDuperGrassPainterSystem {
       const lx = -tz;
       const lz = tx;
 
-      // Subtle organic green-to-sunlit-tip gradient + dark root AO (key to realistic UE5 grass!)
-      const tint = (hash(i * 23.1) - 0.5) * 0.08;
-      const rRoot = 0.09 + tint * 0.4, gRoot = 0.20 + tint * 0.6, bRoot = 0.05;
-      const rMid = 0.20 + tint, gMid = 0.42 + tint, bMid = 0.09;
-      const rTip = 0.36 + tint, gTip = 0.58 + tint, bTip = 0.14;
+      // Linear-space calibrated natural olive grass gradient + dark root AO (matches PlantFactory & Estate Lawn with ZERO bright-green zoom-out pop!)
+      const tint = (hash(i * 23.1) - 0.5) * 0.018;
+      const rRoot = 0.022 + tint * 0.4, gRoot = 0.050 + tint * 0.6, bRoot = 0.011;
+      const rMid = 0.048 + tint, gMid = 0.105 + tint, bMid = 0.022;
+      const rTip = 0.088 + tint, gTip = 0.165 + tint, bTip = 0.036;
 
       const baseIdx = positions.length / 3;
       if (bladeCount >= 12) {
@@ -296,8 +296,18 @@ export class SuperDuperGrassPainterSystem {
           container.addAllToScene();
           const meshes: Mesh[] = [];
           for (const m of container.meshes) {
-            if (m.parent === null) m.parent = root;
             if (m instanceof Mesh && m.getTotalVertices() > 0) {
+              // CRITICAL: Bake glTF __root__ right-handed->left-handed (-Z) transform directly into vertices and
+              // re-parent to identity `root` so thin-instance world matrices NEVER flip Z to the opposite side of the scene!
+              m.computeWorldMatrix(true);
+              const worldMat = m.getWorldMatrix().clone();
+              m.parent = root;
+              m.position.setAll(0);
+              m.rotationQuaternion = null;
+              m.rotation.setAll(0);
+              m.scaling.setAll(1);
+              m.bakeTransformIntoVertices(worldMat);
+              m.refreshBoundingInfo({});
               m.isPickable = false;
               m.receiveShadows = true;
               m.checkCollisions = false;
@@ -527,29 +537,35 @@ export class SuperDuperGrassPainterSystem {
     let added = 0;
     for (let i = 0; i < attempts; i++) {
       if (this.clumps.length >= MAX_TOTAL_CLUMPS) break;
+      // First sample drops dead-center on the exact clicked cursor point for instant responsive placement!
+      const isCenterSample = i === 0;
       const a = Math.random() * Math.PI * 2;
-      const dist = Math.sqrt(Math.random()) * r;
+      const dist = isCenterSample ? 0 : Math.sqrt(Math.random()) * r;
       const ox = Math.cos(a) * dist;
       const oz = Math.sin(a) * dist;
 
-      // Cast ray strictly along -surfaceNormal onto ANY surface under the half-sphere dome!
-      const rayOrigin = center
-        .add(tangU.scale(ox))
-        .add(tangV.scale(oz))
-        .add(surfaceNormal.scale(r * 0.9 + 0.8));
-      const ray = new Ray(rayOrigin, rayDir, rayLen);
-      const hit = this.scene.pickWithRay(ray, this.isValidPaintTargetMesh);
-      if (!hit?.hit || !hit.pickedPoint) continue;
-
-      const hp = hit.pickedPoint;
-      // Reject hits outside the half-sphere dome radius (prevents painting onto distant ledges below!)
-      if (Vector3.DistanceSquared(hp, center) > (r * 1.08) * (r * 1.08)) continue;
+      let hp: Vector3;
+      let hn: Vector3;
+      if (isCenterSample) {
+        hp = center.clone();
+        hn = surfaceNormal.clone();
+      } else {
+        // Cast ray strictly along -surfaceNormal onto ANY surface under the half-sphere dome!
+        const rayOrigin = center
+          .add(tangU.scale(ox))
+          .add(tangV.scale(oz))
+          .add(surfaceNormal.scale(r * 0.95 + 0.85));
+        const ray = new Ray(rayOrigin, rayDir, rayLen);
+        const hit = this.scene.pickWithRay(ray, this.isValidPaintTargetMesh);
+        if (!hit?.hit || !hit.pickedPoint) continue;
+        hp = hit.pickedPoint;
+        if (Vector3.DistanceSquared(hp, center) > (r * 1.12) * (r * 1.12)) continue;
+        hn = hit.getNormal(true, true) || surfaceNormal.clone();
+        if (Vector3.Dot(hn, surfaceNormal) < 0) hn = hn.scale(-1);
+        hn.normalize();
+      }
 
       if (this.isTooCloseSpatial(hp.x, hp.y, hp.z, minSpacingSq)) continue;
-
-      let hn = hit.getNormal(true, true) || surfaceNormal.clone();
-      if (Vector3.Dot(hn, surfaceNormal) < 0) hn = hn.scale(-1);
-      hn.normalize();
 
       const v = this.params.variation;
       const jitter = 1.0 + (Math.random() * 2 - 1) * v;

@@ -214,7 +214,8 @@ export class MapNgTerrainSystem {
       }
     }
     if (changed) {
-      VertexData.ComputeNormals(this.positions, this.terrainMesh.getIndices()!, this.normals);
+      // Use our analytic upward (+Y) normal solver instead of VertexData.ComputeNormals (winding is CW and would invert normals upside-down!)
+      this.recomputeNormalsRegion(0, this.res, 0, this.res);
       this.terrainMesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
       this.terrainMesh.updateVerticesData(VertexBuffer.NormalKind, this.normals);
       this.terrainMesh.refreshBoundingInfo();

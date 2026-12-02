@@ -55,6 +55,14 @@ export interface ProjectSnapshot {
   }>;
   superDuperSmartEdges?: Record<string, Record<string, unknown>>;
   hiddenArchMeshNames?: string[];
+  archMeshTransforms?: Record<
+    string,
+    {
+      pos: [number, number, number];
+      rot: [number, number, number];
+      scale: [number, number, number];
+    }
+  >;
   customPlotSpec?: {
     name: string;
     widthM: number;

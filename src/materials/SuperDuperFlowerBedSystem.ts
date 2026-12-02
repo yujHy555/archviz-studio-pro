@@ -531,6 +531,182 @@ export class SuperDuperFlowerBedSystem {
   }
 
   // ── 4. PROCEDURAL STACKED RAILWAY SLEEPER & CROWNED SOIL GEOMETRY ──────────
+  /**
+   * Samples curved sleeper segments along a closed polyline, returning 5 curved sub-stations per sleeper
+   * so corner & curved sleepers bend smoothly around every rounded corner (zero jagged polygon corners!)
+   */
+  private sampleCurvedSleeperSegments(
+    poly: Array<{ x: number; z: number }>,
+    segLen: number,
+    offsetLen = 0,
+    subSteps = 5
+  ): Array<{ stations: Array<{ x: number; z: number; tx: number; tz: number; s: number }>; len: number }> {
+    const n = poly.length;
+    if (n < 3) return [];
+    const cum: number[] = [0];
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % n];
+      total += Math.hypot(b.x - a.x, b.z - a.z);
+      cum.push(total);
+    }
+    if (total < 0.5) return [];
+    const count = Math.max(4, Math.round(total / Math.max(0.32, segLen)));
+    const step = total / count;
+
+    const sampleAt = (dist: number): { x: number; z: number } => {
+      const d = ((dist % total) + total) % total;
+      let lo = 0, hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cum[mid + 1] < d) lo = mid + 1;
+        else hi = mid;
+      }
+      const segD = Math.max(1e-6, cum[lo + 1] - cum[lo]);
+      const t = (d - cum[lo]) / segD;
+      const a = poly[lo];
+      const b = poly[(lo + 1) % n];
+      return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+    };
+
+    const res: Array<{ stations: Array<{ x: number; z: number; tx: number; tz: number; s: number }>; len: number }> = [];
+    const halfGap = Math.min(0.006, step * 0.015);
+    const eps = Math.max(0.02, step * 0.05);
+    for (let i = 0; i < count; i++) {
+      const dStart = offsetLen + i * step + halfGap;
+      const dEnd = offsetLen + (i + 1) * step - halfGap;
+      const span = Math.max(0.12, dEnd - dStart);
+      const stations: Array<{ x: number; z: number; tx: number; tz: number; s: number }> = [];
+      for (let k = 0; k <= subSteps; k++) {
+        const frac = k / subSteps;
+        const d = dStart + frac * span;
+        const p = sampleAt(d);
+        const pPrev = sampleAt(d - eps);
+        const pNext = sampleAt(d + eps);
+        const dx = pNext.x - pPrev.x;
+        const dz = pNext.z - pPrev.z;
+        const tLen = Math.max(1e-6, Math.hypot(dx, dz));
+        stations.push({ x: p.x, z: p.z, tx: dx / tLen, tz: dz / tLen, s: frac * span });
+      }
+      res.push({ stations, len: span });
+    }
+    return res;
+  }
+
+  /** Appends one curved, rounded-edge railway sleeper swept smoothly along spline stations (seamless rounded corners!). */
+  private appendCurvedSleeper(
+    positions: number[],
+    normals: number[],
+    uvs: number[],
+    indices: number[],
+    stations: Array<{ x: number; z: number; tx: number; tz: number; s: number }>,
+    cy: number,
+    height: number,
+    depth: number,
+    seed: number,
+    jitter: number,
+    edgeRoundness = 0.45
+  ): void {
+    const hRand = (k: number) => {
+      const v = Math.sin(seed * 91.7 + k * 37.3) * 43758.5453;
+      return (v - Math.floor(v)) - 0.5;
+    };
+    const halfD = depth * 0.5;
+    const halfH = height * 0.5;
+    const maxR = Math.min(halfH, halfD) * 0.42;
+    const rad = Math.max(0.002, maxR * Math.max(0, Math.min(1, edgeRoundness)));
+    const yOff = hRand(1) * 0.006 * jitter;
+    const dOff = hRand(2) * 0.008 * jitter;
+    const uShift = (seed * 0.37) % 1.0;
+
+    // 16-point rounded-rectangle cross-section profile
+    const prof: Array<[number, number, number]> = [];
+    const corners: Array<{ cd: number; ch: number; a0: number; a1: number; v0: number; v1: number }> = [
+      { cd: halfD - rad, ch: -halfH + rad, a0: -Math.PI * 0.5, a1: 0, v0: 0.96, v1: 0.04 },
+      { cd: halfD - rad, ch: halfH - rad, a0: 0, a1: Math.PI * 0.5, v0: 0.46, v1: 0.54 },
+      { cd: -halfD + rad, ch: halfH - rad, a0: Math.PI * 0.5, a1: Math.PI, v0: 0.96, v1: 0.46 },
+      { cd: -halfD + rad, ch: -halfH + rad, a0: Math.PI, a1: Math.PI * 1.5, v0: 0.04, v1: 0.54 },
+    ];
+    const arcSteps = edgeRoundness > 0.08 ? 3 : 1;
+    for (const c of corners) {
+      for (let s = 0; s <= arcSteps; s++) {
+        const t = s / arcSteps;
+        const ang = c.a0 + (c.a1 - c.a0) * t;
+        prof.push([c.cd + Math.cos(ang) * rad, c.ch + Math.sin(ang) * rad, c.v0 + (c.v1 - c.v0) * t]);
+      }
+    }
+
+    const pCount = prof.length;
+    const stCount = stations.length;
+
+    const ptAt = (st: { x: number; z: number; tx: number; tz: number }, d: number, h: number): [number, number, number] => {
+      const nx = -st.tz;
+      const nz = st.tx;
+      return [st.x + nx * (d + dOff), cy + h + yOff, st.z + nz * (d + dOff)];
+    };
+
+    // 1. Swept longitudinal curved faces across all spline stations
+    for (let k = 0; k < stCount - 1; k++) {
+      const st0 = stations[k];
+      const st1 = stations[k + 1];
+      const u0 = uShift + st0.s * 0.85;
+      const u1 = uShift + st1.s * 0.85;
+      const nxMid = -(st0.tz + st1.tz) * 0.5;
+      const nzMid = (st0.tx + st1.tx) * 0.5;
+      const nLen = Math.max(1e-6, Math.hypot(nxMid, nzMid));
+      const nx = nxMid / nLen;
+      const nz = nzMid / nLen;
+
+      for (let i = 0; i < pCount; i++) {
+        const a = prof[i];
+        const b = prof[(i + 1) % pCount];
+        const v0 = ptAt(st0, a[0], a[1]);
+        const v1 = ptAt(st1, a[0], a[1]);
+        const v2 = ptAt(st1, b[0], b[1]);
+        const v3 = ptAt(st0, b[0], b[1]);
+
+        const ed = b[0] - a[0];
+        const eh = b[1] - a[1];
+        const elen = Math.max(1e-6, Math.hypot(ed, eh));
+        const fnD = eh / elen;
+        const fnH = -ed / elen;
+        const wnx = nx * fnD;
+        const wny = fnH;
+        const wnz = nz * fnD;
+
+        const baseIdx = positions.length / 3;
+        positions.push(...v0, ...v1, ...v2, ...v3);
+        normals.push(wnx, wny, wnz, wnx, wny, wnz, wnx, wny, wnz, wnx, wny, wnz);
+        uvs.push(u0, a[2], u1, a[2], u1, b[2], u0, b[2]);
+        indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx, baseIdx + 2, baseIdx + 3);
+      }
+    }
+
+    // 2. End-grain caps at start (stations[0]) and end (stations[stCount - 1])
+    for (const isEnd of [false, true]) {
+      const st = isEnd ? stations[stCount - 1] : stations[0];
+      const side = isEnd ? 1 : -1;
+      const center = ptAt(st, 0, 0);
+      const cIdx = positions.length / 3;
+      positions.push(...center);
+      normals.push(st.tx * side, 0, st.tz * side);
+      uvs.push(0.5, 0.5);
+      for (let i = 0; i < pCount; i++) {
+        const pt = prof[i];
+        const w = ptAt(st, pt[0], pt[1]);
+        positions.push(...w);
+        normals.push(st.tx * side, 0, st.tz * side);
+        uvs.push(0.5 + pt[0] * 1.4, 0.5 + pt[1] * 1.4);
+      }
+      for (let i = 0; i < pCount; i++) {
+        const nIdx = (i + 1) % pCount;
+        if (side > 0) indices.push(cIdx, cIdx + 1 + i, cIdx + 1 + nIdx);
+        else indices.push(cIdx, cIdx + 1 + nIdx, cIdx + 1 + i);
+      }
+    }
+  }
+
   /** Appends one chamfered/beveled heavy wooden railway sleeper block with grain-aligned world UVs! */
   private appendChamferedSleeper(
     positions: number[],
@@ -711,14 +887,12 @@ export class SuperDuperFlowerBedSystem {
     for (let t = 0; t < tiers; t++) {
       const cy = tierH * (t + 0.5);
       const stagger = t % 2 === 1 ? p.sleeperLengthM * 0.5 : 0;
-      const segs = this.resampleByArcLength(poly, p.sleeperLengthM, stagger);
-      for (let i = 0; i < segs.length; i++) {
-        const seg = segs[i];
-        this.appendChamferedSleeper(
+      const curvedSegs = this.sampleCurvedSleeperSegments(poly, p.sleeperLengthM, stagger, 5);
+      for (let i = 0; i < curvedSegs.length; i++) {
+        this.appendCurvedSleeper(
           sPos, sNorm, sUv, sIdx,
-          seg.x, cy, seg.z,
-          seg.tx, seg.tz,
-          seg.len, tierH * 0.985, p.sleeperDepthM,
+          curvedSegs[i].stations,
+          cy, tierH * 0.985, p.sleeperDepthM,
           t * 101 + i * 7 + 1,
           p.organicJitter,
           p.sleeperEdgeRoundness ?? 0.45
