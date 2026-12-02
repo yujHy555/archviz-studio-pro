@@ -33,6 +33,7 @@ class ArchvizBridgeProps(bpy.types.PropertyGroup):
         name="Library Category",
         description="Category in Archviz Studio Pro Model Library where this object will be saved",
         items=[
+            ("PlantFactory", "PlantFactory", "PlantFactory procedural vegetation, grass clumps, shrubs & trees"),
             ("Shop Fitting", "Shop Fitting", "Retail displays, counters, shelving & shop fitting fixtures"),
             ("Living", "Living", "Living room & lounge furniture"),
             ("Bedroom", "Bedroom", "Beds & bedroom furniture"),

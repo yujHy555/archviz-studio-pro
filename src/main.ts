@@ -56,6 +56,7 @@ import {
 import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
 import { SuperDuperHorizonsSystem } from './environment/SuperDuperHorizonsSystem';
 import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
+import { SuperDuperGrassPainterSystem } from './environment/SuperDuperGrassPainterSystem';
 import { AmbientBirdsSystem, BirdBehaviorPreset, BirdAnimationPreset } from './environment/AmbientBirdsSystem';
 import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
 import { SuperDuperPoolSystem } from './materials/SuperDuperPoolSystem';
@@ -282,6 +283,8 @@ class ArchvizStudioProApp {
   private horizonBackdrop!: HorizonBackdropSystem;
   private superDuperHorizons!: SuperDuperHorizonsSystem;
   private lushGrass!: Lush3DGrassSystem;
+  private realGrassPainter!: SuperDuperGrassPainterSystem;
+  private macroAntiTileTex: DynamicTexture | null = null;
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
   private superDuperPools!: SuperDuperPoolSystem;
@@ -423,10 +426,10 @@ class ArchvizStudioProApp {
 
     this.scene.activeCamera = this.orbitCam;
 
-    // Razor-Thin Unobtrusive Architectural Selection Outline Layer!
+    // Bubblegum Pink Soft-Glow Architectural Selection Outline Layer!
     this.highlightLayer = new HighlightLayer('archvizBlueSelectionOutline', this.scene, {
-      blurHorizontalSize: 0.22,
-      blurVerticalSize: 0.22,
+      blurHorizontalSize: 0.48,
+      blurVerticalSize: 0.48,
       mainTextureRatio: 1.0,
     });
     this.highlightLayer.innerGlow = false;
@@ -618,6 +621,21 @@ class ArchvizStudioProApp {
       return this.activeDesign?.isEmptyPlot ? 0 : -0.19;
     };
     this.lushGrass.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
+    this.realGrassPainter = new SuperDuperGrassPainterSystem(this.scene);
+    this.realGrassPainter.sampleGroundY = (x, z) => {
+      const ty = this.terrainSystem?.getHeightAt(x, z);
+      if (ty !== null && ty !== undefined) return ty;
+      return this.activeDesign?.isEmptyPlot ? 0 : -0.005;
+    };
+    this.realGrassPainter.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
+    this.realGrassPainter.onCameraLock = (locked) => {
+      if (locked) this.orbitCam.detachControl();
+      else this.orbitCam.attachControl(this.canvas, true);
+    };
+    this.realGrassPainter.onStatusToast = (msg) => this.toast(msg);
+    this.realGrassPainter.onActiveChanged = (on) => {
+      document.getElementById('btnRealGrassPainter')?.classList.toggle('active', on);
+    };
     this.scatterBrush = new ScatterBrushSystem(this.scene, this.matMgr);
     this.scatterBrush.sampleGroundY = (x, z) => {
       const ty = this.terrainSystem?.getHeightAt(x, z);
@@ -1548,6 +1566,7 @@ class ArchvizStudioProApp {
     this.camDirector?.setHelpersVisible(!active);
     this.spawnNpcSys?.setInGameOrPlayerMode(active);
     this.superDuperFlowerBeds?.setGameMode(active);
+    this.realGrassPainter?.setGameMode(active);
 
     if (active) {
       this.clearSelection();
@@ -2504,6 +2523,7 @@ class ArchvizStudioProApp {
       meshPbrTweaks: this.captureMeshPbrTweaks(),
       superDuperPools: this.superDuperPools?.exportAll() || [],
       superDuperFlowerBeds: (this.superDuperFlowerBeds?.exportAll() || []) as unknown as ProjectSnapshot['superDuperFlowerBeds'],
+      paintedRealGrass: this.realGrassPainter?.exportAll() || [],
       superDuperSmartEdges: (this.superDuperSmartEdge?.exportAll() || {}) as unknown as Record<string, Record<string, unknown>>,
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
       customPlotSpec: this.activeDesign.isEmptyPlot
@@ -2696,6 +2716,9 @@ class ArchvizStudioProApp {
       if (snap.superDuperFlowerBeds) {
         this.superDuperFlowerBeds?.restoreAll(snap.superDuperFlowerBeds as unknown as SerializedFlowerBed[]);
       }
+      if (snap.paintedRealGrass) {
+        this.realGrassPainter?.restoreAll(snap.paintedRealGrass);
+      }
       if (snap.superDuperSmartEdges) {
         this.superDuperSmartEdge?.restoreAll(snap.superDuperSmartEdges as unknown as Record<string, SuperDuperSmartEdgeParams>);
       }
@@ -2733,7 +2756,7 @@ class ArchvizStudioProApp {
   // ==================== LIGHT-BLUE SELECTION OUTLINE & INSPECTOR ====================
   private applyLightBlueOutline(meshes: AbstractMesh[]): void {
     this.highlightLayer.removeAllMeshes();
-    const skyBlue = Color3.FromHexString('#2b8fb5');
+    const skyBlue = Color3.FromHexString('#ff6ec7');
     // Cap stencil-blur outline vertex budget so selecting ultra-detailed 50k-tri SketchUp models never tanks WebGPU FPS!
     let added = 0;
     let totalVerts = 0;
@@ -2853,7 +2876,7 @@ class ArchvizStudioProApp {
 
   private refreshMultiSelectHighlights(): void {
     this.highlightLayer.removeAllMeshes();
-    const col = Color3.FromHexString('#2b8fb5');
+    const col = Color3.FromHexString('#ff6ec7');
     for (const node of this.multiSelectedNodes) {
       if (node instanceof Mesh) {
         this.highlightLayer.addMesh(node, col);
@@ -3129,6 +3152,11 @@ class ArchvizStudioProApp {
     (document.getElementById('valInspBump') as HTMLElement).textContent = bump.toFixed(2);
     (document.getElementById('slInspUv') as HTMLInputElement).value = String(uvScale);
     (document.getElementById('valInspUv') as HTMLElement).textContent = `${uvScale.toFixed(2)}×`;
+    const slAnti = document.getElementById('slInspAntiTile') as HTMLInputElement | null;
+    const valAnti = document.getElementById('valInspAntiTile');
+    const antiVal = mat.detailMap?.isEnabled ? Math.min(1, (mat.detailMap.diffuseBlendLevel || 0) / 0.55) : 0;
+    if (slAnti) slAnti.value = String(antiVal);
+    if (valAnti) valAnti.textContent = `${Math.round(antiVal * 100)}%`;
     (document.getElementById('inspAlbedoColor') as HTMLInputElement).value = mat.albedoColor.toHexString();
 
     // Sync Per-Object POM Micro-Displacement controls
@@ -5233,8 +5261,8 @@ class ArchvizStudioProApp {
       }
 
       const isShift = Boolean(info.event.shiftKey);
-      // Do not hijack clicks when dragging a Flower Bed Bezier handle or drawing a new Flower Bed spline!
-      if (this.superDuperFlowerBeds?.drawModeActive || pick.pickedMesh?.metadata?.flowerBedHandle) {
+      // Do not hijack clicks when painting Real 3D Grass, dragging a Flower Bed Bezier handle, or drawing a Flower Bed spline!
+      if (this.realGrassPainter?.active || this.superDuperFlowerBeds?.drawModeActive || pick.pickedMesh?.metadata?.flowerBedHandle) {
         return;
       }
       const hitBedId = this.superDuperFlowerBeds?.getBedIdFromMesh(pick.pickedMesh) || null;
@@ -5328,6 +5356,14 @@ class ArchvizStudioProApp {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
+        if (this.realGrassPainter?.active) {
+          if (e.shiftKey) {
+            if (this.realGrassPainter.redoStroke()) this.toast('🌱 Real Grass Redo (Ctrl+Shift+Z)');
+          } else {
+            if (this.realGrassPainter.undoStroke()) this.toast('🌱 Real Grass Undo (Ctrl+Z)');
+          }
+          return;
+        }
         if (this.cubeGrid.active) {
           if (e.shiftKey) {
             if (this.cubeGrid.redo()) this.toast('CubeGrid Redo (Ctrl+Shift+Z)');
@@ -5995,10 +6031,21 @@ class ArchvizStudioProApp {
 
     // 3F. Super Duper Flower Bed Producer — Starts cleanly in Draw Spline Mode (ZERO bed created by default until user draws or picks a shape!)
     document.getElementById('btnFlowerBedProducer')?.addEventListener('click', () => {
+      if (this.realGrassPainter?.active) this.realGrassPainter.setActive(false);
       const tgt = this.orbitCam.target;
       const sx = Math.abs(tgt.x) < 40 ? tgt.x : 0;
       const sz = Math.abs(tgt.z) < 40 ? tgt.z + 6.5 : 10.5;
       this.superDuperFlowerBeds.startDrawMode({ x: sx, z: sz });
+    });
+
+    // 3G. Super Duper Real 3D Grass Painter (4-LOD Draco PlantFactory + Half-Sphere Contour Brush + Dedicated Pie Menu!)
+    document.getElementById('btnRealGrassPainter')?.addEventListener('click', () => {
+      const next = !this.realGrassPainter.active;
+      if (next) {
+        this.superDuperFlowerBeds?.stopDrawMode();
+        this.clearSelection();
+      }
+      this.realGrassPainter.setActive(next);
     });
 
     // 3E. Super Duper Smart Edge — Triple-AAA Round Bevel Edge Shader (WebGPU + WebGL2) with Draggable Pie Menu & Inspector!
@@ -7085,6 +7132,7 @@ class ArchvizStudioProApp {
     }
     const birdAnchor = this.charController?.active ? this.charController.position : this.orbitCam?.target;
     this.ambientBirds?.update(dt, birdAnchor);
+    this.realGrassPainter?.update(dt);
 
     // Dynamically scale Right-Mouse-Button pan speed AND strictly prevent Editor Camera from clipping beneath the floor/terrain!
     if (this.scene.activeCamera === this.orbitCam) {
@@ -7861,6 +7909,69 @@ class ArchvizStudioProApp {
     bindRange('slInspBump', 'valInspBump', (v) => v.toFixed(2), (v) => {
       const mat = this.getSelectedPrimaryMaterial();
       if (mat?.bumpTexture) mat.bumpTexture.level = v;
+    });
+    // Next-Gen UE5 Macro Anti-Tiling Detail Map (breaks up distance/aerial repetition while keeping 3rd-person close-up clarity 100% sharp!)
+    bindRange('slInspAntiTile', 'valInspAntiTile', (v) => `${Math.round(v * 100)}%`, (v) => {
+      const mat = this.getSelectedPrimaryMaterial();
+      if (!mat) return;
+      if (v <= 0.01) {
+        mat.detailMap.isEnabled = false;
+        mat.detailMap.diffuseBlendLevel = 0;
+        mat.detailMap.roughnessBlendLevel = 0;
+      } else {
+        if (!this.macroAntiTileTex) {
+          const S = 512;
+          const dt = new DynamicTexture('UE5_MacroAntiTile_fBm', { width: S, height: S }, this.scene, true);
+          const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
+          const img = ctx.createImageData(S, S);
+          const hash2 = (ix: number, iy: number, per: number, sd: number) => {
+            const wx = ((ix % per) + per) % per;
+            const wy = ((iy % per) + per) % per;
+            const q = Math.sin(wx * 127.1 + wy * 311.7 + sd * 73.1) * 43758.5453;
+            return q - Math.floor(q);
+          };
+          const vN = (u: number, vv: number, per: number, sd: number) => {
+            const x = u * per, y = vv * per;
+            const ix = Math.floor(x), iy = Math.floor(y);
+            const fx = x - ix, fy = y - iy;
+            const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+            const a = hash2(ix, iy, per, sd), b = hash2(ix + 1, iy, per, sd);
+            const c = hash2(ix, iy + 1, per, sd), d = hash2(ix + 1, iy + 1, per, sd);
+            return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+          };
+          for (let y = 0; y < S; y++) {
+            const vv = y / S;
+            for (let x = 0; x < S; x++) {
+              const u = x / S;
+              const n =
+                vN(u, vv, 4, 1) * 0.50 +
+                vN(u, vv, 9, 2) * 0.30 +
+                vN(u, vv, 21, 3) * 0.20;
+              // Neutral 128 mean so close-up 3rd-person albedo stays 100% faithful!
+              const lum = Math.max(64, Math.min(192, Math.round(128 + (n - 0.5) * 112)));
+              const idx = (y * S + x) * 4;
+              img.data[idx] = lum;       // R: macro diffuse variation
+              img.data[idx + 1] = 128;   // G: flat normal X (preserves 3rd-person normal crispness!)
+              img.data[idx + 2] = lum;   // B: macro roughness variation
+              img.data[idx + 3] = 128;   // A: flat normal Y
+            }
+          }
+          ctx.putImageData(img, 0, 0);
+          dt.wrapU = Texture.WRAP_ADDRESSMODE;
+          dt.wrapV = Texture.WRAP_ADDRESSMODE;
+          // Irrational macro frequency (~12x larger than base PBR tiles) breaks up all visible grid seams!
+          dt.uScale = 0.083;
+          dt.vScale = 0.083;
+          dt.anisotropicFilteringLevel = 4;
+          dt.update(true);
+          this.macroAntiTileTex = dt;
+        }
+        mat.detailMap.texture = this.macroAntiTileTex;
+        mat.detailMap.isEnabled = true;
+        mat.detailMap.diffuseBlendLevel = v * 0.55;
+        mat.detailMap.roughnessBlendLevel = v * 0.45;
+        mat.detailMap.bumpLevel = 0.0; // Strictly 0 so close-up 3rd-person normal detail stays 100% razor-sharp!
+      }
     });
     // Custom PBR Texture Map Uploaders (Diffuse / Normal / Roughness) directly from Material Inspector!
     const bindTexUpload = (inputId: string, slot: 'diffuse' | 'normal' | 'rough') => {

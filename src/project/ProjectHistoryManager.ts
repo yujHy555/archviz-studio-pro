@@ -41,6 +41,18 @@ export interface ProjectSnapshot {
     nodes: Array<{ x: number; z: number; inX: number; inZ: number; outX: number; outZ: number }>;
     params: Record<string, unknown>;
   }>;
+  paintedRealGrass?: Array<{
+    x: number;
+    y: number;
+    z: number;
+    nx: number;
+    ny: number;
+    nz: number;
+    yaw: number;
+    clumpScale: number;
+    grassHeight: number;
+    jitter: number;
+  }>;
   superDuperSmartEdges?: Record<string, Record<string, unknown>>;
   hiddenArchMeshNames?: string[];
   customPlotSpec?: {
