@@ -101,6 +101,11 @@ export class MapNgTerrainSystem {
   private readonly texSize = 2048;
   private readonly tileSize = 256;
   private splatWeights: Float32Array = new Float32Array(2048 * 2048);
+  private outerCollarMeshes: Mesh[] = [];
+  private outerCollarMat: PBRMaterial | null = null;
+  private strokeStartHeights: Float32Array | null = null;
+  private strokeStartSplat: Float32Array | null = null;
+  public onStrokeUndoReady?: (action: { label: string; undo: () => void; redo: () => void }) => void;
   private layerA: TerrainPaintMaterialId = 'grass';
   private layerB: TerrainPaintMaterialId = 'soil';
   public uvScaleA = 14.0;
@@ -218,12 +223,71 @@ export class MapNgTerrainSystem {
 
   public disposeTerrain(): void {
     if (this.terrainMesh) { this.terrainMesh.dispose(); this.terrainMesh = null; }
+    for (const c of this.outerCollarMeshes) c.dispose();
+    this.outerCollarMeshes = [];
+    if (this.outerCollarMat) { this.outerCollarMat.dispose(); this.outerCollarMat = null; }
     if (this.albedoTex) { this.albedoTex.dispose(); this.albedoTex = null; }
     if (this.bumpTex) { this.bumpTex.dispose(); this.bumpTex = null; }
     if (this.terrainMat) { this.terrainMat.dispose(); this.terrainMat = null; }
     this.isActive = false;
     this.satellitePixels = null;
     if (this.brushRing) this.brushRing.isVisible = false;
+  }
+
+  /**
+   * Builds 4 watertight outer grass collar strips from the sculpted terrain perimeter (±widthM/2, ±depthM/2)
+   * out to ±125m (overlapping the 104m hollow horizon ring!) so Sculpting Mode NEVER shows a circular moat/gap!
+   */
+  private buildOuterSculptCollar(): void {
+    for (const c of this.outerCollarMeshes) c.dispose();
+    this.outerCollarMeshes = [];
+    if (this.outerCollarMat) { this.outerCollarMat.dispose(); this.outerCollarMat = null; }
+
+    const hw = this.widthM * 0.5;
+    const hd = this.depthM * 0.5;
+    const outer = Math.max(125, Math.max(hw, hd) + 60);
+    if (outer <= hw + 0.5) return;
+
+    const origLawn = this.scene.getMeshByName('Site_AAA_Estate_Lawn');
+    let collarMat = origLawn?.material || null;
+    if (!collarMat) {
+      const m = new PBRMaterial('TerrainOuterCollarMat', this.scene);
+      const t = new Texture('/assets/textures/garden_lawn_pbr/diffuse.jpg', this.scene);
+      t.wrapU = Texture.WRAP_ADDRESSMODE;
+      t.wrapV = Texture.WRAP_ADDRESSMODE;
+      m.albedoTexture = t;
+      m.roughness = 0.92;
+      m.metallic = 0.0;
+      this.outerCollarMat = m;
+      collarMat = m;
+    }
+
+    const makeStrip = (name: string, x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      if (w < 0.1 || d < 0.1) return;
+      const g = MeshBuilder.CreateGround(name, { width: w, height: d, subdivisions: 2 }, this.scene);
+      g.position.set((x0 + x1) * 0.5, -0.02, (z0 + z1) * 0.5);
+      const uvs = g.getVerticesData('uv');
+      const pos = g.getVerticesData('position');
+      if (uvs && pos) {
+        for (let i = 0; i < pos.length / 3; i++) {
+          uvs[i * 2] = (pos[i * 3] + g.position.x) / 4.2;
+          uvs[i * 2 + 1] = (pos[i * 3 + 2] + g.position.z) / 4.2;
+        }
+        g.setVerticesData('uv', uvs);
+      }
+      g.material = collarMat;
+      g.receiveShadows = true;
+      g.isPickable = false;
+      g.freezeWorldMatrix();
+      this.outerCollarMeshes.push(g);
+    };
+
+    makeStrip('TerrainOuterCollar_N', -outer, outer, hd - 0.15, outer);
+    makeStrip('TerrainOuterCollar_S', -outer, outer, -outer, -hd + 0.15);
+    makeStrip('TerrainOuterCollar_W', -outer, -hw + 0.15, -hd + 0.15, hd - 0.15);
+    makeStrip('TerrainOuterCollar_E', hw - 0.15, outer, -hd + 0.15, hd - 0.15);
   }
 
   /**
@@ -368,6 +432,7 @@ export class MapNgTerrainSystem {
     };
 
     this.terrainMesh = mesh;
+    this.buildOuterSculptCollar();
     this.isActive = true;
     this.onTerrainChanged?.();
     return mesh;
@@ -431,11 +496,66 @@ export class MapNgTerrainSystem {
 
   public beginStroke(worldPos: Vector3): void {
     this.flattenTargetY = this.getHeightAt(worldPos.x, worldPos.z);
+    if (this.activeTool === 'sculpt' && this.heights.length > 0) {
+      this.strokeStartHeights = new Float32Array(this.heights);
+      this.strokeStartSplat = null;
+    } else if (this.activeTool === 'paint' && this.splatWeights.length > 0) {
+      this.strokeStartSplat = new Float32Array(this.splatWeights);
+      this.strokeStartHeights = null;
+    }
   }
 
   public endStroke(): void {
     this.flattenTargetY = null;
     if (this.terrainMesh) this.terrainMesh.refreshBoundingInfo(true);
+
+    if (this.strokeStartHeights && this.terrainMesh) {
+      const before = this.strokeStartHeights;
+      const after = new Float32Array(this.heights);
+      let changed = false;
+      for (let i = 0; i < before.length; i++) {
+        if (Math.abs(before[i] - after[i]) > 1e-4) { changed = true; break; }
+      }
+      if (changed) {
+        const applyHeights = (arr: Float32Array) => {
+          if (!this.terrainMesh) return;
+          this.heights.set(arr);
+          for (let i = 0; i < arr.length; i++) this.positions[i * 3 + 1] = arr[i];
+          this.recomputeNormalsRegion(0, this.res, 0, this.res);
+          this.terrainMesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
+          this.terrainMesh.updateVerticesData(VertexBuffer.NormalKind, this.normals);
+          this.terrainMesh.refreshBoundingInfo(true);
+          this.onTerrainChanged?.();
+        };
+        this.onStrokeUndoReady?.({
+          label: `Terrain Sculpt (${this.sculptMode})`,
+          undo: () => applyHeights(before),
+          redo: () => applyHeights(after),
+        });
+      }
+      this.strokeStartHeights = null;
+    } else if (this.strokeStartSplat && this.albedoTex) {
+      const before = this.strokeStartSplat;
+      const after = new Float32Array(this.splatWeights);
+      let changed = false;
+      for (let i = 0; i < before.length; i += 8) {
+        if (Math.abs(before[i] - after[i]) > 1e-3) { changed = true; break; }
+      }
+      if (changed) {
+        const applySplat = (arr: Float32Array) => {
+          this.splatWeights.set(arr);
+          this.redrawSplatRect(0, 0, this.texSize - 1, this.texSize - 1);
+          this.onTerrainChanged?.();
+        };
+        this.onStrokeUndoReady?.({
+          label: 'Terrain Paint',
+          undo: () => applySplat(before),
+          redo: () => applySplat(after),
+        });
+      }
+      this.strokeStartSplat = null;
+    }
+
     this.onTerrainChanged?.();
   }
 

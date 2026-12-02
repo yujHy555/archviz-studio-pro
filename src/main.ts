@@ -54,7 +54,7 @@ import {
 } from './terrain/MapNgTerrainSystem';
 import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
 import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
-import { AmbientBirdsSystem, BirdBehaviorPreset } from './environment/AmbientBirdsSystem';
+import { AmbientBirdsSystem, BirdBehaviorPreset, BirdAnimationPreset } from './environment/AmbientBirdsSystem';
 import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
 import { SuperDuperPoolSystem } from './materials/SuperDuperPoolSystem';
 import { SuperDuperSmartEdgeSystem, SuperDuperSmartEdgeParams } from './materials/SuperDuperSmartEdgeSystem';
@@ -548,6 +548,11 @@ class ArchvizStudioProApp {
     );
     this.surfacePlacer = new InteractiveSurfacePlacer(this.scene, this.matMgr);
     this.terrainSystem = new MapNgTerrainSystem(this.scene, this.sunRig.shadowGen);
+    this.terrainSystem.onStrokeUndoReady = (act) => {
+      this.quickUndoStack.push(act);
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+    };
     this.horizonBackdrop = new HorizonBackdropSystem(this.scene);
     this.ambientBirds = new AmbientBirdsSystem(this.scene);
     this.superDuperMats = new SuperDuperMaterialSystem(this.scene);
@@ -5677,12 +5682,56 @@ class ArchvizStudioProApp {
     btnScatterTop?.addEventListener('click', openScatterPie);
     btnScatterSide?.addEventListener('click', openScatterPie);
 
-    // 3B. Distant Ambient Birds Preset Selector
+    // 3B. Super Duper Birds System (Articulated Skinned glTF Flocking & Wing Animation Controls!)
     const selBirds = document.getElementById('selAmbientBirds') as HTMLSelectElement | null;
     selBirds?.addEventListener('change', () => {
       const preset = selBirds.value as BirdBehaviorPreset;
       this.ambientBirds?.setPreset(preset);
-      this.toast(`🕊️ Ambient Birds → ${selBirds.options[selBirds.selectedIndex]?.text || preset}`);
+      this.toast(`🕊️ Super Duper Birds → ${selBirds.options[selBirds.selectedIndex]?.text || preset}`);
+    });
+    const selBirdAnim = document.getElementById('selBirdAnimPreset') as HTMLSelectElement | null;
+    selBirdAnim?.addEventListener('change', () => {
+      const ap = selBirdAnim.value as BirdAnimationPreset;
+      this.ambientBirds?.setAnimationPreset(ap);
+      this.toast(`🕊️ Wing Animation → ${selBirdAnim.options[selBirdAnim.selectedIndex]?.text || ap}`);
+    });
+    const slBirdCount = document.getElementById('slBirdCount') as HTMLInputElement | null;
+    const valBirdCount = document.getElementById('valBirdCount');
+    const syncBirdSizeButtons = (n: number) => {
+      document.querySelectorAll<HTMLButtonElement>('.bird-size-preset').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.birds) === n);
+      });
+      if (slBirdCount) slBirdCount.value = String(n);
+      if (valBirdCount) valBirdCount.textContent = `${n} birds`;
+    };
+    document.querySelectorAll<HTMLButtonElement>('.bird-size-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const n = Number(btn.dataset.birds || 15);
+        this.ambientBirds?.setBirdCount(n);
+        syncBirdSizeButtons(n);
+      });
+    });
+    slBirdCount?.addEventListener('input', () => {
+      const n = Number(slBirdCount.value);
+      this.ambientBirds?.setBirdCount(n);
+      syncBirdSizeButtons(n);
+    });
+    const bindBirdRange = (id: string, valId: string, fmt: (v: number) => string, apply: (v: number) => void) => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      const out = document.getElementById(valId);
+      el?.addEventListener('input', () => {
+        const v = Number(el.value);
+        if (out) out.textContent = fmt(v);
+        apply(v);
+      });
+    };
+    bindBirdRange('slBirdAlt', 'valBirdAlt', (v) => `${Math.round(v)} m`, (v) => { this.ambientBirds.params.altitudeM = v; });
+    bindBirdRange('slBirdSpeed', 'valBirdSpeed', (v) => `${v.toFixed(2)}×`, (v) => { this.ambientBirds.params.flightSpeed = v; });
+    bindBirdRange('slBirdSpread', 'valBirdSpread', (v) => `${Math.round(v)} m`, (v) => { this.ambientBirds.params.flockSpreadM = v; });
+    bindBirdRange('slBirdScale', 'valBirdScale', (v) => `${v.toFixed(2)}×`, (v) => { this.ambientBirds.setBirdScale(v); });
+    bindBirdRange('slBirdWingRate', 'valBirdWingRate', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.ambientBirds.params.wingSpeedMult = v;
+      this.ambientBirds.syncAnimationSpeeds();
     });
 
     // 3C. Super Duper Procedural + PBR Materials (Mown Grass, Pro Concrete, Pro Glass) + Draggable Zero-Blur Pie Menu!
@@ -6214,8 +6263,16 @@ class ArchvizStudioProApp {
 
     const ensureTerrainReadyForBrush = () => {
       if (!this.terrainSystem.isActive) {
-        const flatLand = this.scene.getMeshByName('Plot_Land_Surface') || this.scene.getMeshByName('Site_AAA_Estate_Lawn');
-        if (flatLand) flatLand.setEnabled(false);
+        // Hide ALL flat ground/lawn meshes under the sculptable center so Sculpt Lower carves cleanly downwards!
+        for (const m of this.scene.meshes) {
+          if (!m || m.isDisposed()) continue;
+          const n = m.name;
+          if (n === 'Plot_Land_Surface' || n === 'Site_AAA_Estate_Lawn' || n.startsWith('PoolCut_Lawn_')) {
+            m.setEnabled(false);
+            m.isVisible = false;
+            m.isPickable = false;
+          }
+        }
         const w = Math.max(60, this.activeDesign?.widthM ? this.activeDesign.widthM * 2.2 : 120);
         const d = Math.max(60, this.activeDesign?.depthM ? this.activeDesign.depthM * 2.2 : 120);
         this.terrainSystem.createTerrain({

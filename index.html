@@ -1658,16 +1658,6 @@
           </div>
 
           <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
-            <div style="font-size: 10px; font-weight: 700; color: #7dd3fc; letter-spacing: 0.05em; margin-bottom: 5px">🕊️ DISTANT AMBIENT BIRDS</div>
-            <select id="selAmbientBirds" class="studio-select" title="Distant realistic ambient birds with flight behaviour presets">
-              <option value="off">Off</option>
-              <option value="thermal_soar" selected>Soaring Thermal Circles</option>
-              <option value="migrating_flock">Distant Migrating Flock (V-Formation)</option>
-              <option value="coastal_glide">Gentle Coastal Glide</option>
-            </select>
-          </div>
-
-          <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18)">
             <div style="font-size: 10px; font-weight: 700; color: #6ee7b7; letter-spacing: 0.05em; margin-bottom: 5px">🌿 PER-OBJECT SCATTER PIE MENU</div>
             <div style="font-size: 10px; color: #94a3b8; margin-bottom: 5px; line-height: 1.35">Select any tree, plant, rock, or object in the scene, then open the radial Scatter Pie Menu (<strong>Shift+X</strong>) for per-object scattering settings.</div>
             <button id="btnToggleScatterBrush" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🌿 Open Scatter Pie Menu [⇧X]</button>
@@ -1685,6 +1675,62 @@
               </div>
               <input id="slPomDepth" type="range" min="0.01" max="0.10" step="0.005" value="0.045" class="studio-range" />
             </div>
+          </div>
+        </div>
+
+        <!-- SUPER DUPER BIRDS SYSTEM (ARTICULATED SKINNED FLOCK ENGINE) -->
+        <div class="section-heading">🕊️ SUPER DUPER BIRDS SYSTEM</div>
+        <div style="margin-bottom: 10px">
+          <div style="font-size: 10px; color: #94a3b8; margin-bottom: 5px">Flocking Behaviour Preset</div>
+          <select id="selAmbientBirds" class="studio-select" style="margin-bottom: 6px" title="Articulated animated birds flocking pattern">
+            <option value="off">Off</option>
+            <option value="thermal_soar" selected>Thermal Soaring Circles</option>
+            <option value="migrating_flock">V-Formation Migration</option>
+            <option value="murmuration_swirl">3D Murmuration Swirl</option>
+            <option value="courtyard_orbit">Estate Courtyard Patrol</option>
+            <option value="coastal_glide">Distant Horizon Glide</option>
+          </select>
+
+          <div style="font-size: 10px; color: #94a3b8; margin-bottom: 5px">Wing Animation Preset</div>
+          <select id="selBirdAnimPreset" class="studio-select" style="margin-bottom: 6px" title="Wing flapping & glide animation cadence">
+            <option value="natural_cruise" selected>Natural Cruise (Flap + Glide)</option>
+            <option value="soaring_glide">Lazy Thermal Glide</option>
+            <option value="active_flock">Active Coordinated Flapping</option>
+            <option value="swift_dart">Swift Coastal Dart</option>
+            <option value="slow_cinematic">Slow-Mo Cinematic Showcase</option>
+          </select>
+
+          <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-bottom: 7px">
+            <button type="button" class="chip-btn bird-size-preset" data-birds="5" style="padding: 3px 2px; font-size: 9px">5</button>
+            <button type="button" class="chip-btn bird-size-preset active" data-birds="15" style="padding: 3px 2px; font-size: 9px">15</button>
+            <button type="button" class="chip-btn bird-size-preset" data-birds="30" style="padding: 3px 2px; font-size: 9px">30</button>
+            <button type="button" class="chip-btn bird-size-preset" data-birds="50" style="padding: 3px 2px; font-size: 9px">50</button>
+            <button type="button" class="chip-btn bird-size-preset" data-birds="75" style="padding: 3px 2px; font-size: 9px">75</button>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-head"><span>Flock Size</span><span id="valBirdCount" class="slider-val">15 birds</span></div>
+            <input id="slBirdCount" type="range" min="5" max="75" step="5" value="15" class="studio-range" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><span>Flight Altitude</span><span id="valBirdAlt" class="slider-val">28 m</span></div>
+            <input id="slBirdAlt" type="range" min="10" max="70" step="2" value="28" class="studio-range" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><span>Flight Speed</span><span id="valBirdSpeed" class="slider-val">1.00×</span></div>
+            <input id="slBirdSpeed" type="range" min="0.2" max="2.5" step="0.05" value="1.0" class="studio-range" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><span>Flock Spread</span><span id="valBirdSpread" class="slider-val">64 m</span></div>
+            <input id="slBirdSpread" type="range" min="20" max="140" step="4" value="64" class="studio-range" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><span>Bird Size</span><span id="valBirdScale" class="slider-val">1.00×</span></div>
+            <input id="slBirdScale" type="range" min="0.4" max="2.5" step="0.05" value="1.0" class="studio-range" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><span>Wing Flap Rate</span><span id="valBirdWingRate" class="slider-val">1.00×</span></div>
+            <input id="slBirdWingRate" type="range" min="0.2" max="2.5" step="0.05" value="1.0" class="studio-range" />
           </div>
         </div>
 

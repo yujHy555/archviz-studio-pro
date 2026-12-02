@@ -203,8 +203,8 @@ export class DynamicSkyCloudsSystem {
           sky = groundCol;
         }
 
-        // Physical Mie solar halo & crisp sun disc (attenuated by night & storm)
-        float dayVis = (1.0 - uNightFactor * 0.92) * (1.0 - uStorminess * 0.75);
+        // Physical Mie solar halo & crisp sun disc (completely hidden at night so ONLY the single detailed Moon appears!)
+        float dayVis = (1.0 - smoothstep(0.12, 0.78, uNightFactor)) * (1.0 - uStorminess * 0.75);
         float mieGlow = pow(max(sunDot, 0.0), 8.0) * 0.35 + pow(max(sunDot, 0.0), 64.0) * 0.85;
         float sunDisc = smoothstep(0.9991, 0.9997, sunDot) * 2.4;
         sky += uSunColor * (mieGlow + sunDisc) * dayVis;
