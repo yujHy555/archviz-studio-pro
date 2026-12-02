@@ -679,7 +679,7 @@ class ArchvizStudioProApp {
       document.getElementById('btnRealGrassPainter')?.classList.toggle('active', on);
     };
     this.aerialHeroClouds = new AerialHeroCloudSystem(this.scene, this.sunRig.shadowGen);
-    this.archInkPostProcess = new ArchInkPostProcessSystem(this.scene, [this.orbitCam, this.walkCam], () => {
+    this.archInkPostProcess = new ArchInkPostProcessSystem(this.scene, [this.orbitCam, this.walkCam, this.charController.camera], () => {
       const out: AbstractMesh[] = [...this.charController.getPlayerMeshes()];
       // Also preserve Lowpoly Male Standing reference figure in standard PBR when in Editor World-Only Ink Mode!
       for (const m of this.scene.meshes) {
@@ -1779,7 +1779,12 @@ class ArchvizStudioProApp {
     this.orbitCam.detachControl();
     this.walkCam.detachControl();
     await this.charController.activate(spec, spawnPos, lookTarget, this.activeDesign.storeyHeightM);
+    if (this.archInkPostProcess.settings.mode !== 'world_only') {
+      this.scene.activeCameras = null;
+    }
     this.scene.activeCamera = this.charController.camera;
+    this.sunRig.updateSunAndHdri();
+    this.applyAdaptiveResolution(true);
 
     document.getElementById('btnCamPlayer')?.classList.add('active');
     document.getElementById('btnCamWalk')?.classList.remove('active');
@@ -9074,30 +9079,54 @@ class ArchvizStudioProApp {
     document.getElementById('togHeroCloudGuides')?.addEventListener('change', (e) => {
       this.aerialHeroClouds.setShowGuides((e.target as HTMLInputElement).checked);
     });
+    const selHeroCloudPreset = document.getElementById('selHeroCloudPreset') as HTMLSelectElement | null;
+    selHeroCloudPreset?.addEventListener('change', () => {
+      this.aerialHeroClouds.selectedAssetId = selHeroCloudPreset.value;
+    });
     document.getElementById('btnAddCloudR1')?.addEventListener('click', () => {
       this.aerialHeroClouds.addCloud(1);
-      this.toast(`☁️ Added Hero Cloud on Concentric Circle 1 (40m) — Total: ${this.aerialHeroClouds.clouds.length}`);
+      this.toast(`☁️ Added ${this.aerialHeroClouds.getSelectedAsset().name} on Ring 1 — Total: ${this.aerialHeroClouds.clouds.length}`);
     });
     document.getElementById('btnAddCloudR2')?.addEventListener('click', () => {
       this.aerialHeroClouds.addCloud(2);
-      this.toast(`☁️ Added Hero Cloud on Concentric Circle 2 (74m) — Total: ${this.aerialHeroClouds.clouds.length}`);
+      this.toast(`☁️ Added ${this.aerialHeroClouds.getSelectedAsset().name} on Ring 2 — Total: ${this.aerialHeroClouds.clouds.length}`);
     });
     document.getElementById('btnAddCloudR3')?.addEventListener('click', () => {
       this.aerialHeroClouds.addCloud(3);
-      this.toast(`☁️ Added Hero Cloud on Concentric Circle 3 (114m) — Total: ${this.aerialHeroClouds.clouds.length}`);
+      this.toast(`☁️ Added ${this.aerialHeroClouds.getSelectedAsset().name} on Ring 3 — Total: ${this.aerialHeroClouds.clouds.length}`);
     });
     const inpCloudFile = document.getElementById('inpUploadHeroCloud') as HTMLInputElement | null;
     document.getElementById('btnUploadHeroCloud')?.addEventListener('click', () => inpCloudFile?.click());
     inpCloudFile?.addEventListener('change', () => {
       const f = inpCloudFile.files?.[0];
       if (!f) return;
-      this.aerialHeroClouds.addCustomCloudFile(1, f);
-      this.toast(`☁️ Placed custom Hero Cloud "${f.name}" on Concentric Circle 1!`);
+      const { asset } = this.aerialHeroClouds.addCustomCloudFile(1, f);
+      if (selHeroCloudPreset) {
+        const opt = document.createElement('option');
+        opt.value = asset.id;
+        opt.textContent = asset.name;
+        selHeroCloudPreset.appendChild(opt);
+        selHeroCloudPreset.value = asset.id;
+      }
+      this.toast(`☁️ Added "${f.name}" to Hero 2D Billboard Clouds Library & placed on Ring 1!`);
       inpCloudFile.value = '';
     });
     document.getElementById('btnClearHeroClouds')?.addEventListener('click', () => {
       this.aerialHeroClouds.clearAll();
       this.toast('☁️ Cleared all Aerial Hero Cloud billboards.');
+    });
+    document.getElementById('slHeroCloudDist')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.distanceMult = v;
+      this.aerialHeroClouds.updateCloudTransforms();
+      const el = document.getElementById('valHeroCloudDist');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+    });
+    document.getElementById('slHeroCloudSoft')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.setEdgeSoftness(v);
+      const el = document.getElementById('valHeroCloudSoft');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
     });
     document.getElementById('slHeroCloudAlt')?.addEventListener('input', (e) => {
       const v = Number((e.target as HTMLInputElement).value);
