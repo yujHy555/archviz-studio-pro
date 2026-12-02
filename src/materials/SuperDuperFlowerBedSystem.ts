@@ -110,6 +110,9 @@ export class SuperDuperFlowerBedSystem {
   private drawPoints: Array<{ x: number; z: number; y: number }> = [];
   private drawPreviewMeshes: AbstractMesh[] = [];
   private drawHudEl: HTMLDivElement | null = null;
+  private placePresetShape: FlowerBedShapePreset | null = null;
+  private placePresetYaw = 0;
+  private placeGhostMesh: Mesh | null = null;
 
   private getGroundY?: (x: number, z: number) => number;
   private onCameraLock?: (locked: boolean) => void;
@@ -1119,6 +1122,28 @@ export class SuperDuperFlowerBedSystem {
       // Strictly non-editable in Game Mode!
       if (this.gameModeActive) return;
 
+      // A0. Live Ghost Preset Placement Mode (hover anywhere in 3D & click to place chosen Square/Rect/S-Curve/Kidney!)
+      if (this.drawModeActive && this.placePresetShape) {
+        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isPickable && !m.metadata?.flowerBedHandle && m !== this.placeGhostMesh);
+        const pt = pick?.hit && pick.pickedPoint ? pick.pickedPoint.clone() : this.raycastXZPlane(0);
+        if (pt && this.placeGhostMesh) {
+          this.placeGhostMesh.position.set(pt.x, pt.y + 0.08, pt.z);
+          this.placeGhostMesh.rotation.y = this.placePresetYaw;
+          this.placeGhostMesh.isVisible = true;
+        }
+        if (pi.type === PointerEventTypes.POINTERDOWN && pi.event.button === 0 && pt) {
+          const shape = this.placePresetShape;
+          const yaw = this.placePresetYaw;
+          this.stopDrawMode();
+          const mesh = this.spawnFlowerBed(pt.x, pt.z, shape, undefined, undefined, undefined, yaw);
+          const bedId = this.getBedIdFromMesh(mesh);
+          this.onSelectBedMesh?.(mesh);
+          if (bedId) this.openDraggablePie(bedId);
+          this.onStatusToast?.(`🌺 Placed ${shape.replace('_', ' ')} Flower Bed! Drag any cyan node or gold Bezier handle to customize.`);
+        }
+        return;
+      }
+
       // A. Interactive Click-to-Draw Custom Flower Bed Spline Mode
       if (this.drawModeActive && pi.type === PointerEventTypes.POINTERDOWN && pi.event.button === 0) {
         const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isPickable && !m.metadata?.flowerBedHandle);
@@ -1215,20 +1240,40 @@ export class SuperDuperFlowerBedSystem {
     btnDone.addEventListener('click', () => this.finishDrawMode());
     hud.appendChild(btnDone);
 
-    const spawnQuick = (shape: FlowerBedShapePreset) => {
-      const cx = quickSpawnCenter?.x ?? 0;
-      const cz = quickSpawnCenter?.z ?? 9.5;
-      this.stopDrawMode();
-      const mesh = this.spawnFlowerBed(cx, cz, shape);
-      const bedId = this.getBedIdFromMesh(mesh);
-      this.onSelectBedMesh?.(mesh);
-      if (bedId) this.openDraggablePie(bedId);
+    const startGhostPlacement = (shape: FlowerBedShapePreset) => {
+      this.placePresetShape = shape;
+      this.placePresetYaw = 0;
+      this.drawPoints = [];
+      for (const m of this.drawPreviewMeshes) m.dispose();
+      this.drawPreviewMeshes = [];
+      if (this.placeGhostMesh) { this.placeGhostMesh.dispose(); this.placeGhostMesh = null; }
+
+      const isSharpRect = shape === 'square' || shape === 'rectangle_wide' || shape === 'rectangle_long';
+      const nodes = SuperDuperFlowerBedSystem.buildPresetNodes(shape);
+      const poly = this.sampleClosedBezier(nodes, isSharpRect ? 0.0 : 0.8, 12);
+      const pts3 = poly.map((p) => new Vector3(p.x, 0, p.z));
+      if (pts3.length > 0) pts3.push(pts3[0].clone());
+      const ghost = MeshBuilder.CreateTube(
+        'SD_FB_PlaceGhost',
+        { path: pts3, radius: 0.06, tessellation: 8 },
+        this.scene
+      );
+      const gMat = new StandardMaterial('SD_FB_PlaceGhostMat', this.scene);
+      gMat.emissiveColor = Color3.FromHexString('#22d3ee');
+      gMat.disableLighting = true;
+      gMat.alpha = 0.92;
+      ghost.material = gMat;
+      ghost.isPickable = false;
+      ghost.isVisible = false;
+      ghost.renderingGroupId = 2;
+      this.placeGhostMesh = ghost;
+      this.onStatusToast?.(`📍 Move cursor over ground/patio and CLICK to place "${shape.replace('_', ' ')}" Flower Bed! (Click ↻ Rotate 45° to orient)`);
     };
     const mkQuick = (lbl: string, sh: FlowerBedShapePreset) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'chip-btn'; b.style.fontSize = '10px';
       b.textContent = lbl;
-      b.addEventListener('click', () => spawnQuick(sh));
+      b.addEventListener('click', () => startGhostPlacement(sh));
       return b;
     };
     hud.appendChild(mkQuick('+ Square', 'square'));
@@ -1237,6 +1282,16 @@ export class SuperDuperFlowerBedSystem {
     hud.appendChild(mkQuick('+ S-Curve', 's_curve'));
     hud.appendChild(mkQuick('+ Kidney', 'kidney'));
     hud.appendChild(mkQuick('+ Rounded', 'rounded_rect'));
+    const rotBtn = document.createElement('button');
+    rotBtn.type = 'button'; rotBtn.className = 'chip-btn accent-cyan'; rotBtn.style.fontSize = '10px';
+    rotBtn.textContent = '↻ 45°';
+    rotBtn.title = 'Rotate placement ghost by 45°';
+    rotBtn.addEventListener('click', () => {
+      this.placePresetYaw += Math.PI * 0.25;
+      if (this.placeGhostMesh) this.placeGhostMesh.rotation.y = this.placePresetYaw;
+    });
+    hud.appendChild(rotBtn);
+    void quickSpawnCenter;
 
     const btnCancel = document.createElement('button');
     btnCancel.type = 'button';
@@ -1298,6 +1353,12 @@ export class SuperDuperFlowerBedSystem {
 
   public stopDrawMode(): void {
     this.drawModeActive = false;
+    this.placePresetShape = null;
+    this.placePresetYaw = 0;
+    if (this.placeGhostMesh) {
+      this.placeGhostMesh.dispose();
+      this.placeGhostMesh = null;
+    }
     this.drawPoints = [];
     for (const m of this.drawPreviewMeshes) m.dispose();
     this.drawPreviewMeshes = [];
