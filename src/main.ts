@@ -621,13 +621,7 @@ class ArchvizStudioProApp {
       return this.activeDesign?.isEmptyPlot ? 0 : -0.19;
     };
     this.lushGrass.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
-    this.realGrassPainter = new SuperDuperGrassPainterSystem(this.scene);
-    this.realGrassPainter.sampleGroundY = (x, z) => {
-      const ty = this.terrainSystem?.getHeightAt(x, z);
-      if (ty !== null && ty !== undefined) return ty;
-      return this.activeDesign?.isEmptyPlot ? 0 : -0.005;
-    };
-    this.realGrassPainter.sampleGroundNormal = (x, z) => this.terrainSystem?.getNormalAt(x, z) ?? Vector3.Up();
+    this.realGrassPainter = new SuperDuperGrassPainterSystem(this.scene, this.sunRig.shadowGen);
     this.realGrassPainter.onCameraLock = (locked) => {
       if (locked) this.orbitCam.detachControl();
       else this.orbitCam.attachControl(this.canvas, true);
@@ -3154,7 +3148,7 @@ class ArchvizStudioProApp {
     (document.getElementById('valInspUv') as HTMLElement).textContent = `${uvScale.toFixed(2)}×`;
     const slAnti = document.getElementById('slInspAntiTile') as HTMLInputElement | null;
     const valAnti = document.getElementById('valInspAntiTile');
-    const antiVal = mat.detailMap?.isEnabled ? Math.min(1, (mat.detailMap.diffuseBlendLevel || 0) / 0.55) : 0;
+    const antiVal = mat.detailMap?.isEnabled ? Math.min(1, (mat.detailMap.diffuseBlendLevel || 0) / 0.42) : 0;
     if (slAnti) slAnti.value = String(antiVal);
     if (valAnti) valAnti.textContent = `${Math.round(antiVal * 100)}%`;
     (document.getElementById('inspAlbedoColor') as HTMLInputElement).value = mat.albedoColor.toHexString();
@@ -7918,60 +7912,62 @@ class ArchvizStudioProApp {
         mat.detailMap.isEnabled = false;
         mat.detailMap.diffuseBlendLevel = 0;
         mat.detailMap.roughnessBlendLevel = 0;
-      } else {
-        if (!this.macroAntiTileTex) {
-          const S = 512;
-          const dt = new DynamicTexture('UE5_MacroAntiTile_fBm', { width: S, height: S }, this.scene, true);
-          const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
-          const img = ctx.createImageData(S, S);
-          const hash2 = (ix: number, iy: number, per: number, sd: number) => {
-            const wx = ((ix % per) + per) % per;
-            const wy = ((iy % per) + per) % per;
-            const q = Math.sin(wx * 127.1 + wy * 311.7 + sd * 73.1) * 43758.5453;
-            return q - Math.floor(q);
-          };
-          const vN = (u: number, vv: number, per: number, sd: number) => {
-            const x = u * per, y = vv * per;
-            const ix = Math.floor(x), iy = Math.floor(y);
-            const fx = x - ix, fy = y - iy;
-            const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
-            const a = hash2(ix, iy, per, sd), b = hash2(ix + 1, iy, per, sd);
-            const c = hash2(ix, iy + 1, per, sd), d = hash2(ix + 1, iy + 1, per, sd);
-            return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-          };
-          for (let y = 0; y < S; y++) {
-            const vv = y / S;
-            for (let x = 0; x < S; x++) {
-              const u = x / S;
-              const n =
-                vN(u, vv, 4, 1) * 0.50 +
-                vN(u, vv, 9, 2) * 0.30 +
-                vN(u, vv, 21, 3) * 0.20;
-              // Neutral 128 mean so close-up 3rd-person albedo stays 100% faithful!
-              const lum = Math.max(64, Math.min(192, Math.round(128 + (n - 0.5) * 112)));
-              const idx = (y * S + x) * 4;
-              img.data[idx] = lum;       // R: macro diffuse variation
-              img.data[idx + 1] = 128;   // G: flat normal X (preserves 3rd-person normal crispness!)
-              img.data[idx + 2] = lum;   // B: macro roughness variation
-              img.data[idx + 3] = 128;   // A: flat normal Y
-            }
-          }
-          ctx.putImageData(img, 0, 0);
-          dt.wrapU = Texture.WRAP_ADDRESSMODE;
-          dt.wrapV = Texture.WRAP_ADDRESSMODE;
-          // Irrational macro frequency (~12x larger than base PBR tiles) breaks up all visible grid seams!
-          dt.uScale = 0.083;
-          dt.vScale = 0.083;
-          dt.anisotropicFilteringLevel = 4;
-          dt.update(true);
-          this.macroAntiTileTex = dt;
-        }
-        mat.detailMap.texture = this.macroAntiTileTex;
-        mat.detailMap.isEnabled = true;
-        mat.detailMap.diffuseBlendLevel = v * 0.55;
-        mat.detailMap.roughnessBlendLevel = v * 0.45;
-        mat.detailMap.bumpLevel = 0.0; // Strictly 0 so close-up 3rd-person normal detail stays 100% razor-sharp!
+        return;
       }
+      if (!this.macroAntiTileTex) {
+        const S = 512;
+        const dt = new DynamicTexture('UE5_MacroAntiTile_fBm', { width: S, height: S }, this.scene, true);
+        const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
+        const img = ctx.createImageData(S, S);
+        const hash2 = (ix: number, iy: number, per: number, sd: number) => {
+          const wx = ((ix % per) + per) % per;
+          const wy = ((iy % per) + per) % per;
+          const q = Math.sin(wx * 127.1 + wy * 311.7 + sd * 73.1) * 43758.5453;
+          return q - Math.floor(q);
+        };
+        const vN = (u: number, vv: number, per: number, sd: number) => {
+          const x = u * per, y = vv * per;
+          const ix = Math.floor(x), iy = Math.floor(y);
+          const fx = x - ix, fy = y - iy;
+          const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+          const a = hash2(ix, iy, per, sd), b = hash2(ix + 1, iy, per, sd);
+          const c = hash2(ix, iy + 1, per, sd), d = hash2(ix + 1, iy + 1, per, sd);
+          return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+        };
+        for (let y = 0; y < S; y++) {
+          const vv = y / S;
+          for (let x = 0; x < S; x++) {
+            const u = x / S;
+            const n =
+              vN(u, vv, 3, 1) * 0.50 +
+              vN(u, vv, 7, 2) * 0.32 +
+              vN(u, vv, 17, 3) * 0.18;
+            // Strict opaque A=255 (prevents Canvas2D premultiplied-alpha darkening!) & neutral 128 mean!
+            const lum = Math.max(82, Math.min(174, Math.round(128 + (n - 0.5) * 92)));
+            const idx = (y * S + x) * 4;
+            img.data[idx] = lum;       // R: smooth macro diffuse variation
+            img.data[idx + 1] = 128;   // G: neutral
+            img.data[idx + 2] = lum;   // B: smooth macro roughness variation
+            img.data[idx + 3] = 255;   // A: strictly opaque (zero premultiply glitch!)
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        dt.wrapU = Texture.WRAP_ADDRESSMODE;
+        dt.wrapV = Texture.WRAP_ADDRESSMODE;
+        dt.anisotropicFilteringLevel = 4;
+        dt.update(true);
+        this.macroAntiTileTex = dt;
+      }
+      // Scale macro breakup at an irrational 0.237x ratio of the material's own UV scale so it works identically on ALL meshes & ground planes!
+      const baseU = mat.albedoTexture instanceof Texture ? Math.abs(mat.albedoTexture.uScale) || 1.0 : 1.0;
+      const baseV = mat.albedoTexture instanceof Texture ? Math.abs(mat.albedoTexture.vScale) || 1.0 : 1.0;
+      this.macroAntiTileTex.uScale = Math.max(0.18, baseU * 0.237);
+      this.macroAntiTileTex.vScale = Math.max(0.18, baseV * 0.237);
+      mat.detailMap.texture = this.macroAntiTileTex;
+      mat.detailMap.isEnabled = true;
+      mat.detailMap.diffuseBlendLevel = v * 0.42;
+      mat.detailMap.roughnessBlendLevel = v * 0.35;
+      mat.detailMap.bumpLevel = 0.0;
     });
     // Custom PBR Texture Map Uploaders (Diffuse / Normal / Roughness) directly from Material Inspector!
     const bindTexUpload = (inputId: string, slot: 'diffuse' | 'normal' | 'rough') => {
