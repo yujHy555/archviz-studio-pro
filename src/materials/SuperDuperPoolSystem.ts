@@ -215,8 +215,15 @@ export class SuperDuperPoolSystem {
     for (const s of this.groundVoidSlabs) s.dispose();
     this.groundVoidSlabs = [];
 
+    // When Unified 3-Plane Terrain (MapNG_RealWorld_Terrain) is active, onCarveTerrain already excavates the pit cleanly downward —
+    // NEVER spawn legacy PoolCut_Lawn_N/S/E/W slabs on top (which caused Z-fighting across the entire lawn)!
+    const activeTerrain = this.scene.getMeshByName('MapNG_RealWorld_Terrain');
+    if (activeTerrain && !activeTerrain.isDisposed() && activeTerrain.isEnabled() && activeTerrain.isVisible) {
+      return;
+    }
+
     const orig = this.hiddenOriginalLawn || this.scene.getMeshByName('Site_AAA_Estate_Lawn');
-    if (!orig || orig.isDisposed()) return;
+    if (!orig || orig.isDisposed() || !orig.isEnabled()) return;
     this.hiddenOriginalLawn = orig;
     orig.computeWorldMatrix(true);
     const bb = orig.getBoundingInfo().boundingBox;
