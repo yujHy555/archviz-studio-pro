@@ -75,6 +75,11 @@ export class ThirdPersonCharacterController {
   public shoulderSide: 1 | -1 = 1; // +1 = Right shoulder (default AAA), -1 = Left shoulder
 
   private playerRoot: TransformNode | null = null;
+
+  public getPlayerMeshes(): AbstractMesh[] {
+    if (!this.playerRoot || this.playerRoot.isDisposed()) return [];
+    return this.playerRoot.getChildMeshes(false);
+  }
   private modelPivot: TransformNode | null = null;
   private contactShadowDisc: AbstractMesh | null = null;
   private playerMeshes: AbstractMesh[] = [];

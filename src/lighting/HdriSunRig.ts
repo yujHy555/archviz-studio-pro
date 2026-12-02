@@ -496,8 +496,14 @@ export class HdriSunRig {
         this.skyboxMesh.material.disableDepthWrite = true;
         const skyMat = this.skyboxMesh.material as PBRMaterial;
         if (skyMat.imageProcessingConfiguration) {
-          skyMat.imageProcessingConfiguration.contrast = 1.18;
-          skyMat.imageProcessingConfiguration.exposure = 1.04;
+          skyMat.imageProcessingConfiguration.contrast = 1.28;
+          skyMat.imageProcessingConfiguration.exposure = 1.06;
+          skyMat.imageProcessingConfiguration.colorCurvesEnabled = true;
+          if (!skyMat.imageProcessingConfiguration.colorCurves) {
+            skyMat.imageProcessingConfiguration.colorCurves = new ColorCurves();
+          }
+          // Vivid photographic cerulean sky & crisp bright sunlit cumulus clouds (CELEST House reference clarity!)
+          skyMat.imageProcessingConfiguration.colorCurves.globalSaturation = 22;
         }
       }
     }

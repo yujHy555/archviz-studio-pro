@@ -849,6 +849,66 @@
               </div>
 
               <div class="camdir-section">
+                <div class="camdir-head">☁️ AERIAL CONCENTRIC HERO CLOUDS (RING BILLBOARDS)</div>
+                <div class="exp-check-grid" style="margin-bottom:6px">
+                  <label class="toggle-item"><span>Enable Hero Clouds</span><input id="togHeroClouds" type="checkbox" checked /></label>
+                  <label class="toggle-item"><span>Cast Cloud Shadows</span><input id="togHeroCloudShadows" type="checkbox" /></label>
+                  <label class="toggle-item"><span>Show Aerial Rings</span><input id="togHeroCloudGuides" type="checkbox" /></label>
+                </div>
+                <div class="btn-row" style="gap:4px;margin-bottom:6px;flex-wrap:wrap">
+                  <button id="btnAddCloudR1" type="button" class="chip-btn" style="flex:1">+ Ring 1 (40m)</button>
+                  <button id="btnAddCloudR2" type="button" class="chip-btn" style="flex:1">+ Ring 2 (74m)</button>
+                  <button id="btnAddCloudR3" type="button" class="chip-btn" style="flex:1">+ Ring 3 (114m)</button>
+                </div>
+                <div class="btn-row" style="gap:4px;margin-bottom:8px">
+                  <button id="btnUploadHeroCloud" type="button" class="chip-btn" style="flex:1">⬆ Upload Cloud PNG</button>
+                  <button id="btnClearHeroClouds" type="button" class="chip-btn" style="color:#fca5a5">✕ Clear</button>
+                  <input id="inpUploadHeroCloud" type="file" accept="image/png,image/webp,image/jpeg" style="display:none" />
+                </div>
+                <div class="slider-group">
+                  <div class="slider-row"><span>Ring Altitude Offset</span><span id="valHeroCloudAlt" class="slider-val">+0m</span></div>
+                  <input id="slHeroCloudAlt" type="range" min="-12" max="45" step="1" value="0" class="studio-range" />
+
+                  <div class="slider-row"><span>Hero Cloud Size</span><span id="valHeroCloudScale" class="slider-val">1.00×</span></div>
+                  <input id="slHeroCloudScale" type="range" min="0.4" max="2.5" step="0.05" value="1.0" class="studio-range" />
+
+                  <div class="slider-row"><span>Hero Cloud Opacity</span><span id="valHeroCloudOpac" class="slider-val">96%</span></div>
+                  <input id="slHeroCloudOpac" type="range" min="0.15" max="1.0" step="0.02" value="0.96" class="studio-range" />
+
+                  <div class="slider-row"><span>Sky Ring Rotation</span><span id="valHeroCloudRot" class="slider-val">0°</span></div>
+                  <input id="slHeroCloudRot" type="range" min="0" max="360" step="1" value="0" class="studio-range" />
+
+                  <div class="slider-row"><span>Cloud Drift Speed</span><span id="valHeroCloudDrift" class="slider-val">0.35°/s</span></div>
+                  <input id="slHeroCloudDrift" type="range" min="0" max="3.0" step="0.05" value="0.35" class="studio-range" />
+                </div>
+              </div>
+
+              <div class="camdir-section">
+                <div class="camdir-head">✒️ ARCHITECTURAL INK SHADER (TIANG JALAR STYLE)</div>
+                <div class="slider-row" style="margin-bottom:6px">
+                  <span>Shader Target</span>
+                  <select id="selArchInkMode" class="mini-select" style="width:176px">
+                    <option value="off" selected>Off — Standard PBR</option>
+                    <option value="world_and_player">World + Player (Full Ink)</option>
+                    <option value="world_only">World Only (Standard Player)</option>
+                  </select>
+                </div>
+                <div class="slider-group">
+                  <div class="slider-row"><span>Ink Line Weight</span><span id="valInkThick" class="slider-val">1.15px</span></div>
+                  <input id="slInkThick" type="range" min="0.5" max="2.5" step="0.05" value="1.15" class="studio-range" />
+
+                  <div class="slider-row"><span>Edge Line Detail</span><span id="valInkThresh" class="slider-val">0.12</span></div>
+                  <input id="slInkThresh" type="range" min="0.04" max="0.35" step="0.01" value="0.12" class="studio-range" />
+
+                  <div class="slider-row"><span>Drafting Paper Warmth</span><span id="valInkWarmth" class="slider-val">85%</span></div>
+                  <input id="slInkWarmth" type="range" min="0" max="1.0" step="0.05" value="0.85" class="studio-range" />
+
+                  <div class="slider-row"><span>Indigo Shadow Depth</span><span id="valInkShadow" class="slider-val">72%</span></div>
+                  <input id="slInkShadow" type="range" min="0.3" max="1.0" step="0.04" value="0.72" class="studio-range" />
+                </div>
+              </div>
+
+              <div class="camdir-section">
                 <div class="camdir-head">🎞 MASTER TRIPLE-AAA POST-PROCESSING &amp; OPTIMIZATION</div>
                 <div class="slider-row" style="margin-bottom:6px">
                   <span>GPU Optimization Tier</span>

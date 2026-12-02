@@ -55,6 +55,8 @@ import {
 } from './terrain/MapNgTerrainSystem';
 import { HorizonBackdropSystem, HorizonBackdropPreset } from './environment/HorizonBackdropSystem';
 import { SuperDuperHorizonsSystem } from './environment/SuperDuperHorizonsSystem';
+import { AerialHeroCloudSystem } from './environment/AerialHeroCloudSystem';
+import { ArchInkPostProcessSystem, ArchInkMode } from './rendering/ArchInkPostProcess';
 import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrassSystem';
 import { SuperDuperGrassPainterSystem } from './environment/SuperDuperGrassPainterSystem';
 import { AmbientBirdsSystem, BirdBehaviorPreset, BirdAnimationPreset } from './environment/AmbientBirdsSystem';
@@ -287,6 +289,8 @@ class ArchvizStudioProApp {
   private superDuperHorizons!: SuperDuperHorizonsSystem;
   private lushGrass!: Lush3DGrassSystem;
   private realGrassPainter!: SuperDuperGrassPainterSystem;
+  private aerialHeroClouds!: AerialHeroCloudSystem;
+  private archInkPostProcess!: ArchInkPostProcessSystem;
   private macroAntiTileTex: DynamicTexture | null = null;
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
@@ -674,6 +678,20 @@ class ArchvizStudioProApp {
     this.realGrassPainter.onActiveChanged = (on) => {
       document.getElementById('btnRealGrassPainter')?.classList.toggle('active', on);
     };
+    this.aerialHeroClouds = new AerialHeroCloudSystem(this.scene, this.sunRig.shadowGen);
+    this.archInkPostProcess = new ArchInkPostProcessSystem(this.scene, [this.orbitCam, this.walkCam], () => {
+      const out: AbstractMesh[] = [...this.charController.getPlayerMeshes()];
+      // Also preserve Lowpoly Male Standing reference figure in standard PBR when in Editor World-Only Ink Mode!
+      for (const m of this.scene.meshes) {
+        if (!m || m.isDisposed()) continue;
+        const n = (m.name || '').toLowerCase();
+        const lbl = String(m.metadata?.label || '').toLowerCase();
+        if (n.includes('lowpoly_male') || lbl.includes('lowpoly male')) {
+          out.push(m);
+        }
+      }
+      return out;
+    });
     this.scatterBrush = new ScatterBrushSystem(this.scene, this.matMgr);
     this.scatterBrush.sampleGroundY = (x, z) => {
       const ty = this.terrainSystem?.getHeightAt(x, z);
@@ -9042,6 +9060,114 @@ class ArchvizStudioProApp {
     });
     (document.getElementById('togC9Fxaa') as HTMLInputElement | null)?.addEventListener('change', (e) => {
       this.sunRig.setCloudNinePostProcess({ fxaaEnabled: (e.target as HTMLInputElement).checked });
+    });
+
+    // Wire Aerial Concentric Hero Cloud Billboards (Cloud Nine)
+    document.getElementById('togHeroClouds')?.addEventListener('change', (e) => {
+      this.aerialHeroClouds.setEnabled((e.target as HTMLInputElement).checked);
+    });
+    document.getElementById('togHeroCloudShadows')?.addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      this.aerialHeroClouds.setCastShadows(on);
+      this.toast(on ? '☁️ Hero Cloud Shadows ON — moving clouds now cast soft shadows onto the scene!' : '☁️ Hero Cloud Shadows OFF');
+    });
+    document.getElementById('togHeroCloudGuides')?.addEventListener('change', (e) => {
+      this.aerialHeroClouds.setShowGuides((e.target as HTMLInputElement).checked);
+    });
+    document.getElementById('btnAddCloudR1')?.addEventListener('click', () => {
+      this.aerialHeroClouds.addCloud(1);
+      this.toast(`☁️ Added Hero Cloud on Concentric Circle 1 (40m) — Total: ${this.aerialHeroClouds.clouds.length}`);
+    });
+    document.getElementById('btnAddCloudR2')?.addEventListener('click', () => {
+      this.aerialHeroClouds.addCloud(2);
+      this.toast(`☁️ Added Hero Cloud on Concentric Circle 2 (74m) — Total: ${this.aerialHeroClouds.clouds.length}`);
+    });
+    document.getElementById('btnAddCloudR3')?.addEventListener('click', () => {
+      this.aerialHeroClouds.addCloud(3);
+      this.toast(`☁️ Added Hero Cloud on Concentric Circle 3 (114m) — Total: ${this.aerialHeroClouds.clouds.length}`);
+    });
+    const inpCloudFile = document.getElementById('inpUploadHeroCloud') as HTMLInputElement | null;
+    document.getElementById('btnUploadHeroCloud')?.addEventListener('click', () => inpCloudFile?.click());
+    inpCloudFile?.addEventListener('change', () => {
+      const f = inpCloudFile.files?.[0];
+      if (!f) return;
+      this.aerialHeroClouds.addCustomCloudFile(1, f);
+      this.toast(`☁️ Placed custom Hero Cloud "${f.name}" on Concentric Circle 1!`);
+      inpCloudFile.value = '';
+    });
+    document.getElementById('btnClearHeroClouds')?.addEventListener('click', () => {
+      this.aerialHeroClouds.clearAll();
+      this.toast('☁️ Cleared all Aerial Hero Cloud billboards.');
+    });
+    document.getElementById('slHeroCloudAlt')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.altitudeOffsetM = v;
+      this.aerialHeroClouds.updateCloudTransforms();
+      const el = document.getElementById('valHeroCloudAlt');
+      if (el) el.textContent = `${v >= 0 ? '+' : ''}${v}m`;
+    });
+    document.getElementById('slHeroCloudScale')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.globalScale = v;
+      this.aerialHeroClouds.updateCloudTransforms();
+      const el = document.getElementById('valHeroCloudScale');
+      if (el) el.textContent = `${v.toFixed(2)}×`;
+    });
+    document.getElementById('slHeroCloudOpac')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.globalOpacity = v;
+      this.aerialHeroClouds.updateCloudTransforms();
+      const el = document.getElementById('valHeroCloudOpac');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+    });
+    document.getElementById('slHeroCloudRot')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.rotationOffsetDeg = v;
+      this.aerialHeroClouds.updateCloudTransforms();
+      const el = document.getElementById('valHeroCloudRot');
+      if (el) el.textContent = `${Math.round(v)}°`;
+    });
+    document.getElementById('slHeroCloudDrift')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.aerialHeroClouds.driftSpeed = v;
+      const el = document.getElementById('valHeroCloudDrift');
+      if (el) el.textContent = `${v.toFixed(2)}°/s`;
+    });
+
+    // Wire Tiang Jalar Architectural Indigo Ink Post-Processing Shader
+    document.getElementById('selArchInkMode')?.addEventListener('change', (e) => {
+      const mode = (e.target as HTMLSelectElement).value as ArchInkMode;
+      this.archInkPostProcess.setSettings({ mode });
+      const labels: Record<ArchInkMode, string> = {
+        off: 'Standard PBR Shading',
+        world_and_player: 'Tiang Jalar Ink — World + Player',
+        world_only: 'Tiang Jalar Ink — World Only (Standard PBR Player)',
+      };
+      this.toast(`✒️ Architectural Ink Shader: ${labels[mode]}`);
+    });
+    document.getElementById('slInkThick')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.archInkPostProcess.settings.lineThickness = v;
+      const el = document.getElementById('valInkThick');
+      if (el) el.textContent = `${v.toFixed(2)}px`;
+    });
+    document.getElementById('slInkThresh')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.archInkPostProcess.settings.lineThreshold = v;
+      const el = document.getElementById('valInkThresh');
+      if (el) el.textContent = v.toFixed(2);
+    });
+    document.getElementById('slInkWarmth')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.archInkPostProcess.settings.paperWarmth = v;
+      const el = document.getElementById('valInkWarmth');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+    });
+    document.getElementById('slInkShadow')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.archInkPostProcess.settings.shadowDepth = v;
+      const el = document.getElementById('valInkShadow');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
     });
     bindRange('slC9Exp', 'valC9Exp', (v) => `${v.toFixed(2)} EV`, (v) => this.sunRig.setCloudNinePostProcess({ exposure: v }));
     bindRange('slC9Contrast', 'valC9Contrast', (v) => v.toFixed(2), (v) => this.sunRig.setCloudNinePostProcess({ contrast: v }));
