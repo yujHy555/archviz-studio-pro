@@ -34,6 +34,13 @@ export interface ProjectSnapshot {
   superDuperMaterialOverrides?: Record<string, { kind: string; params: Record<string, unknown> }>;
   meshPbrTweaks?: Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }>;
   superDuperPools?: Array<{ pos: [number, number, number]; params: Record<string, unknown> }>;
+  superDuperFlowerBeds?: Array<{
+    id: string;
+    pos: [number, number, number];
+    rotY: number;
+    nodes: Array<{ x: number; z: number; inX: number; inZ: number; outX: number; outZ: number }>;
+    params: Record<string, unknown>;
+  }>;
   superDuperSmartEdges?: Record<string, Record<string, unknown>>;
   hiddenArchMeshNames?: string[];
   customPlotSpec?: {

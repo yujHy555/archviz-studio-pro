@@ -124,7 +124,6 @@
       <div class="sub-group">
         <span class="sub-label">PROJECTS:</span>
         <button id="btnLoad4BedDouble" class="chip-btn active" title="V2 Flagship Residence — Villa Solis 4-Bed Cantilevered Luxury Villa">🏛️ Villa Solis (4-Bed)</button>
-        <button id="btnLoadCorp4" class="chip-btn" title="V2 Flagship Commercial — Atrium One Biophilic Corporate HQ">🏢 Atrium One (Corporate)</button>
         <label class="chip-btn file-chip" for="dxfUploadInput" title="Import 2D AutoCAD .DXF or binary .DWG floorplan into a pristine 1:1 metric 3D architectural shell">
           + CAD (.DXF/.DWG)
           <input id="dxfUploadInput" type="file" accept=".dxf,.dwg" class="hidden" />
@@ -159,6 +158,7 @@
         <button id="btnToolPaintPie" class="chip-btn" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
         <button id="btnToolScatter" class="chip-btn" title="Open Per-Object Scatter Pie Menu [Shift+X] — adapts automatically to selected object">🌿 Scatter [⇧X]</button>
         <button id="btnPlaceSuperDuperPool" class="chip-btn accent-cyan" title="Place a Super Duper Parametric Swimming Pool (recessed downwards into ground/terrain with live Pie Menu!)">🏊 Super Duper Pool</button>
+        <button id="btnFlowerBedProducer" class="chip-btn accent-cyan" title="Super Duper Flower Bed Producer — Triple-AAA Parametric Bezier Spline Railway Sleeper &amp; Soil Bed">🌺 Flower Bed</button>
         <button id="btnSmartEdge" class="chip-btn" style="border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply Super Duper Smart Edge — Triple-AAA Rounded Bevel Edge Shader to hard-edged surfaces &amp; open Pie Menu">✨ Smart Edge</button>
         <button id="btnToggleSlopeAlign" class="chip-btn" title="Toggle Object Placement Slope Alignment (Upright vs Align to Terrain Normal)">📐 Slope Align</button>
         <button id="btnToggle1mGrid" class="chip-btn" title="Toggle White 1m × 1m Metric Grid Overlay in 3D Views, Sculpt &amp; Paint">⊞ 1m Grid</button>
@@ -1357,6 +1357,7 @@
                 <button id="btnSdMetal" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_metal" title="Click or Drag onto any 3D surface: Super Duper Pro Metal (Brushed Steel, Black Anodized, Brass, Bronze, Chrome)">⚙️ Pro Metal</button>
                 <button id="btnSdWater" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_water" title="Click or Drag onto any 3D surface: Super Duper AAA Optical Water (Zero-Tiling fBm + Live Planar Mirror)">🌊 AAA Water</button>
                 <button id="btnSdSoil" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_soil" title="Click or Drag onto any 3D surface: Super Duper Rich Dark Soil (Loam, Peat, Bark Mulch, Clay + Moisture & Clod PBR)">🌱 Soil</button>
+                <button id="btnSdSleeper" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_sleeper" style="grid-column: span 2" title="Click or Drag onto any 3D surface: Super Duper Railway Sleeper (Weathered Oak, Dark Creosote, Driftwood, Jarrah PBR)">🪵 Railway Sleeper</button>
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
               <button id="btnInspSmartEdge" type="button" class="chip-btn full-w" style="margin-top: 4px; border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply or edit Super Duper Smart Edge Triple-AAA Bevel Shader on selected object(s)">✨ Super Duper Smart Edge (Round Bevel)</button>
@@ -1725,20 +1726,20 @@
             <input id="slBirdCount" type="range" min="5" max="75" step="5" value="15" class="studio-range" />
           </div>
           <div class="slider-group">
-            <div class="slider-head"><span>Flight Altitude</span><span id="valBirdAlt" class="slider-val">18 m</span></div>
-            <input id="slBirdAlt" type="range" min="10" max="70" step="2" value="18" class="studio-range" />
+            <div class="slider-head"><span>Flight Altitude</span><span id="valBirdAlt" class="slider-val">34 m</span></div>
+            <input id="slBirdAlt" type="range" min="10" max="75" step="2" value="34" class="studio-range" />
           </div>
           <div class="slider-group">
             <div class="slider-head"><span>Flight Speed</span><span id="valBirdSpeed" class="slider-val">1.00×</span></div>
             <input id="slBirdSpeed" type="range" min="0.2" max="2.5" step="0.05" value="1.0" class="studio-range" />
           </div>
           <div class="slider-group">
-            <div class="slider-head"><span>Flock Spread</span><span id="valBirdSpread" class="slider-val">42 m</span></div>
-            <input id="slBirdSpread" type="range" min="20" max="140" step="4" value="42" class="studio-range" />
+            <div class="slider-head"><span>Flock Spread</span><span id="valBirdSpread" class="slider-val">22 m</span></div>
+            <input id="slBirdSpread" type="range" min="8" max="90" step="2" value="22" class="studio-range" />
           </div>
           <div class="slider-group">
-            <div class="slider-head"><span>Bird Size</span><span id="valBirdScale" class="slider-val">1.20×</span></div>
-            <input id="slBirdScale" type="range" min="0.4" max="2.5" step="0.05" value="1.2" class="studio-range" />
+            <div class="slider-head"><span>Bird Size</span><span id="valBirdScale" class="slider-val">0.68×</span></div>
+            <input id="slBirdScale" type="range" min="0.35" max="2.2" step="0.04" value="0.68" class="studio-range" />
           </div>
           <div class="slider-group">
             <div class="slider-head"><span>Wing Flap Rate</span><span id="valBirdWingRate" class="slider-val">1.00×</span></div>

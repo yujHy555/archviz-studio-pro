@@ -6,7 +6,9 @@ import {
   Mesh,
   MeshBuilder,
   LinesMesh,
-  StandardMaterial,
+  PBRMaterial,
+  Material,
+  ImageProcessingConfiguration,
   Texture,
   Color3,
   Vector3,
@@ -21,9 +23,13 @@ export interface HorizonBillboardCard {
   elevationY: number;   // vertical up/down offset (stays locked on ring!)
   widthM: number;       // rectangular billboard width
   heightM: number;      // rectangular billboard height
+  baseWidthM: number;   // base width for uniform scale slider
+  baseHeightM: number;  // base height for uniform scale slider
+  uniformScale: number; // 0.15..3.0x uniform multiplier
+  lockAspect: boolean;  // uniform vs non-uniform scaling toggle
   opacity: number;      // 0.05..1.0
   mesh: Mesh;
-  mat: StandardMaterial;
+  mat: PBRMaterial;
   tex: Texture;
 }
 
@@ -59,6 +65,7 @@ export class SuperDuperHorizonsSystem {
   private masterGuideLine: LinesMesh | null = null;
   private pipCam: ArcRotateCamera | null = null;
   private pipFrameEl: HTMLDivElement | null = null;
+  private pipCollapsed = false;
   private savedCamState: {
     alpha: number;
     beta: number;
@@ -142,24 +149,24 @@ export class SuperDuperHorizonsSystem {
         this.scene
       );
       pip.minZ = 0.2;
-      pip.maxZ = 6000;
+      pip.maxZ = 16000;
       pip.fov = this.orbitCam.fov;
       // Exclude GUIDE_ONLY_LAYER_MASK so concentric planetary rings NEVER appear inside the Live Camera Box!
       pip.layerMask = CAMERA_RENDER_LAYER_MASK;
-      pip.viewport = new Viewport(0.66, 0.04, 0.32, 0.34);
+      pip.viewport = new Viewport(0.665, 0.04, 0.32, 0.34);
       this.pipCam = pip;
 
-      // Frame the Main 3D Overview Camera to show the entire concentric horizon planetary system!
+      // Frame the Main 3D Overview Camera with generous far-plane (16000m) so ZERO visual clipping occurs at any orbit angle!
       this.orbitCam.layerMask = OVERVIEW_EDITOR_LAYER_MASK;
-      this.orbitCam.upperRadiusLimit = 2600;
-      this.orbitCam.maxZ = 6500;
+      this.orbitCam.upperRadiusLimit = 3600;
+      this.orbitCam.maxZ = 16000;
       this.orbitCam.setTarget(new Vector3(0, 0, 0));
       this.orbitCam.alpha = -Math.PI * 0.35;
-      this.orbitCam.beta = 0.68;
-      this.orbitCam.radius = 1480;
+      this.orbitCam.beta = 0.72;
+      this.orbitCam.radius = 1620;
       this.orbitCam.viewport = new Viewport(0, 0, 1, 1);
 
-      this.scene.activeCameras = [this.orbitCam, pip];
+      this.scene.activeCameras = this.pipCollapsed ? [this.orbitCam] : [this.orbitCam, pip];
       this.setGuidesVisible(true);
       this.mountPipHudOverlay();
     }
@@ -199,55 +206,88 @@ export class SuperDuperHorizonsSystem {
     }
   }
 
+  private applyPipCollapsedState(): void {
+    if (!this.pipFrameEl) return;
+    if (this.pipCollapsed) {
+      this.pipFrameEl.style.width = '226px';
+      this.pipFrameEl.style.height = '28px';
+      this.pipFrameEl.style.background = 'rgba(15,23,42,0.92)';
+      this.scene.activeCameras = [this.orbitCam];
+    } else {
+      this.pipFrameEl.style.width = '32%';
+      this.pipFrameEl.style.height = '34%';
+      this.pipFrameEl.style.background = 'transparent';
+      if (this.pipCam) {
+        this.scene.activeCameras = [this.orbitCam, this.pipCam];
+      }
+    }
+  }
+
   private mountPipHudOverlay(): void {
     if (this.pipFrameEl) this.pipFrameEl.remove();
-    const canvasWrap = document.getElementById('viewportPane') || document.body;
+    // Mount strictly inside #viewportStage (the exact 3D renderCanvas container) so it NEVER overflows over the Right Inspector Dock!
+    const canvasWrap = document.getElementById('viewportStage') || document.body;
     const box = document.createElement('div');
     box.id = 'sdHorizonPipOverlay';
     box.style.cssText =
-      'position:absolute;right:2%;bottom:4%;width:32%;height:34%;border:2px solid #22d3ee;border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,0.65);pointer-events:none;z-index:9200;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;';
+      'position:absolute;right:1.5%;bottom:4%;width:32%;height:34%;border:2px solid #22d3ee;border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,0.65);pointer-events:none;z-index:260;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;';
 
     const topBar = document.createElement('div');
     topBar.style.cssText =
-      'background:rgba(15,23,42,0.88);padding:4px 9px;display:flex;justify-content:space-between;align-items:center;pointer-events:auto;border-bottom:1px solid rgba(34,211,238,0.4);';
-    topBar.innerHTML = `<span style="font-size:10px;font-weight:800;color:#67e8f9;letter-spacing:0.05em">🎥 LIVE CAMERA VIEW (NO GUIDE RINGS)</span>`;
+      'background:rgba(15,23,42,0.90);padding:4px 8px;display:flex;justify-content:space-between;align-items:center;gap:4px;pointer-events:auto;border-bottom:1px solid rgba(34,211,238,0.4);min-height:26px;';
+    const titleEl = document.createElement('span');
+    titleEl.style.cssText = 'font-size:9.5px;font-weight:800;color:#67e8f9;letter-spacing:0.04em;white-space:nowrap;';
+    titleEl.textContent = '🎥 LIVE CAMERA VIEW';
+    topBar.appendChild(titleEl);
 
     const btnRow = document.createElement('div');
-    btnRow.style.cssText = 'display:flex;gap:4px;';
+    btnRow.style.cssText = 'display:flex;gap:3px;align-items:center;';
     const mkBtn = (txt: string, title: string, onClick: () => void) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = txt;
       b.title = title;
       b.style.cssText =
-        'padding:2px 6px;font-size:9px;border-radius:5px;border:1px solid rgba(56,189,248,0.45);background:rgba(30,41,59,0.92);color:#e2e8f0;cursor:pointer;';
+        'padding:2px 5px;font-size:9px;border-radius:5px;border:1px solid rgba(56,189,248,0.45);background:rgba(30,41,59,0.92);color:#e2e8f0;cursor:pointer;white-space:nowrap;';
       b.addEventListener('click', onClick);
       return b;
     };
-    btnRow.appendChild(
-      mkBtn('⟲ Pan -30°', 'Rotate Live Camera preview left 30°', () => {
-        if (this.pipCam) this.pipCam.alpha -= Math.PI / 6;
-      })
-    );
-    btnRow.appendChild(
-      mkBtn('⟳ Pan +30°', 'Rotate Live Camera preview right 30°', () => {
-        if (this.pipCam) this.pipCam.alpha += Math.PI / 6;
-      })
-    );
-    btnRow.appendChild(
-      mkBtn('🏠 Hero', 'Reset Live Camera preview to Hero Exterior view', () => {
-        if (this.pipCam) {
-          this.pipCam.setTarget(new Vector3(0, 2.2, 0));
-          this.pipCam.alpha = -Math.PI * 0.34;
-          this.pipCam.beta = 1.44;
-          this.pipCam.radius = 22;
-        }
-      })
-    );
+    const panL = mkBtn('⟲ -30°', 'Rotate Live Camera preview left 30°', () => {
+      if (this.pipCam) this.pipCam.alpha -= Math.PI / 6;
+    });
+    const panR = mkBtn('⟳ +30°', 'Rotate Live Camera preview right 30°', () => {
+      if (this.pipCam) this.pipCam.alpha += Math.PI / 6;
+    });
+    const heroBtn = mkBtn('🏠 Hero', 'Reset Live Camera preview to Hero Exterior view', () => {
+      if (this.pipCam) {
+        this.pipCam.setTarget(new Vector3(0, 2.2, 0));
+        this.pipCam.alpha = -Math.PI * 0.34;
+        this.pipCam.beta = 1.44;
+        this.pipCam.radius = 22;
+      }
+    });
+    const collapseBtn = mkBtn(this.pipCollapsed ? '▴ Expand' : '▾ Collapse', 'Collapse or expand Live Camera View box', () => {
+      this.pipCollapsed = !this.pipCollapsed;
+      collapseBtn.textContent = this.pipCollapsed ? '▴ Expand' : '▾ Collapse';
+      panL.style.display = this.pipCollapsed ? 'none' : '';
+      panR.style.display = this.pipCollapsed ? 'none' : '';
+      heroBtn.style.display = this.pipCollapsed ? 'none' : '';
+      this.applyPipCollapsedState();
+    });
+    if (this.pipCollapsed) {
+      panL.style.display = 'none';
+      panR.style.display = 'none';
+      heroBtn.style.display = 'none';
+    }
+    btnRow.appendChild(panL);
+    btnRow.appendChild(panR);
+    btnRow.appendChild(heroBtn);
+    btnRow.appendChild(collapseBtn);
     topBar.appendChild(btnRow);
     box.appendChild(topBar);
     canvasWrap.appendChild(box);
     this.pipFrameEl = box;
+    this.applyPipCollapsedState();
   }
 
   public addConcentricRing(customRadius?: number): HorizonConcentricRing {
@@ -314,6 +354,8 @@ export class SuperDuperHorizonsSystem {
     // Always face cleanly inward toward the villa center (0, y, 0)!
     card.mesh.rotation.set(0, Math.atan2(x, z), 0);
     card.mesh.scaling.set(card.widthM, card.heightM, 1);
+    // Guarantee mathematically exact painter's order: inner rings ALWAYS render IN FRONT of outer rings & the Master 1150m Mountain Range (-1000)!
+    card.mesh.alphaIndex = Math.round(1200 - ring.radiusM);
   }
 
   public addBillboardCardToRing(
@@ -335,26 +377,36 @@ export class SuperDuperHorizonsSystem {
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
     tex.anisotropicFilteringLevel = 8;
 
-    const mat = new StandardMaterial(`SDHorizonCardMat_${id}`, this.scene);
-    mat.diffuseTexture = tex;
-    mat.emissiveTexture = tex;
-    mat.useAlphaFromDiffuseTexture = true;
-    mat.disableLighting = true;
+    // Unlit PBRMaterial with ImageProcessing DISABLED preserves 100% raw natural PNG colors (zero tone-map/fog/lighting tinting!)
+    const mat = new PBRMaterial(`SDHorizonCardMat_${id}`, this.scene);
+    mat.unlit = true;
+    mat.albedoTexture = tex;
+    mat.useAlphaFromAlbedoTexture = true;
+    mat.albedoColor = Color3.White();
+    mat.transparencyMode = Material.MATERIAL_ALPHABLEND;
     mat.backFaceCulling = false;
-    mat.fogEnabled = true;
+    mat.fogEnabled = false;
+    mat.imageProcessingConfiguration = new ImageProcessingConfiguration();
+    mat.imageProcessingConfiguration.isEnabled = false;
     mat.alpha = opts?.opacity ?? 1.0;
     mesh.material = mat;
 
     const autoW = Math.round(Math.max(36, ring.radiusM * 0.42));
     const autoH = Math.round(autoW * 0.36);
+    const initW = opts?.widthM ?? autoW;
+    const initH = opts?.heightM ?? autoH;
     const card: HorizonBillboardCard = {
       id,
       name,
       imageUrl,
       angleDeg: opts?.angleDeg ?? (ring.cards.length * 60) % 360,
       elevationY: opts?.elevationY ?? -4,
-      widthM: opts?.widthM ?? autoW,
-      heightM: opts?.heightM ?? autoH,
+      widthM: initW,
+      heightM: initH,
+      baseWidthM: initW,
+      baseHeightM: initH,
+      uniformScale: 1.0,
+      lockAspect: true,
       opacity: opts?.opacity ?? 1.0,
       mesh,
       mat,
@@ -375,8 +427,7 @@ export class SuperDuperHorizonsSystem {
     card.tex = tex;
     card.imageUrl = imageUrl;
     if (name) card.name = name;
-    card.mat.diffuseTexture = tex;
-    card.mat.emissiveTexture = tex;
+    card.mat.albedoTexture = tex;
     prevTex.dispose();
   }
 
@@ -632,14 +683,102 @@ export class SuperDuperHorizonsSystem {
           card.elevationY = v;
           this.positionCardOnRing(ring, card);
         }, '#67e8f9');
-        addSlider(cBox, 'Card Width', 10, 480, 2, card.widthM, (v) => `${Math.round(v)}m`, (v) => {
+
+        // Uniform vs Non-Uniform Scaling Controls
+        const scaleModeRow = document.createElement('div');
+        scaleModeRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin:4px 0;font-size:10px;color:#a5f3fc;';
+        scaleModeRow.innerHTML = `<span style="font-weight:700">📐 Scaling Mode</span>`;
+        const lockLbl = document.createElement('label');
+        lockLbl.style.cssText = 'display:flex;align-items:center;gap:4px;cursor:pointer;color:#cbd5e1;';
+        const lockChk = document.createElement('input');
+        lockChk.type = 'checkbox';
+        lockChk.checked = card.lockAspect;
+        lockChk.addEventListener('change', () => {
+          card.lockAspect = lockChk.checked;
+          if (card.lockAspect) {
+            card.baseWidthM = card.widthM / Math.max(0.1, card.uniformScale);
+            card.baseHeightM = card.heightM / Math.max(0.1, card.uniformScale);
+          }
+        });
+        lockLbl.appendChild(lockChk);
+        lockLbl.appendChild(document.createTextNode('Uniform (Lock Aspect)'));
+        scaleModeRow.appendChild(lockLbl);
+        cBox.appendChild(scaleModeRow);
+
+        let wInpRef: HTMLInputElement | null = null;
+        let wValRef: HTMLSpanElement | null = null;
+        let hInpRef: HTMLInputElement | null = null;
+        let hValRef: HTMLSpanElement | null = null;
+
+        addSlider(cBox, 'Uniform Scale', 0.15, 3.0, 0.05, card.uniformScale, (v) => `${v.toFixed(2)}×`, (v) => {
+          card.uniformScale = v;
+          card.widthM = Math.max(10, Math.min(600, card.baseWidthM * v));
+          card.heightM = Math.max(8, Math.min(350, card.baseHeightM * v));
+          if (wInpRef) wInpRef.value = String(Math.round(card.widthM));
+          if (wValRef) wValRef.textContent = `${Math.round(card.widthM)}m`;
+          if (hInpRef) hInpRef.value = String(Math.round(card.heightM));
+          if (hValRef) hValRef.textContent = `${Math.round(card.heightM)}m`;
+          this.positionCardOnRing(ring, card);
+        }, '#38bdf8');
+
+        // Width (Non-Uniform or Aspect-Locked)
+        const addTrackedSlider = (
+          label: string,
+          min: number,
+          max: number,
+          val: number,
+          onChange: (v: number) => void
+        ): { inp: HTMLInputElement; vSpan: HTMLSpanElement } => {
+          const wrap = document.createElement('div');
+          wrap.style.cssText = 'margin-bottom:5px;';
+          const top = document.createElement('div');
+          top.style.cssText = 'display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;';
+          top.innerHTML = `<span style="color:#cbd5e1">${label}</span>`;
+          const vSpan = document.createElement('span');
+          vSpan.style.cssText = 'color:#67e8f9;font-weight:700;';
+          vSpan.textContent = `${Math.round(val)}m`;
+          top.appendChild(vSpan);
+          const inp = document.createElement('input');
+          inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.step = '2'; inp.value = String(Math.round(val));
+          inp.style.cssText = 'width:100%;accent-color:#67e8f9;cursor:pointer;';
+          inp.addEventListener('input', () => {
+            const v = Number(inp.value);
+            vSpan.textContent = `${Math.round(v)}m`;
+            onChange(v);
+          });
+          wrap.appendChild(top); wrap.appendChild(inp);
+          cBox.appendChild(wrap);
+          return { inp, vSpan };
+        };
+
+        const wSlider = addTrackedSlider('Card Width (Non-Uniform)', 10, 600, card.widthM, (v) => {
+          const ratio = card.heightM / Math.max(1, card.widthM);
           card.widthM = v;
+          if (card.lockAspect) {
+            card.heightM = Math.max(8, Math.min(350, v * ratio));
+            if (hInpRef) hInpRef.value = String(Math.round(card.heightM));
+            if (hValRef) hValRef.textContent = `${Math.round(card.heightM)}m`;
+          }
+          card.baseWidthM = card.widthM / Math.max(0.1, card.uniformScale);
+          card.baseHeightM = card.heightM / Math.max(0.1, card.uniformScale);
           this.positionCardOnRing(ring, card);
-        }, '#67e8f9');
-        addSlider(cBox, 'Card Height', 8, 240, 2, card.heightM, (v) => `${Math.round(v)}m`, (v) => {
+        });
+        wInpRef = wSlider.inp; wValRef = wSlider.vSpan;
+
+        const hSlider = addTrackedSlider('Card Height (Non-Uniform)', 8, 350, card.heightM, (v) => {
+          const ratio = card.widthM / Math.max(1, card.heightM);
           card.heightM = v;
+          if (card.lockAspect) {
+            card.widthM = Math.max(10, Math.min(600, v * ratio));
+            if (wInpRef) wInpRef.value = String(Math.round(card.widthM));
+            if (wValRef) wValRef.textContent = `${Math.round(card.widthM)}m`;
+          }
+          card.baseWidthM = card.widthM / Math.max(0.1, card.uniformScale);
+          card.baseHeightM = card.heightM / Math.max(0.1, card.uniformScale);
           this.positionCardOnRing(ring, card);
-        }, '#67e8f9');
+        });
+        hInpRef = hSlider.inp; hValRef = hSlider.vSpan;
+
         addSlider(cBox, 'Opacity', 0.05, 1.0, 0.05, card.opacity, (v) => `${Math.round(v * 100)}%`, (v) => {
           card.opacity = v;
           card.mat.alpha = v;

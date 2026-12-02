@@ -70,10 +70,10 @@ export class AmbientBirdsSystem {
     flockingPreset: 'thermal_soar',
     animPreset: 'natural_cruise',
     birdCount: 15,
-    altitudeM: 18,
+    altitudeM: 34,
     flightSpeed: 1.0,
-    flockSpreadM: 42,
-    birdScale: 1.2,
+    flockSpreadM: 22,
+    birdScale: 0.68,
     wingSpeedMult: 1.0,
   };
 
@@ -196,20 +196,23 @@ export class AmbientBirdsSystem {
 
       const vRank = Math.ceil(i / 2);
       const vSide = i % 2 === 0 ? 1 : -1;
+      // Golden-angle compact organic flock offset around the single flock leader (keeps all 20+ birds together!)
+      const goldenA = i * 2.39996;
+      const ringFrac = i === 0 ? 0 : Math.sqrt(i / Math.max(1, clusterCount));
       this.clusters.push({
         root,
         pivot,
         meshes,
         animGroups: inst.animationGroups,
         disposeInst: () => inst.dispose(),
-        phase: i * 1.27,
-        orbitRadiusFrac: 0.55 + ((i * 23) % 10) * 0.07,
-        orbitDir: i % 3 === 0 ? -1 : 1,
-        altOffset: ((i * 17) % 11 - 5) * 2.1,
-        angle: (i / clusterCount) * Math.PI * 2,
-        vOffsetX: i === 0 ? 0 : vSide * vRank * 6.5,
-        vOffsetZ: i === 0 ? 0 : -vRank * 7.2,
-        scaleJitter: 0.86 + (i % 4) * 0.10,
+        phase: i * 0.85,
+        orbitRadiusFrac: ringFrac,
+        orbitDir: 1,
+        altOffset: i === 0 ? 0 : Math.sin(i * 1.9) * 2.8,
+        angle: goldenA,
+        vOffsetX: i === 0 ? 0 : vSide * vRank * 3.6,
+        vOffsetZ: i === 0 ? 0 : -vRank * 4.2,
+        scaleJitter: 0.88 + (i % 4) * 0.08,
         baseAnimRate: rateJitter,
       });
     }
@@ -247,8 +250,10 @@ export class AmbientBirdsSystem {
 
   public syncAnimationSpeeds(): void {
     const animCfg = this.getAnimPresetConfig(this.params.animPreset);
+    // Physically couple wingbeat cadence directly to flight speed so movement & flapping stay in realistic sync!
+    const speedSync = Math.pow(Math.max(0.25, this.params.flightSpeed), 0.88);
     for (const cl of this.clusters) {
-      const targetRate = animCfg.rate * this.params.wingSpeedMult * cl.baseAnimRate;
+      const targetRate = animCfg.rate * speedSync * this.params.wingSpeedMult * cl.baseAnimRate;
       for (const ag of cl.animGroups) {
         ag.speedRatio = targetRate;
       }
@@ -260,82 +265,120 @@ export class AmbientBirdsSystem {
     const clamped = Math.min(0.05, Math.max(0.001, dt));
     const spd = this.params.flightSpeed;
     this.time += clamped * spd;
-    this.flockProgress = (this.flockProgress + clamped * 9.5 * spd) % 320;
+    this.flockProgress = (this.flockProgress + clamped * 11.5 * spd) % 320;
 
     const cx = anchorPos ? anchorPos.x : 0;
     const cz = anchorPos ? anchorPos.z : 0;
     const baseAlt = this.params.altitudeM;
-    const spread = this.params.flockSpreadM;
+    const spread = Math.max(8, this.params.flockSpreadM);
     const preset = this.params.flockingPreset;
     const animCfg = this.getAnimPresetConfig(this.params.animPreset);
+    const speedSync = Math.pow(Math.max(0.25, spd), 0.88);
+
+    // 1. Compute ONE unified Flock Leader trajectory so the entire flock (e.g. 20 birds) flies together as ONE cohesive group!
+    let leadX = cx;
+    let leadY = baseAlt;
+    let leadZ = cz;
+    let leadYaw = 0;
+    let leadPitch = 0;
+    let leadBank = 0;
+
+    if (preset === 'thermal_soar') {
+      const theta = this.time * 0.14;
+      const orbitR = 46 + Math.sin(this.time * 0.22) * 8;
+      leadX = cx + Math.cos(theta) * orbitR;
+      leadZ = cz + Math.sin(theta) * orbitR;
+      leadY = Math.max(12, baseAlt + Math.sin(this.time * 0.35) * 4.2);
+      const dx = -Math.sin(theta) * orbitR;
+      const dz = Math.cos(theta) * orbitR;
+      leadYaw = Math.atan2(dx, dz);
+      leadBank = 0.26;
+    } else if (preset === 'migrating_flock') {
+      const travelZ = -160 + this.flockProgress;
+      const driftX = Math.sin(this.time * 0.16) * 18;
+      leadX = cx + driftX;
+      leadZ = cz + travelZ;
+      leadY = Math.max(14, baseAlt + Math.sin(this.time * 0.42) * 2.4);
+      const dx = Math.cos(this.time * 0.16) * 2.8;
+      leadYaw = Math.atan2(dx, 11.5);
+      leadBank = -dx * 0.03;
+    } else if (preset === 'murmuration_swirl') {
+      const t = this.time * 0.24;
+      const r = 44;
+      leadX = cx + Math.sin(t) * r + Math.cos(t * 2.1) * 12;
+      leadZ = cz + Math.sin(t * 2.0) * (r * 0.62);
+      leadY = Math.max(12, baseAlt + Math.sin(t * 1.6) * 7.0);
+      const dx = Math.cos(t) * r - Math.sin(t * 2.1) * 25.2;
+      const dz = Math.cos(t * 2.0) * (r * 1.24);
+      leadYaw = Math.atan2(dx, dz);
+      leadPitch = Math.cos(t * 1.6) * -0.14;
+      leadBank = Math.sin(t * 2.0) * 0.34;
+    } else if (preset === 'courtyard_orbit') {
+      const theta = this.time * 0.22;
+      const orbitR = 26;
+      leadX = cx + Math.cos(theta) * orbitR;
+      leadZ = cz + Math.sin(theta) * orbitR;
+      leadY = Math.max(10, baseAlt * 0.78 + Math.sin(this.time * 0.5) * 2.5);
+      const dx = -Math.sin(theta) * orbitR;
+      const dz = Math.cos(theta) * orbitR;
+      leadYaw = Math.atan2(dx, dz);
+      leadBank = 0.32;
+    } else {
+      // coastal_glide — unified sweeping figure-8 patrol along the horizon
+      const t = this.time * 0.16;
+      const r = 64;
+      leadX = cx + Math.sin(t) * r;
+      leadZ = cz + Math.sin(t * 2.0) * (r * 0.45) - 24;
+      leadY = Math.max(14, baseAlt + Math.cos(t * 1.5) * 4.0);
+      const dx = Math.cos(t) * r;
+      const dz = Math.cos(t * 2.0) * r * 0.90;
+      leadYaw = Math.atan2(dx, dz);
+      leadBank = Math.sin(t * 2.0) * 0.24;
+    }
+
+    // Leader forward & right basis vectors so every bird cluster holds tight cohesive formation relative to flight heading!
+    const fwdX = Math.sin(leadYaw);
+    const fwdZ = Math.cos(leadYaw);
+    const rightX = Math.cos(leadYaw);
+    const rightZ = -Math.sin(leadYaw);
+    const spreadScale = spread / 22;
 
     for (let i = 0; i < this.clusters.length; i++) {
       const cl = this.clusters[i];
-      let x = cx;
-      let y = baseAlt + cl.altOffset;
-      let z = cz;
-      let yaw = 0;
-      let pitch = 0;
-      let bank = 0;
+      let localRight = 0;
+      let localBack = 0;
+      let localUp = 0;
 
-      if (preset === 'thermal_soar') {
-        cl.angle += (0.085 + (i % 3) * 0.014) * cl.orbitDir * clamped * spd;
-        const r = spread * cl.orbitRadiusFrac + Math.sin(this.time * 0.25 + cl.phase) * (spread * 0.12);
-        x = cx + Math.cos(cl.angle) * r;
-        z = cz + Math.sin(cl.angle) * r;
-        y = Math.max(8, baseAlt + cl.altOffset + Math.sin(this.time * 0.4 + cl.phase) * 4.2);
-        yaw = cl.orbitDir > 0 ? -cl.angle : -cl.angle + Math.PI;
-        bank = cl.orbitDir > 0 ? 0.28 : -0.28;
-      } else if (preset === 'migrating_flock') {
-        const travelZ = -160 + this.flockProgress;
-        const driftX = spread * 0.45 + Math.sin(this.time * 0.14) * 16;
-        x = cx + driftX + cl.vOffsetX + Math.sin(this.time * 0.8 + cl.phase) * 1.4;
-        z = cz + travelZ + cl.vOffsetZ;
-        y = Math.max(10, baseAlt + cl.altOffset * 0.45 + Math.sin(this.time * 0.5 + cl.phase) * 2.0);
-        yaw = 0;
-        bank = Math.sin(this.time * 0.7 + cl.phase) * 0.10;
-      } else if (preset === 'murmuration_swirl') {
-        // Dynamic 3D sweeping Boids murmuration ribbon across the sky!
-        const t = this.time * 0.22 + cl.phase * 0.35;
-        const r = spread * (0.42 + cl.orbitRadiusFrac * 0.42);
-        x = cx + Math.sin(t) * r + Math.cos(t * 2.1 + cl.phase) * (spread * 0.16);
-        z = cz + Math.sin(t * 2.0) * (r * 0.55) + Math.sin(t * 1.4 + cl.phase) * (spread * 0.14);
-        y = Math.max(9, baseAlt + Math.sin(t * 1.7 + cl.phase) * 7.5 + cl.altOffset * 0.5);
-        const dx = Math.cos(t) * r - Math.sin(t * 2.1 + cl.phase) * (spread * 0.33);
-        const dz = Math.cos(t * 2.0) * (r * 1.1) + Math.cos(t * 1.4 + cl.phase) * (spread * 0.2);
-        yaw = Math.atan2(dx, dz);
-        pitch = Math.cos(t * 1.7 + cl.phase) * -0.14;
-        bank = Math.sin(t * 2.0 + cl.phase) * 0.36;
-      } else if (preset === 'courtyard_orbit') {
-        cl.angle += (0.14 + (i % 3) * 0.02) * cl.orbitDir * clamped * spd;
-        const r = Math.max(16, spread * 0.45 * cl.orbitRadiusFrac);
-        x = cx + Math.cos(cl.angle) * r;
-        z = cz + Math.sin(cl.angle) * r;
-        y = Math.max(7, Math.min(26, baseAlt * 0.65) + cl.altOffset * 0.4 + Math.sin(this.time * 0.6 + cl.phase) * 2.4);
-        yaw = cl.orbitDir > 0 ? -cl.angle : -cl.angle + Math.PI;
-        bank = cl.orbitDir > 0 ? 0.32 : -0.32;
+      if (preset === 'migrating_flock') {
+        // Crisp cohesive V-formation flying together!
+        localRight = cl.vOffsetX * spreadScale + Math.sin(this.time * 0.9 + cl.phase) * 0.9;
+        localBack = cl.vOffsetZ * spreadScale + Math.cos(this.time * 0.7 + cl.phase) * 0.7;
+        localUp = cl.altOffset * 0.35 + Math.sin(this.time * 0.6 + cl.phase) * 0.8;
       } else {
-        // coastal_glide — peaceful distant horizon figure-8 patrol
-        const t = this.time * 0.15 + cl.phase;
-        const r = spread * (0.75 + (i % 4) * 0.16);
-        x = cx + Math.sin(t) * r;
-        z = cz + Math.sin(t * 2) * (r * 0.45) - spread * 0.65;
-        y = Math.max(12, baseAlt + cl.altOffset + Math.cos(t * 1.5) * 3.8);
-        const dx = Math.cos(t) * r;
-        const dz = Math.cos(t * 2) * r * 0.90;
-        yaw = Math.atan2(dx, dz);
-        bank = Math.sin(t * 2) * 0.22;
+        // Organic cohesive Boids cluster around the leader (all birds stay together in one tight sky group!)
+        const clusterR = cl.orbitRadiusFrac * spread * 0.42;
+        localRight = Math.cos(cl.angle) * clusterR + Math.sin(this.time * 0.85 + cl.phase) * 1.8;
+        localBack = Math.sin(cl.angle) * clusterR * 1.25 - cl.orbitRadiusFrac * spread * 0.22 + Math.cos(this.time * 0.75 + cl.phase) * 1.8;
+        localUp = cl.altOffset * (0.6 + spreadScale * 0.25) + Math.sin(this.time * 0.95 + cl.phase) * 1.2;
       }
+
+      const x = leadX + rightX * localRight + fwdX * localBack;
+      const z = leadZ + rightZ * localRight + fwdZ * localBack;
+      const y = Math.max(9, leadY + localUp);
+
+      const yaw = leadYaw + Math.sin(this.time * 0.9 + cl.phase) * 0.06;
+      const pitch = leadPitch + Math.cos(this.time * 0.85 + cl.phase) * 0.05;
+      const bank = leadBank + Math.sin(this.time * 0.9 + cl.phase) * 0.08;
 
       cl.root.position.set(x, y, z);
       cl.root.rotation.set(pitch, yaw, bank);
 
-      // Subtle organic intermittent glide cadence (modulates skeletal flap speed smoothly!)
+      // Wingbeat rate directly synced to flightSpeed + organic intermittent glide cadence!
       const glideMod =
-        animCfg.glideAmount > 0.05 && Math.sin(this.time * 0.55 + cl.phase) > 1.0 - animCfg.glideAmount * 1.4
-          ? 0.28
+        animCfg.glideAmount > 0.05 && Math.sin(this.time * 0.6 + cl.phase) > 1.0 - animCfg.glideAmount * 1.35
+          ? 0.32
           : 1.0;
-      const targetRate = animCfg.rate * this.params.wingSpeedMult * cl.baseAnimRate * glideMod;
+      const targetRate = animCfg.rate * speedSync * this.params.wingSpeedMult * cl.baseAnimRate * glideMod;
       for (const ag of cl.animGroups) {
         ag.speedRatio = targetRate;
       }

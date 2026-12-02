@@ -241,6 +241,8 @@ export class HorizonBackdropSystem {
     cyl.isPickable = false;
     cyl.receiveShadows = false;
     cyl.renderingGroupId = 0;
+    // Strictly lowest alphaIndex so inner Super Duper Horizons concentric billboards ALWAYS render in front of the outer 1150m horizon!
+    cyl.alphaIndex = -1000;
     cyl.freezeWorldMatrix();
 
     this.cylinderMesh = cyl;

@@ -1,0 +1,1309 @@
+import {
+  Scene,
+  AbstractMesh,
+  Mesh,
+  MeshBuilder,
+  TransformNode,
+  VertexData,
+  Vector3,
+  Color3,
+  StandardMaterial,
+  PBRMaterial,
+  DynamicTexture,
+  LinesMesh,
+  PointerEventTypes,
+  Observer,
+  PointerInfo,
+  Camera,
+} from '@babylonjs/core';
+import {
+  SuperDuperMaterialSystem,
+  SuperDuperSleeperParams,
+  SuperDuperSoilParams,
+} from './SuperDuperMaterialSystem';
+
+export interface BezierSplineNode {
+  x: number;
+  z: number;
+  inX: number;
+  inZ: number;
+  outX: number;
+  outZ: number;
+}
+
+export interface FlowerBedParams {
+  sleeperPreset: SuperDuperSleeperParams['variation'];
+  soilPreset: SuperDuperSoilParams['variation'];
+  borderHeightCm: number;   // 20..80 cm (maps to 1..4 stacked courses)
+  sleeperDepthM: number;    // 0.14..0.34 m (wall thickness)
+  sleeperLengthM: number;   // 0.45..1.50 m (chord length per sleeper)
+  curveRoundness: number;   // 0.0..1.0 (Bezier handle tension)
+  soilFillFrac: number;     // 0.45..0.96 (soil level relative to top lip)
+  soilCrownM: number;       // 0.0..0.28 m (gentle organic center mound)
+  organicJitter: number;    // 0.0..1.0 (hand-laid natural timber variation)
+}
+
+export interface SerializedFlowerBed {
+  id: string;
+  pos: [number, number, number];
+  rotY: number;
+  nodes: BezierSplineNode[];
+  params: FlowerBedParams;
+}
+
+interface FlowerBedInstance {
+  id: string;
+  root: TransformNode;
+  sleeperMesh: Mesh | null;
+  soilMesh: Mesh | null;
+  sleeperMatRes: { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } | null;
+  soilMatRes: { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } | null;
+  splineRibbon: Mesh | null;
+  handleMeshes: Mesh[];
+  handleLines: LinesMesh[];
+  nodes: BezierSplineNode[];
+  params: FlowerBedParams;
+  showHandles: boolean;
+}
+
+export type FlowerBedShapePreset = 's_curve' | 'kidney' | 'l_courtyard' | 'rounded_rect';
+
+/**
+ * Super Duper Flower Bed Producer — Triple-AAA Parametric Bezier Spline & Stacked Railway Sleeper System:
+ * - Interactive Cubic Bezier spline with draggable 3D anchor nodes & tangent handles (glowing cyan spline guide)
+ * - Procedural running-bond stacked chamfered Wooden Railway Sleepers with grain-aligned UVs & Super Duper Sleeper PBR
+ * - Concave-safe ear-clipped triangulated Rich Dark Soil interior bed with organic crown mounding
+ * - Click-to-Draw custom shapes on ground OR spawn S-Curve / Kidney / Courtyard L / Rounded Rect presets
+ * - Full Right-Hand Inspector + Draggable Zero-Blur Pie Menu + Move/Rotate/Delete + .archviz Save/Restore
+ */
+export class SuperDuperFlowerBedSystem {
+  private scene: Scene;
+  private superDuperMats: SuperDuperMaterialSystem;
+  private beds = new Map<string, FlowerBedInstance>();
+  private selectedBedId: string | null = null;
+  private pieEl: HTMLDivElement | null = null;
+  private piePos = { x: 0, y: 0, initialized: false };
+
+  // Interactive 3D handle dragging & Click-to-Draw state
+  private pointerObs: Observer<PointerInfo> | null = null;
+  private draggingHandle: {
+    bedId: string;
+    nodeIdx: number;
+    kind: 'anchor' | 'in' | 'out';
+  } | null = null;
+
+  public drawModeActive = false;
+  private drawPoints: Array<{ x: number; z: number; y: number }> = [];
+  private drawPreviewMeshes: AbstractMesh[] = [];
+  private drawHudEl: HTMLDivElement | null = null;
+
+  private getGroundY?: (x: number, z: number) => number;
+  private onCameraLock?: (locked: boolean) => void;
+  public onChanged?: () => void;
+  public onSelectBedMesh?: (mesh: AbstractMesh) => void;
+  public onStatusToast?: (msg: string) => void;
+
+  constructor(
+    scene: Scene,
+    superDuperMats: SuperDuperMaterialSystem,
+    opts?: {
+      getGroundY?: (x: number, z: number) => number;
+      onCameraLock?: (locked: boolean) => void;
+    }
+  ) {
+    this.scene = scene;
+    this.superDuperMats = superDuperMats;
+    this.getGroundY = opts?.getGroundY;
+    this.onCameraLock = opts?.onCameraLock;
+    this.installPointerInteractions();
+  }
+
+  // ── 1. SHAPE PRESETS (MATCHING REFERENCE S-CURVE & ORGANIC BEDS!) ──────────
+  public static buildPresetNodes(shape: FlowerBedShapePreset): BezierSplineNode[] {
+    const rawPts: Array<[number, number]> =
+      shape === 's_curve'
+        ? [
+            [-2.4, -1.6],
+            [-0.4, -2.0],
+            [1.6, -1.4],
+            [2.4, -0.1],
+            [1.3, 0.9],
+            [0.2, 0.3],
+            [-0.9, 1.3],
+            [-2.3, 1.6],
+            [-2.9, 0.2],
+          ]
+        : shape === 'kidney'
+        ? [
+            [-2.4, -1.0],
+            [-0.5, -1.6],
+            [1.8, -1.3],
+            [2.6, 0.2],
+            [1.6, 1.4],
+            [-0.2, 0.7],
+            [-1.8, 1.3],
+            [-2.8, 0.3],
+          ]
+        : shape === 'l_courtyard'
+        ? [
+            [-2.5, -2.0],
+            [2.5, -2.0],
+            [2.5, -0.4],
+            [-0.7, -0.4],
+            [-0.7, 2.2],
+            [-2.5, 2.2],
+          ]
+        : [
+            [-2.4, -1.4],
+            [2.4, -1.4],
+            [2.4, 1.4],
+            [-2.4, 1.4],
+          ];
+    return SuperDuperFlowerBedSystem.computeAutoSmoothNodes(rawPts, 0.34);
+  }
+
+  public static computeAutoSmoothNodes(pts: Array<[number, number]>, tension = 0.32): BezierSplineNode[] {
+    const n = pts.length;
+    const out: BezierSplineNode[] = [];
+    for (let i = 0; i < n; i++) {
+      const prev = pts[(i - 1 + n) % n];
+      const curr = pts[i];
+      const next = pts[(i + 1) % n];
+      const tx = (next[0] - prev[0]) * tension;
+      const tz = (next[1] - prev[1]) * tension;
+      out.push({
+        x: curr[0],
+        z: curr[1],
+        inX: -tx,
+        inZ: -tz,
+        outX: tx,
+        outZ: tz,
+      });
+    }
+    return out;
+  }
+
+  public static defaultParams(): FlowerBedParams {
+    return {
+      sleeperPreset: 'weathered_oak',
+      soilPreset: 'rich_dark_loam',
+      borderHeightCm: 40,
+      sleeperDepthM: 0.22,
+      sleeperLengthM: 0.85,
+      curveRoundness: 0.8,
+      soilFillFrac: 0.84,
+      soilCrownM: 0.08,
+      organicJitter: 0.45,
+    };
+  }
+
+  // ── 2. SPAWN, SELECT, DELETE, SERIALIZE ────────────────────────────────────
+  public spawnFlowerBed(
+    x: number,
+    z: number,
+    shape: FlowerBedShapePreset = 's_curve',
+    customNodes?: BezierSplineNode[],
+    customParams?: Partial<FlowerBedParams>,
+    customId?: string,
+    rotY = 0
+  ): Mesh {
+    const id = customId || `sd_flowerbed_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const groundY = this.getGroundY ? this.getGroundY(x, z) : 0;
+    const root = new TransformNode(`FlowerBed_Root_${id}`, this.scene);
+    root.position.set(x, groundY, z);
+    root.rotation.y = rotY;
+    root.metadata = { archType: 'superDuperFlowerBed', flowerBedId: id };
+
+    const nodes = customNodes
+      ? customNodes.map((n) => ({ ...n }))
+      : SuperDuperFlowerBedSystem.buildPresetNodes(shape);
+    const params: FlowerBedParams = { ...SuperDuperFlowerBedSystem.defaultParams(), ...(customParams || {}) };
+
+    const bed: FlowerBedInstance = {
+      id,
+      root,
+      sleeperMesh: null,
+      soilMesh: null,
+      sleeperMatRes: null,
+      soilMatRes: null,
+      splineRibbon: null,
+      handleMeshes: [],
+      handleLines: [],
+      nodes,
+      params,
+      showHandles: true,
+    };
+    this.beds.set(id, bed);
+    this.rebuildBedGeometry(bed, true);
+    this.setSelectedBed(id);
+    this.onChanged?.();
+    return bed.sleeperMesh!;
+  }
+
+  public getBedIdFromMesh(mesh: AbstractMesh | null): string | null {
+    if (!mesh) return null;
+    if (mesh.metadata?.flowerBedId) return String(mesh.metadata.flowerBedId);
+    let cur = mesh.parent;
+    while (cur) {
+      if (cur.metadata?.flowerBedId) return String(cur.metadata.flowerBedId);
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  public getBedRoot(bedId: string): TransformNode | null {
+    return this.beds.get(bedId)?.root || null;
+  }
+
+  public setSelectedBed(bedId: string | null): void {
+    this.selectedBedId = bedId;
+    for (const [id, bed] of this.beds.entries()) {
+      const show = id === bedId && bed.showHandles;
+      this.setBedHandlesVisible(bed, show);
+    }
+  }
+
+  public deleteFlowerBed(bedId: string): void {
+    const bed = this.beds.get(bedId);
+    if (!bed) return;
+    if (this.selectedBedId === bedId) {
+      this.selectedBedId = null;
+      this.closePie();
+    }
+    this.disposeBedVisuals(bed, true);
+    bed.root.dispose();
+    this.beds.delete(bedId);
+    this.onChanged?.();
+  }
+
+  public clearAll(): void {
+    for (const id of Array.from(this.beds.keys())) {
+      this.deleteFlowerBed(id);
+    }
+    this.stopDrawMode();
+  }
+
+  public exportAll(): SerializedFlowerBed[] {
+    const out: SerializedFlowerBed[] = [];
+    for (const bed of this.beds.values()) {
+      out.push({
+        id: bed.id,
+        pos: [bed.root.position.x, bed.root.position.y, bed.root.position.z],
+        rotY: bed.root.rotation.y,
+        nodes: bed.nodes.map((n) => ({ ...n })),
+        params: { ...bed.params },
+      });
+    }
+    return out;
+  }
+
+  public restoreAll(list?: SerializedFlowerBed[]): void {
+    this.clearAll();
+    if (!list || !Array.isArray(list)) return;
+    for (const item of list) {
+      const mesh = this.spawnFlowerBed(
+        item.pos[0],
+        item.pos[2],
+        's_curve',
+        item.nodes,
+        item.params,
+        item.id,
+        item.rotY || 0
+      );
+      const bed = this.beds.get(item.id);
+      if (bed) {
+        bed.root.position.y = item.pos[1];
+        bed.showHandles = false;
+        this.setBedHandlesVisible(bed, false);
+      }
+      void mesh;
+    }
+    this.selectedBedId = null;
+  }
+
+  // ── 3. CUBIC BEZIER SAMPLING & POLYGON EAR-CLIPPING TRIANGULATION ──────────
+  private sampleClosedBezier(nodes: BezierSplineNode[], roundness: number, stepsPerSeg = 18): Array<{ x: number; z: number }> {
+    const n = nodes.length;
+    if (n < 3) return [];
+    const pts: Array<{ x: number; z: number }> = [];
+    const r = Math.max(0, Math.min(1, roundness));
+    for (let i = 0; i < n; i++) {
+      const a = nodes[i];
+      const b = nodes[(i + 1) % n];
+      const p0x = a.x, p0z = a.z;
+      const p1x = a.x + a.outX * r, p1z = a.z + a.outZ * r;
+      const p2x = b.x + b.inX * r, p2z = b.z + b.inZ * r;
+      const p3x = b.x, p3z = b.z;
+      for (let s = 0; s < stepsPerSeg; s++) {
+        const t = s / stepsPerSeg;
+        const u = 1 - t;
+        const b0 = u * u * u;
+        const b1 = 3 * u * u * t;
+        const b2 = 3 * u * t * t;
+        const b3 = t * t * t;
+        pts.push({
+          x: b0 * p0x + b1 * p1x + b2 * p2x + b3 * p3x,
+          z: b0 * p0z + b1 * p1z + b2 * p2z + b3 * p3z,
+        });
+      }
+    }
+    return pts;
+  }
+
+  /** Ensures polygon winding is counter-clockwise (positive signed area in XZ) for consistent inward normals! */
+  private ensureCCW(pts: Array<{ x: number; z: number }>): Array<{ x: number; z: number }> {
+    let area2 = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      area2 += a.x * b.z - b.x * a.z;
+    }
+    return area2 < 0 ? [...pts].reverse() : pts;
+  }
+
+  /** Samples a closed polyline at uniform arc-length intervals, with optional arc-length phase offset for running-bond stagger! */
+  private resampleByArcLength(
+    poly: Array<{ x: number; z: number }>,
+    segLen: number,
+    offsetLen = 0
+  ): Array<{ x: number; z: number; tx: number; tz: number; len: number }> {
+    const n = poly.length;
+    if (n < 3) return [];
+    const cum: number[] = [0];
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % n];
+      total += Math.hypot(b.x - a.x, b.z - a.z);
+      cum.push(total);
+    }
+    if (total < 0.5) return [];
+    const count = Math.max(4, Math.round(total / Math.max(0.32, segLen)));
+    const step = total / count;
+
+    const sampleAt = (dist: number): { x: number; z: number } => {
+      const d = ((dist % total) + total) % total;
+      let lo = 0, hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cum[mid + 1] < d) lo = mid + 1;
+        else hi = mid;
+      }
+      const segD = Math.max(1e-6, cum[lo + 1] - cum[lo]);
+      const t = (d - cum[lo]) / segD;
+      const a = poly[lo];
+      const b = poly[(lo + 1) % n];
+      return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+    };
+
+    const res: Array<{ x: number; z: number; tx: number; tz: number; len: number }> = [];
+    for (let i = 0; i < count; i++) {
+      const d0 = offsetLen + i * step;
+      const d1 = offsetLen + (i + 1) * step;
+      const p0 = sampleAt(d0);
+      const p1 = sampleAt(d1);
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const len = Math.max(0.15, Math.hypot(dx, dz));
+      res.push({
+        x: (p0.x + p1.x) * 0.5,
+        z: (p0.z + p1.z) * 0.5,
+        tx: dx / len,
+        tz: dz / len,
+        len,
+      });
+    }
+    return res;
+  }
+
+  /** Concave-safe 2D Ear-Clipping Polygon Triangulator (handles S-curves, kidneys, L-shapes cleanly!) */
+  private triangulatePolygon2D(pts: Array<{ x: number; z: number }>): number[] {
+    const n = pts.length;
+    if (n < 3) return [];
+    const idxList: number[] = [];
+    for (let i = 0; i < n; i++) idxList.push(i);
+
+    const cross = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) =>
+      (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+
+    const pointInTri = (px: number, pz: number, ax: number, az: number, bx: number, bz: number, cx: number, cz: number) => {
+      const c1 = cross(ax, az, bx, bz, px, pz);
+      const c2 = cross(bx, bz, cx, cz, px, pz);
+      const c3 = cross(cx, cz, ax, az, px, pz);
+      return c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6;
+    };
+
+    const tris: number[] = [];
+    let guard = 0;
+    while (idxList.length > 3 && guard < n * n + 20) {
+      guard++;
+      let earFound = false;
+      const m = idxList.length;
+      for (let i = 0; i < m; i++) {
+        const iPrev = idxList[(i - 1 + m) % m];
+        const iCurr = idxList[i];
+        const iNext = idxList[(i + 1) % m];
+        const a = pts[iPrev], b = pts[iCurr], c = pts[iNext];
+        if (cross(a.x, a.z, b.x, b.z, c.x, c.z) <= 1e-6) continue;
+
+        let containsOther = false;
+        for (let j = 0; j < m; j++) {
+          const k = idxList[j];
+          if (k === iPrev || k === iCurr || k === iNext) continue;
+          const p = pts[k];
+          if (pointInTri(p.x, p.z, a.x, a.z, b.x, b.z, c.x, c.z)) {
+            containsOther = true;
+            break;
+          }
+        }
+        if (!containsOther) {
+          tris.push(iPrev, iCurr, iNext);
+          idxList.splice(i, 1);
+          earFound = true;
+          break;
+        }
+      }
+      if (!earFound) break;
+    }
+    if (idxList.length === 3) {
+      tris.push(idxList[0], idxList[1], idxList[2]);
+    }
+    return tris;
+  }
+
+  // ── 4. PROCEDURAL STACKED RAILWAY SLEEPER & CROWNED SOIL GEOMETRY ──────────
+  /** Appends one chamfered/beveled heavy wooden railway sleeper block with grain-aligned world UVs! */
+  private appendChamferedSleeper(
+    positions: number[],
+    normals: number[],
+    uvs: number[],
+    indices: number[],
+    cx: number,
+    cy: number,
+    cz: number,
+    tx: number,
+    tz: number,
+    len: number,
+    height: number,
+    depth: number,
+    seed: number,
+    jitter: number
+  ): void {
+    // Subtle natural hand-laid variation (never sterile CG!)
+    const hRand = (k: number) => {
+      const v = Math.sin(seed * 91.7 + k * 37.3) * 43758.5453;
+      return (v - Math.floor(v)) - 0.5;
+    };
+    const nx = -tz;
+    const nz = tx;
+    const halfL = len * 0.5 + 0.012; // tiny overlap at curves so there are never daylight gaps!
+    const halfD = depth * 0.5;
+    const halfH = height * 0.5;
+    const bev = Math.min(0.018, Math.min(height, depth) * 0.14);
+    const yOff = hRand(1) * 0.009 * jitter;
+    const dOff = hRand(2) * 0.012 * jitter;
+    const uShift = (seed * 0.37) % 1.0;
+
+    // 8-point chamfered cross-section profile in (localNormal, localY)
+    const prof: Array<[number, number, number]> = [
+      [-halfD + bev, -halfH, 0.0],
+      [halfD - bev, -halfH, 0.2],
+      [halfD, -halfH + bev, 0.25],
+      [halfD, halfH - bev, 0.45],
+      [halfD - bev, halfH, 0.5],
+      [-halfD + bev, halfH, 0.7],
+      [-halfD, halfH - bev, 0.75],
+      [-halfD, -halfH + bev, 0.95],
+    ];
+
+    const toWorld = (l: number, d: number, h: number): [number, number, number] => [
+      cx + tx * l + nx * (d + dOff),
+      cy + h + yOff,
+      cz + tz * l + nz * (d + dOff),
+    ];
+
+    // 1. Longitudinal beveled faces (grain runs strictly along sleeper length!)
+    const pCount = prof.length;
+    for (let i = 0; i < pCount; i++) {
+      const a = prof[i];
+      const b = prof[(i + 1) % pCount];
+      const v0 = toWorld(-halfL, a[0], a[1]);
+      const v1 = toWorld(halfL, a[0], a[1]);
+      const v2 = toWorld(halfL, b[0], b[1]);
+      const v3 = toWorld(-halfL, b[0], b[1]);
+
+      // Outward face normal from cross-section edge
+      const ed = b[0] - a[0];
+      const eh = b[1] - a[1];
+      const elen = Math.max(1e-6, Math.hypot(ed, eh));
+      const fnD = eh / elen;
+      const fnH = -ed / elen;
+      const wnx = nx * fnD;
+      const wny = fnH;
+      const wnz = nz * fnD;
+
+      const baseIdx = positions.length / 3;
+      positions.push(...v0, ...v1, ...v2, ...v3);
+      normals.push(wnx, wny, wnz, wnx, wny, wnz, wnx, wny, wnz, wnx, wny, wnz);
+      const uLen = len * 0.85;
+      uvs.push(uShift, a[2], uShift + uLen, a[2], uShift + uLen, b[2], uShift, b[2]);
+      indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx, baseIdx + 2, baseIdx + 3);
+    }
+
+    // 2. End-grain caps (-halfL and +halfL)
+    for (const side of [-1, 1]) {
+      const center = toWorld(side * halfL, 0, 0);
+      const cIdx = positions.length / 3;
+      positions.push(...center);
+      normals.push(tx * side, 0, tz * side);
+      uvs.push(0.5, 0.5);
+      for (let i = 0; i < pCount; i++) {
+        const pt = prof[i];
+        const w = toWorld(side * halfL, pt[0], pt[1]);
+        positions.push(...w);
+        normals.push(tx * side, 0, tz * side);
+        uvs.push(0.5 + pt[0] * 1.4, 0.5 + pt[1] * 1.4);
+      }
+      for (let i = 0; i < pCount; i++) {
+        const nIdx = (i + 1) % pCount;
+        if (side > 0) {
+          indices.push(cIdx, cIdx + 1 + i, cIdx + 1 + nIdx);
+        } else {
+          indices.push(cIdx, cIdx + 1 + nIdx, cIdx + 1 + i);
+        }
+      }
+    }
+  }
+
+  private disposeBedVisuals(bed: FlowerBedInstance, disposeMats: boolean): void {
+    if (bed.sleeperMesh) { bed.sleeperMesh.dispose(); bed.sleeperMesh = null; }
+    if (bed.soilMesh) { bed.soilMesh.dispose(); bed.soilMesh = null; }
+    if (bed.splineRibbon) { bed.splineRibbon.dispose(); bed.splineRibbon = null; }
+    for (const m of bed.handleMeshes) m.dispose();
+    bed.handleMeshes = [];
+    for (const l of bed.handleLines) l.dispose();
+    bed.handleLines = [];
+    if (disposeMats) {
+      if (bed.sleeperMatRes) {
+        bed.sleeperMatRes.dynTex.dispose();
+        bed.sleeperMatRes.normTex.dispose();
+        bed.sleeperMatRes.mat.dispose();
+        bed.sleeperMatRes = null;
+      }
+      if (bed.soilMatRes) {
+        bed.soilMatRes.dynTex.dispose();
+        bed.soilMatRes.normTex.dispose();
+        bed.soilMatRes.mat.dispose();
+        bed.soilMatRes = null;
+      }
+    }
+  }
+
+  public rebuildBedGeometry(bed: FlowerBedInstance, rebuildMaterials = false): void {
+    this.disposeBedVisuals(bed, rebuildMaterials);
+    const p = bed.params;
+
+    // 1. Ensure PBR Materials (from SuperDuperMaterialSystem!)
+    if (!bed.sleeperMatRes) {
+      bed.sleeperMatRes = this.superDuperMats.createStandaloneSleeperMaterial(p.sleeperPreset, 1.0);
+    }
+    if (!bed.soilMatRes) {
+      bed.soilMatRes = this.superDuperMats.createStandaloneSoilMaterial(p.soilPreset, 1.0);
+    }
+
+    // 2. Sample smooth closed Cubic Bezier spline
+    const rawPoly = this.sampleClosedBezier(bed.nodes, p.curveRoundness, 16);
+    const poly = this.ensureCCW(rawPoly);
+    if (poly.length < 3) return;
+
+    // 3. Build Stacked Running-Bond Chamfered Wooden Railway Sleeper Border (1 single merged mesh!)
+    const totalH = Math.max(0.16, p.borderHeightCm / 100);
+    const tiers = Math.max(1, Math.min(4, Math.round(totalH / 0.19)));
+    const tierH = totalH / tiers;
+
+    const sPos: number[] = [];
+    const sNorm: number[] = [];
+    const sUv: number[] = [];
+    const sIdx: number[] = [];
+
+    for (let t = 0; t < tiers; t++) {
+      const cy = tierH * (t + 0.5);
+      const stagger = t % 2 === 1 ? p.sleeperLengthM * 0.5 : 0;
+      const segs = this.resampleByArcLength(poly, p.sleeperLengthM, stagger);
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        this.appendChamferedSleeper(
+          sPos, sNorm, sUv, sIdx,
+          seg.x, cy, seg.z,
+          seg.tx, seg.tz,
+          seg.len, tierH * 0.985, p.sleeperDepthM,
+          t * 101 + i * 7 + 1,
+          p.organicJitter
+        );
+      }
+    }
+
+    const sleeperMesh = new Mesh(`Sleeper_Border_${bed.id}`, this.scene);
+    const sVd = new VertexData();
+    sVd.positions = sPos;
+    sVd.normals = sNorm;
+    sVd.uvs = sUv;
+    sVd.indices = sIdx;
+    sVd.applyToMesh(sleeperMesh, false);
+    sleeperMesh.parent = bed.root;
+    sleeperMesh.material = bed.sleeperMatRes.mat;
+    sleeperMesh.receiveShadows = true;
+    sleeperMesh.isPickable = true;
+    sleeperMesh.metadata = {
+      archType: 'superDuperFlowerBed',
+      flowerBedId: bed.id,
+      part: 'sleepers',
+      label: 'Super Duper Flower Bed (Railway Sleepers)',
+    };
+    bed.sleeperMesh = sleeperMesh;
+
+    // 4. Build Inset Triangulated Rich Dark Soil Bed Mesh (concave-safe + subtle center crown!)
+    const soilPoly = this.resampleByArcLength(poly, 0.35, 0).map((seg) => {
+      // Inward normal for CCW polygon in XZ: (-tz, tx) points right/outward or left/inward depending on Y-up handedness;
+      // Let's verify: for CCW in (x,z), edge (dx,dz) has left-inward normal (-dz, dx).
+      const inX = -seg.tz;
+      const inZ = seg.tx;
+      const inset = p.sleeperDepthM * 0.38;
+      return { x: seg.x + inX * inset, z: seg.z + inZ * inset };
+    });
+
+    const soilBaseY = Math.max(0.06, totalH * p.soilFillFrac);
+    const soilTris = this.triangulatePolygon2D(soilPoly);
+    if (soilTris.length >= 3) {
+      // Compute polygon centroid for gentle organic soil mounding!
+      let cx = 0, cz = 0;
+      for (const pt of soilPoly) { cx += pt.x; cz += pt.z; }
+      cx /= soilPoly.length;
+      cz /= soilPoly.length;
+      let maxR = 0.5;
+      for (const pt of soilPoly) maxR = Math.max(maxR, Math.hypot(pt.x - cx, pt.z - cz));
+
+      const gPos: number[] = [];
+      const gNorm: number[] = [];
+      const gUv: number[] = [];
+      const gIdx: number[] = [];
+
+      // Add subtle perimeter vertices + elevated triangle centroids for lush organic soil crown!
+      for (let t = 0; t < soilTris.length; t += 3) {
+        const a = soilPoly[soilTris[t]];
+        const b = soilPoly[soilTris[t + 1]];
+        const c = soilPoly[soilTris[t + 2]];
+        const mx = (a.x + b.x + c.x) / 3;
+        const mz = (a.z + b.z + c.z) / 3;
+        const distFrac = Math.max(0, 1 - Math.hypot(mx - cx, mz - cz) / maxR);
+        const hump = p.soilCrownM * (0.45 + 0.55 * distFrac) + Math.sin(mx * 3.1 + mz * 2.7) * 0.018;
+
+        const baseI = gPos.length / 3;
+        // Subdivide each ear triangle into 3 sub-triangles around its slightly crowned midpoint!
+        gPos.push(
+          a.x, soilBaseY, a.z,
+          b.x, soilBaseY, b.z,
+          c.x, soilBaseY, c.z,
+          mx, soilBaseY + hump, mz
+        );
+        gUv.push(
+          a.x / 1.35, a.z / 1.35,
+          b.x / 1.35, b.z / 1.35,
+          c.x / 1.35, c.z / 1.35,
+          mx / 1.35, mz / 1.35
+        );
+        // Upward-facing winding (Babylon left-handed Y-up)
+        gIdx.push(
+          baseI, baseI + 3, baseI + 1,
+          baseI + 1, baseI + 3, baseI + 2,
+          baseI + 2, baseI + 3, baseI
+        );
+      }
+      VertexData.ComputeNormals(gPos, gIdx, gNorm);
+      const soilMesh = new Mesh(`Soil_PBR_${bed.id}`, this.scene);
+      const gVd = new VertexData();
+      gVd.positions = gPos;
+      gVd.normals = gNorm;
+      gVd.uvs = gUv;
+      gVd.indices = gIdx;
+      gVd.applyToMesh(soilMesh, false);
+      soilMesh.parent = bed.root;
+      soilMesh.material = bed.soilMatRes.mat;
+      soilMesh.receiveShadows = true;
+      soilMesh.isPickable = true;
+      soilMesh.metadata = {
+        archType: 'superDuperFlowerBed',
+        flowerBedId: bed.id,
+        part: 'soil',
+        label: 'Super Duper Flower Bed (Rich Soil)',
+      };
+      bed.soilMesh = soilMesh;
+    }
+
+    // 5. Build Glowing Cyan Parametric Spline Ribbon & Draggable Bezier Control Handles!
+    this.buildSplineOverlay(bed, poly, totalH + 0.045);
+    this.setBedHandlesVisible(bed, this.selectedBedId === bed.id && bed.showHandles);
+  }
+
+  private buildSplineOverlay(bed: FlowerBedInstance, poly: Array<{ x: number; z: number }>, yElev: number): void {
+    const ribbonPts = poly.map((pt) => new Vector3(pt.x, yElev, pt.z));
+    ribbonPts.push(ribbonPts[0].clone());
+
+    const tube = MeshBuilder.CreateTube(
+      `SD_FB_SplineRibbon_${bed.id}`,
+      { path: ribbonPts, radius: 0.032, tessellation: 8 },
+      this.scene
+    );
+    const ribMat = new StandardMaterial(`SD_FB_RibMat_${bed.id}`, this.scene);
+    ribMat.emissiveColor = Color3.FromHexString('#38bdf8');
+    ribMat.diffuseColor = Color3.FromHexString('#7dd3fc');
+    ribMat.disableLighting = true;
+    tube.material = ribMat;
+    tube.parent = bed.root;
+    tube.isPickable = false;
+    tube.renderingGroupId = 1;
+    bed.splineRibbon = tube;
+
+    const anchorMat = new StandardMaterial(`SD_FB_AnchorMat_${bed.id}`, this.scene);
+    anchorMat.emissiveColor = Color3.FromHexString('#22d3ee');
+    anchorMat.disableLighting = true;
+
+    const handleMat = new StandardMaterial(`SD_FB_HandleMat_${bed.id}`, this.scene);
+    handleMat.emissiveColor = Color3.FromHexString('#fbbf24');
+    handleMat.disableLighting = true;
+
+    const r = Math.max(0.05, bed.params.curveRoundness);
+    for (let i = 0; i < bed.nodes.length; i++) {
+      const n = bed.nodes[i];
+      const anchor = MeshBuilder.CreateSphere(`SD_FB_Node_${bed.id}_${i}`, { diameter: 0.22, segments: 10 }, this.scene);
+      anchor.position.set(n.x, yElev + 0.04, n.z);
+      anchor.material = anchorMat;
+      anchor.parent = bed.root;
+      anchor.isPickable = true;
+      anchor.renderingGroupId = 2;
+      anchor.metadata = { flowerBedHandle: true, flowerBedId: bed.id, nodeIdx: i, handleKind: 'anchor' };
+      bed.handleMeshes.push(anchor);
+
+      // In & Out Bezier Tangent Handles!
+      const inPos = new Vector3(n.x + n.inX * r, yElev + 0.04, n.z + n.inZ * r);
+      const outPos = new Vector3(n.x + n.outX * r, yElev + 0.04, n.z + n.outZ * r);
+
+      const hIn = MeshBuilder.CreateSphere(`SD_FB_In_${bed.id}_${i}`, { diameter: 0.13, segments: 8 }, this.scene);
+      hIn.position.copyFrom(inPos);
+      hIn.material = handleMat;
+      hIn.parent = bed.root;
+      hIn.isPickable = true;
+      hIn.renderingGroupId = 2;
+      hIn.metadata = { flowerBedHandle: true, flowerBedId: bed.id, nodeIdx: i, handleKind: 'in' };
+      bed.handleMeshes.push(hIn);
+
+      const hOut = MeshBuilder.CreateSphere(`SD_FB_Out_${bed.id}_${i}`, { diameter: 0.13, segments: 8 }, this.scene);
+      hOut.position.copyFrom(outPos);
+      hOut.material = handleMat;
+      hOut.parent = bed.root;
+      hOut.isPickable = true;
+      hOut.renderingGroupId = 2;
+      hOut.metadata = { flowerBedHandle: true, flowerBedId: bed.id, nodeIdx: i, handleKind: 'out' };
+      bed.handleMeshes.push(hOut);
+
+      const hLine = MeshBuilder.CreateLines(
+        `SD_FB_HLine_${bed.id}_${i}`,
+        { points: [inPos, anchor.position.clone(), outPos] },
+        this.scene
+      );
+      hLine.color = Color3.FromHexString('#fde68a');
+      hLine.parent = bed.root;
+      hLine.isPickable = false;
+      hLine.renderingGroupId = 2;
+      bed.handleLines.push(hLine);
+    }
+  }
+
+  private setBedHandlesVisible(bed: FlowerBedInstance, visible: boolean): void {
+    if (bed.splineRibbon) bed.splineRibbon.isVisible = visible;
+    for (const m of bed.handleMeshes) {
+      m.isVisible = visible;
+      m.isPickable = visible;
+    }
+    for (const l of bed.handleLines) l.isVisible = visible;
+  }
+
+  // ── 5. INTERACTIVE 3D HANDLE DRAGGING & CLICK-TO-DRAW SPLINE MODE ──────────
+  private raycastXZPlane(yLevel: number): Vector3 | null {
+    const cam: Camera | null = this.scene.activeCamera;
+    if (!cam) return null;
+    const ray = this.scene.createPickingRay(this.scene.pointerX, this.scene.pointerY, null, cam);
+    if (Math.abs(ray.direction.y) < 1e-5) return null;
+    const t = (yLevel - ray.origin.y) / ray.direction.y;
+    if (t < 0 || t > 500) return null;
+    return ray.origin.add(ray.direction.scale(t));
+  }
+
+  private installPointerInteractions(): void {
+    this.pointerObs = this.scene.onPointerObservable.add((pi) => {
+      // A. Interactive Click-to-Draw Custom Flower Bed Spline Mode
+      if (this.drawModeActive && pi.type === PointerEventTypes.POINTERDOWN && pi.event.button === 0) {
+        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => m.isPickable && !m.metadata?.flowerBedHandle);
+        let pt: Vector3 | null = null;
+        if (pick?.hit && pick.pickedPoint) {
+          pt = pick.pickedPoint.clone();
+        } else {
+          pt = this.raycastXZPlane(0);
+        }
+        if (!pt) return;
+
+        // If user clicks near first node with >=3 points, auto-close and generate the Flower Bed!
+        if (this.drawPoints.length >= 3) {
+          const first = this.drawPoints[0];
+          if (Math.hypot(pt.x - first.x, pt.z - first.z) < 0.75) {
+            this.finishDrawMode();
+            return;
+          }
+        }
+        this.drawPoints.push({ x: pt.x, z: pt.z, y: pt.y });
+        this.rebuildDrawPreview();
+        return;
+      }
+
+      // B. Dragging Bezier Control Anchor or Tangent Handle in 3D!
+      if (pi.type === PointerEventTypes.POINTERDOWN && pi.event.button === 0) {
+        const pick = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (m) => !!m.metadata?.flowerBedHandle);
+        if (pick?.hit && pick.pickedMesh?.metadata?.flowerBedHandle) {
+          const md = pick.pickedMesh.metadata;
+          this.draggingHandle = {
+            bedId: String(md.flowerBedId),
+            nodeIdx: Number(md.nodeIdx),
+            kind: md.handleKind as 'anchor' | 'in' | 'out',
+          };
+          this.onCameraLock?.(true);
+        }
+      } else if (pi.type === PointerEventTypes.POINTERMOVE && this.draggingHandle) {
+        const bed = this.beds.get(this.draggingHandle.bedId);
+        if (!bed) return;
+        const hit = this.raycastXZPlane(bed.root.position.y + bed.params.borderHeightCm / 100);
+        if (!hit) return;
+
+        // Convert world XZ into bed local XZ (accounting for bed root position & Y rotation!)
+        const dx = hit.x - bed.root.position.x;
+        const dz = hit.z - bed.root.position.z;
+        const c = Math.cos(-bed.root.rotation.y);
+        const s = Math.sin(-bed.root.rotation.y);
+        const lx = dx * c - dz * s;
+        const lz = dx * s + dz * c;
+
+        const node = bed.nodes[this.draggingHandle.nodeIdx];
+        if (!node) return;
+        const r = Math.max(0.15, bed.params.curveRoundness);
+        if (this.draggingHandle.kind === 'anchor') {
+          node.x = lx;
+          node.z = lz;
+        } else if (this.draggingHandle.kind === 'in') {
+          node.inX = (lx - node.x) / r;
+          node.inZ = (lz - node.z) / r;
+          if (!pi.event.shiftKey) {
+            node.outX = -node.inX;
+            node.outZ = -node.inZ;
+          }
+        } else {
+          node.outX = (lx - node.x) / r;
+          node.outZ = (lz - node.z) / r;
+          if (!pi.event.shiftKey) {
+            node.inX = -node.outX;
+            node.inZ = -node.outZ;
+          }
+        }
+        this.rebuildBedGeometry(bed, false);
+      } else if (pi.type === PointerEventTypes.POINTERUP && this.draggingHandle) {
+        this.draggingHandle = null;
+        this.onCameraLock?.(false);
+        this.onChanged?.();
+      }
+    });
+  }
+
+  public startDrawMode(): void {
+    this.stopDrawMode();
+    this.drawModeActive = true;
+    this.drawPoints = [];
+    const hud = document.createElement('div');
+    hud.id = 'sdFlowerBedDrawHud';
+    hud.style.cssText =
+      'position:fixed;top:96px;left:50%;transform:translateX(-50%);z-index:9700;padding:8px 14px;border-radius:10px;background:rgba(15,23,42,0.95);border:1.5px solid #22d3ee;color:#f8fafc;display:flex;align-items:center;gap:10px;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,0.55);';
+    hud.innerHTML = `<span style="color:#67e8f9;font-weight:800">🌺 DRAW FLOWER BED SPLINE</span><span>Click points on the ground to plot your shape (click first dot or press Generate)</span>`;
+    const btnDone = document.createElement('button');
+    btnDone.type = 'button';
+    btnDone.className = 'chip-btn accent-cyan';
+    btnDone.textContent = '✓ Generate Bed';
+    btnDone.addEventListener('click', () => this.finishDrawMode());
+    const btnCancel = document.createElement('button');
+    btnCancel.type = 'button';
+    btnCancel.className = 'chip-btn';
+    btnCancel.textContent = '✕ Cancel';
+    btnCancel.addEventListener('click', () => this.stopDrawMode());
+    hud.appendChild(btnDone);
+    hud.appendChild(btnCancel);
+    document.body.appendChild(hud);
+    this.drawHudEl = hud;
+    this.onStatusToast?.('🌺 Flower Bed Draw Mode: Click points on the ground to draw your Bezier spline shape!');
+  }
+
+  private rebuildDrawPreview(): void {
+    for (const m of this.drawPreviewMeshes) m.dispose();
+    this.drawPreviewMeshes = [];
+    if (this.drawPoints.length === 0) return;
+
+    const dotMat = new StandardMaterial(`SD_FB_DrawDotMat_${Date.now()}`, this.scene);
+    dotMat.emissiveColor = Color3.FromHexString('#22d3ee');
+    dotMat.disableLighting = true;
+
+    const pts3: Vector3[] = [];
+    for (let i = 0; i < this.drawPoints.length; i++) {
+      const p = this.drawPoints[i];
+      const sp = MeshBuilder.CreateSphere(`SD_FB_DrawPt_${i}`, { diameter: i === 0 ? 0.32 : 0.22 }, this.scene);
+      sp.position.set(p.x, p.y + 0.14, p.z);
+      sp.material = dotMat;
+      sp.isPickable = false;
+      sp.renderingGroupId = 2;
+      this.drawPreviewMeshes.push(sp);
+      pts3.push(sp.position.clone());
+    }
+    if (pts3.length >= 2) {
+      const line = MeshBuilder.CreateLines('SD_FB_DrawLine', { points: pts3 }, this.scene);
+      line.color = Color3.FromHexString('#38bdf8');
+      line.isPickable = false;
+      line.renderingGroupId = 2;
+      this.drawPreviewMeshes.push(line);
+    }
+  }
+
+  public finishDrawMode(): void {
+    const pts = [...this.drawPoints];
+    this.stopDrawMode();
+    if (pts.length < 3) {
+      this.onStatusToast?.('Need at least 3 points to create a closed Flower Bed spline.');
+      return;
+    }
+    let cx = 0, cz = 0;
+    for (const p of pts) { cx += p.x; cz += p.z; }
+    cx /= pts.length;
+    cz /= pts.length;
+    const localPts: Array<[number, number]> = pts.map((p) => [p.x - cx, p.z - cz]);
+    const nodes = SuperDuperFlowerBedSystem.computeAutoSmoothNodes(localPts, 0.32);
+    const mesh = this.spawnFlowerBed(cx, cz, 's_curve', nodes);
+    this.onSelectBedMesh?.(mesh);
+    this.onStatusToast?.('🌺 Super Duper Flower Bed generated! Drag any cyan node or gold Bezier handle to sculpt live.');
+  }
+
+  public stopDrawMode(): void {
+    this.drawModeActive = false;
+    this.drawPoints = [];
+    for (const m of this.drawPreviewMeshes) m.dispose();
+    this.drawPreviewMeshes = [];
+    if (this.drawHudEl) {
+      this.drawHudEl.remove();
+      this.drawHudEl = null;
+    }
+  }
+
+  private addNodeToBed(bed: FlowerBedInstance): void {
+    // Split the longest edge with a smooth midpoint node
+    let bestI = 0;
+    let bestD = -1;
+    const n = bed.nodes.length;
+    for (let i = 0; i < n; i++) {
+      const a = bed.nodes[i];
+      const b = bed.nodes[(i + 1) % n];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      if (d > bestD) { bestD = d; bestI = i; }
+    }
+    const a = bed.nodes[bestI];
+    const b = bed.nodes[(bestI + 1) % n];
+    const mx = (a.x + b.x) * 0.5;
+    const mz = (a.z + b.z) * 0.5;
+    const tx = (b.x - a.x) * 0.25;
+    const tz = (b.z - a.z) * 0.25;
+    bed.nodes.splice(bestI + 1, 0, { x: mx, z: mz, inX: -tx, inZ: -tz, outX: tx, outZ: tz });
+    this.rebuildBedGeometry(bed, false);
+    this.onChanged?.();
+  }
+
+  // ── 6. RIGHT-HAND INSPECTOR & DRAGGABLE ZERO-BLUR PIE MENU ─────────────────
+  public closePie(): void {
+    if (this.pieEl) {
+      this.pieEl.remove();
+      this.pieEl = null;
+    }
+  }
+
+  public openDraggablePie(bedId: string): void {
+    const bed = this.beds.get(bedId);
+    if (!bed) return;
+    this.closePie();
+    if (!this.piePos.initialized) {
+      this.piePos = { x: Math.round(window.innerWidth * 0.52), y: Math.round(window.innerHeight * 0.50), initialized: true };
+    }
+    const wrap = document.createElement('div');
+    wrap.id = 'sdFlowerBedPieMenu';
+    wrap.style.cssText = `position:fixed;left:${this.piePos.x}px;top:${this.piePos.y}px;transform:translate(-50%,-50%);width:440px;height:440px;z-index:9660;pointer-events:none;`;
+
+    // Draggable Center Hub (ZERO blur!)
+    const hub = document.createElement('div');
+    hub.style.cssText =
+      'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:142px;height:142px;border-radius:999px;background:rgba(15,23,42,0.95);border:2px solid #22d3ee;color:#f8fafc;cursor:grab;pointer-events:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;padding:8px;box-shadow:0 10px 28px rgba(0,0,0,0.48);user-select:none;';
+    hub.innerHTML = `<span style="font-size:9px;color:#22d3ee;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">🌺 FLOWER BED</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '✕ Close';
+    closeBtn.style.cssText =
+      'margin-top:2px;padding:2px 8px;border-radius:99px;border:1px solid rgba(148,163,184,0.45);background:rgba(30,41,59,0.9);color:#e2e8f0;font-size:9px;cursor:pointer;';
+    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.closePie(); });
+    hub.appendChild(closeBtn);
+
+    let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+    hub.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+      dragging = true; hub.style.cursor = 'grabbing';
+      sx = e.clientX; sy = e.clientY; ox = this.piePos.x; oy = this.piePos.y;
+      hub.setPointerCapture(e.pointerId);
+    });
+    hub.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      this.piePos.x = Math.max(120, Math.min(window.innerWidth - 120, ox + (e.clientX - sx)));
+      this.piePos.y = Math.max(120, Math.min(window.innerHeight - 120, oy + (e.clientY - sy)));
+      wrap.style.left = `${this.piePos.x}px`; wrap.style.top = `${this.piePos.y}px`;
+    });
+    hub.addEventListener('pointerup', () => { dragging = false; hub.style.cursor = 'grab'; });
+    wrap.appendChild(hub);
+
+    const p = bed.params;
+    const sleepers: Array<SuperDuperSleeperParams['variation']> = ['weathered_oak', 'dark_creosote', 'silvered_driftwood', 'warm_jarrah'];
+    const soils: Array<SuperDuperSoilParams['variation']> = ['rich_dark_loam', 'damp_peat', 'bark_mulch', 'highveld_clay'];
+
+    type Pod =
+      | { kind: 'cycle'; label: string; value: string; onClick: () => void }
+      | { kind: 'range'; label: string; min: number; max: number; step: number; val: number; fmt: (v: number) => string; onChange: (v: number) => void };
+
+    const pods: Pod[] = [
+      {
+        kind: 'cycle',
+        label: 'Sleeper Timber',
+        value: p.sleeperPreset.replace('_', ' ').toUpperCase(),
+        onClick: () => {
+          p.sleeperPreset = sleepers[(sleepers.indexOf(p.sleeperPreset) + 1) % sleepers.length];
+          this.rebuildBedGeometry(bed, true);
+          this.openDraggablePie(bedId);
+        },
+      },
+      {
+        kind: 'cycle',
+        label: 'Soil Preset',
+        value: p.soilPreset.replace('_', ' ').toUpperCase(),
+        onClick: () => {
+          p.soilPreset = soils[(soils.indexOf(p.soilPreset) + 1) % soils.length];
+          this.rebuildBedGeometry(bed, true);
+          this.openDraggablePie(bedId);
+        },
+      },
+      { kind: 'range', label: 'Border Height', min: 20, max: 80, step: 10, val: p.borderHeightCm, fmt: (v) => `${v} cm`, onChange: (v) => { p.borderHeightCm = v; this.rebuildBedGeometry(bed, false); } },
+      { kind: 'range', label: 'Curve Roundness', min: 0, max: 1, step: 0.05, val: p.curveRoundness, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { p.curveRoundness = v; this.rebuildBedGeometry(bed, false); } },
+      { kind: 'range', label: 'Sleeper Depth', min: 0.14, max: 0.34, step: 0.02, val: p.sleeperDepthM, fmt: (v) => `${Math.round(v * 100)} cm`, onChange: (v) => { p.sleeperDepthM = v; this.rebuildBedGeometry(bed, false); } },
+      { kind: 'range', label: 'Soil Mound', min: 0, max: 0.25, step: 0.01, val: p.soilCrownM, fmt: (v) => `${Math.round(v * 100)} cm`, onChange: (v) => { p.soilCrownM = v; this.rebuildBedGeometry(bed, false); } },
+    ];
+
+    const rad = 158;
+    pods.forEach((pod, i) => {
+      const ang = (i / pods.length) * Math.PI * 2 - Math.PI * 0.5;
+      const x = 220 + Math.cos(ang) * rad;
+      const y = 220 + Math.sin(ang) * rad;
+      const card = document.createElement('div');
+      card.style.cssText = `position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);width:132px;padding:7px 9px;border-radius:11px;background:rgba(15,23,42,0.94);border:1px solid rgba(34,211,238,0.48);color:#f8fafc;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.42);font-size:10px;`;
+      if (pod.kind === 'cycle') {
+        card.style.cursor = 'pointer';
+        card.innerHTML = `<div style="color:#94a3b8;font-size:9px">${pod.label}</div><div style="font-weight:700;color:#6ee7b7;margin-top:2px">${pod.value} ↻</div>`;
+        card.addEventListener('click', pod.onClick);
+      } else {
+        const valSpan = document.createElement('span');
+        valSpan.style.cssText = 'color:#22d3ee;font-weight:700';
+        valSpan.textContent = pod.fmt(pod.val);
+        const head = document.createElement('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;margin-bottom:3px;font-size:9.5px';
+        head.innerHTML = `<span style="color:#cbd5e1">${pod.label}</span>`;
+        head.appendChild(valSpan);
+        const inp = document.createElement('input');
+        inp.type = 'range'; inp.min = String(pod.min); inp.max = String(pod.max); inp.step = String(pod.step); inp.value = String(pod.val);
+        inp.style.cssText = 'width:100%;accent-color:#22d3ee;cursor:pointer;';
+        inp.addEventListener('input', () => {
+          const v = Number(inp.value);
+          valSpan.textContent = pod.fmt(v);
+          pod.onChange(v);
+        });
+        card.appendChild(head); card.appendChild(inp);
+      }
+      wrap.appendChild(card);
+    });
+
+    document.body.appendChild(wrap);
+    this.pieEl = wrap;
+  }
+
+  public renderInspectorControls(bedId: string, container: HTMLElement): boolean {
+    const bed = this.beds.get(bedId);
+    if (!bed) return false;
+    const p = bed.params;
+    container.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;';
+    head.innerHTML = `<span style="font-size:10px;font-weight:800;color:#22d3ee;letter-spacing:0.05em">🌺 SUPER DUPER FLOWER BED</span>`;
+    const pieBtn = document.createElement('button');
+    pieBtn.type = 'button';
+    pieBtn.className = 'chip-btn';
+    pieBtn.style.cssText = 'padding:2px 7px;font-size:9px;';
+    pieBtn.textContent = '🎛️ Pie';
+    pieBtn.addEventListener('click', () => this.openDraggablePie(bedId));
+    head.appendChild(pieBtn);
+    container.appendChild(head);
+
+    // Quick Shape & Spline Node Action Row
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;';
+    const mkBtn = (txt: string, cls: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = cls; b.style.cssText = 'font-size:9.5px;padding:3px 5px;';
+      b.textContent = txt; b.addEventListener('click', fn); return b;
+    };
+    btnRow.appendChild(mkBtn(bed.showHandles ? '🔵 Handles: ON' : '⚪ Handles: OFF', 'chip-btn accent-cyan', () => {
+      bed.showHandles = !bed.showHandles;
+      this.setBedHandlesVisible(bed, bed.showHandles);
+      this.renderInspectorControls(bedId, container);
+    }));
+    btnRow.appendChild(mkBtn('+ Add Spline Node', 'chip-btn', () => this.addNodeToBed(bed)));
+    btnRow.appendChild(mkBtn('✏️ Draw New Spline', 'chip-btn accent-cyan', () => this.startDrawMode()));
+    btnRow.appendChild(mkBtn('🗑️ Delete Bed', 'chip-btn', () => this.deleteFlowerBed(bedId)));
+    container.appendChild(btnRow);
+
+    const addSelect = (label: string, opts: Array<{ id: string; label: string }>, cur: string, onChange: (v: string) => void) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;font-size:10px;';
+      row.innerHTML = `<span style="color:#cbd5e1">${label}</span>`;
+      const sel = document.createElement('select');
+      sel.style.cssText = 'flex:1;max-width:148px;background:#0f172a;color:#e2e8f0;border:1px solid rgba(34,211,238,0.4);border-radius:6px;padding:3px 5px;font-size:10px;';
+      for (const o of opts) {
+        const op = document.createElement('option');
+        op.value = o.id; op.textContent = o.label;
+        if (o.id === cur) op.selected = true;
+        sel.appendChild(op);
+      }
+      sel.addEventListener('change', () => onChange(sel.value));
+      row.appendChild(sel);
+      container.appendChild(row);
+    };
+
+    const addSlider = (label: string, min: number, max: number, step: number, val: number, fmt: (v: number) => string, onChange: (v: number) => void) => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'margin-bottom:5px;';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;';
+      top.innerHTML = `<span style="color:#cbd5e1">${label}</span>`;
+      const vEl = document.createElement('span');
+      vEl.style.cssText = 'color:#22d3ee;font-weight:700;';
+      vEl.textContent = fmt(val);
+      top.appendChild(vEl);
+      const inp = document.createElement('input');
+      inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.step = String(step); inp.value = String(val);
+      inp.style.cssText = 'width:100%;accent-color:#22d3ee;cursor:pointer;';
+      inp.addEventListener('input', () => {
+        const v = Number(inp.value);
+        vEl.textContent = fmt(v);
+        onChange(v);
+      });
+      wrap.appendChild(top); wrap.appendChild(inp);
+      container.appendChild(wrap);
+    };
+
+    addSelect(
+      'Shape Preset',
+      [
+        { id: 's_curve', label: 'Organic S-Curve' },
+        { id: 'kidney', label: 'Garden Kidney' },
+        { id: 'l_courtyard', label: 'Courtyard L-Shape' },
+        { id: 'rounded_rect', label: 'Rounded Rectangle' },
+      ],
+      's_curve',
+      (v) => {
+        bed.nodes = SuperDuperFlowerBedSystem.buildPresetNodes(v as FlowerBedShapePreset);
+        this.rebuildBedGeometry(bed, false);
+        this.onChanged?.();
+      }
+    );
+
+    addSelect(
+      'Sleeper Material',
+      [
+        { id: 'weathered_oak', label: 'Weathered Oak (PBR)' },
+        { id: 'dark_creosote', label: 'Dark Creosote Sleeper' },
+        { id: 'silvered_driftwood', label: 'Silvered Driftwood' },
+        { id: 'warm_jarrah', label: 'Warm Jarrah Hardwood' },
+      ],
+      p.sleeperPreset,
+      (v) => {
+        p.sleeperPreset = v as SuperDuperSleeperParams['variation'];
+        this.rebuildBedGeometry(bed, true);
+        this.onChanged?.();
+      }
+    );
+
+    addSelect(
+      'Soil Preset',
+      [
+        { id: 'rich_dark_loam', label: 'Rich Damp Earth (PBR)' },
+        { id: 'damp_peat', label: 'Rich Peat PBR' },
+        { id: 'bark_mulch', label: 'Garden Bark & Humus' },
+        { id: 'highveld_clay', label: 'Highveld Clay Loam' },
+      ],
+      p.soilPreset,
+      (v) => {
+        p.soilPreset = v as SuperDuperSoilParams['variation'];
+        this.rebuildBedGeometry(bed, true);
+        this.onChanged?.();
+      }
+    );
+
+    addSlider('Curve Roundness', 0, 1, 0.05, p.curveRoundness, (v) => `${Math.round(v * 100)}%`, (v) => {
+      p.curveRoundness = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Border Height', 20, 80, 5, p.borderHeightCm, (v) => `${Math.round(v)} cm`, (v) => {
+      p.borderHeightCm = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Sleeper Depth', 0.14, 0.34, 0.02, p.sleeperDepthM, (v) => `${Math.round(v * 100)} cm`, (v) => {
+      p.sleeperDepthM = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Sleeper Length', 0.45, 1.5, 0.05, p.sleeperLengthM, (v) => `${v.toFixed(2)} m`, (v) => {
+      p.sleeperLengthM = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Soil Fill Level', 0.45, 0.96, 0.02, p.soilFillFrac, (v) => `${Math.round(v * 100)}%`, (v) => {
+      p.soilFillFrac = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Soil Mound Crown', 0, 0.25, 0.01, p.soilCrownM, (v) => `${Math.round(v * 100)} cm`, (v) => {
+      p.soilCrownM = v; this.rebuildBedGeometry(bed, false);
+    });
+    addSlider('Hand-Laid Variation', 0, 1, 0.05, p.organicJitter, (v) => `${Math.round(v * 100)}%`, (v) => {
+      p.organicJitter = v; this.rebuildBedGeometry(bed, false);
+    });
+
+    const tip = document.createElement('div');
+    tip.style.cssText = 'font-size:9.5px;color:#94a3b8;line-height:1.35;margin-top:4px;';
+    tip.textContent = 'Tip: Drag any glowing cyan node or gold Bezier handle in 3D to sculpt the spline live. Hold Shift while dragging a handle to create sharp corners!';
+    container.appendChild(tip);
+
+    return true;
+  }
+
+  public dispose(): void {
+    this.clearAll();
+    if (this.pointerObs) {
+      this.scene.onPointerObservable.remove(this.pointerObs);
+      this.pointerObs = null;
+    }
+  }
+}

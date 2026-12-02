@@ -11,7 +11,17 @@ import {
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
-export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_concrete_2' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water' | 'pro_soil';
+export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_concrete_2' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water' | 'pro_soil' | 'pro_sleeper';
+
+export interface SuperDuperSleeperParams {
+  variation: 'weathered_oak' | 'dark_creosote' | 'silvered_driftwood' | 'warm_jarrah';
+  grainDepth: number;       // 0..1 (deep longitudinal wood fibers)
+  crackWeathering: number;  // 0..1 (drying checks, splits & aged edge patina)
+  bumpDepth: number;        // 0..2.2
+  uvScale: number;          // 0.25..40
+  roughness: number;        // 0.45..0.98
+  tint: string;             // hex
+}
 
 export interface SuperDuperSoilParams {
   variation: 'rich_dark_loam' | 'damp_peat' | 'bark_mulch' | 'highveld_clay';
@@ -100,6 +110,7 @@ interface SuperDuperInstance {
   metal?: SuperDuperMetalParams;
   water?: SuperDuperWaterParams;
   soil?: SuperDuperSoilParams;
+  sleeper?: SuperDuperSleeperParams;
 }
 
 /**
@@ -412,6 +423,40 @@ export class SuperDuperMaterialSystem {
         };
         this.instances.set(mesh, inst);
         this.renderSoilTexture(inst);
+      } else if (kind === 'pro_sleeper') {
+        const dynTex = new DynamicTexture(`SD_Sleeper_${Date.now()}`, 1024, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const normTex = new DynamicTexture(`SD_SleeperNorm_${Date.now()}`, 512, this.scene, true);
+        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normTex.anisotropicFilteringLevel = 8;
+        const mat = new PBRMaterial(`SD_SleeperMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.bumpTexture = normTex;
+        mat.roughness = 0.86;
+        mat.metallic = 0.0;
+        mat.environmentIntensity = 0.78;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          normTex,
+          sleeper: {
+            variation: 'weathered_oak',
+            grainDepth: 0.78,
+            crackWeathering: 0.72,
+            bumpDepth: 1.35,
+            uvScale: 1.0,
+            roughness: 0.86,
+            tint: '#6e5945',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.renderSleeperTexture(inst);
       } else {
         const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
         created.material.backFaceCulling = false;
@@ -445,7 +490,7 @@ export class SuperDuperMaterialSystem {
   public exportOverrides(): Record<string, { kind: string; params: Record<string, unknown> }> {
     const out: Record<string, { kind: string; params: Record<string, unknown> }> = {};
     for (const [meshName, inst] of this.instanceByMeshName.entries()) {
-      const p = inst.grass || inst.concrete || inst.wood || inst.glass || inst.metal || inst.water || inst.soil;
+      const p = inst.grass || inst.concrete || inst.wood || inst.glass || inst.metal || inst.water || inst.soil || inst.sleeper;
       if (p) {
         out[meshName] = { kind: inst.kind, params: { ...(p as unknown as Record<string, unknown>) } };
       }
@@ -483,6 +528,9 @@ export class SuperDuperMaterialSystem {
       } else if (kind === 'pro_soil' && inst.soil) {
         Object.assign(inst.soil, entry.params);
         this.renderSoilTexture(inst);
+      } else if (kind === 'pro_sleeper' && inst.sleeper) {
+        Object.assign(inst.sleeper, entry.params);
+        this.renderSleeperTexture(inst);
       }
     }
   }
@@ -812,6 +860,241 @@ export class SuperDuperMaterialSystem {
     inst.material.clearCoat.roughness = 0.28;
   }
 
+  /**
+   * Generates a photorealistic 1024x1024 weathered heavy timber Railway Sleeper diffuse + 512x512 deep grain & split normal map!
+   */
+  private renderSleeperTexture(inst: SuperDuperInstance): void {
+    if (!inst.dynTex || !inst.normTex || !inst.sleeper) return;
+    const p = inst.sleeper;
+    const S = 1024;
+    const dctx = inst.dynTex.getContext() as unknown as CanvasRenderingContext2D;
+
+    const base = Color3.FromHexString(p.tint);
+    const br = Math.round(base.r * 255);
+    const bg = Math.round(base.g * 255);
+    const bb = Math.round(base.b * 255);
+    dctx.fillStyle = `rgb(${br},${bg},${bb})`;
+    dctx.fillRect(0, 0, S, S);
+
+    const hash = (n: number) => {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+
+    // 1. Heavy weathered timber longitudinal streaks & sun-bleached tonal variation
+    const streakCount = Math.round(160 + p.grainDepth * 220);
+    for (let i = 0; i < streakCount; i++) {
+      const y = hash(i * 5.1) * S;
+      const h = 2 + hash(i * 7.3) * 14;
+      const v = (hash(i * 11.7) - 0.48) * (42 + p.grainDepth * 44);
+      const r = Math.max(0, Math.min(255, Math.round(br + v)));
+      const g = Math.max(0, Math.min(255, Math.round(bg + v * 0.92)));
+      const b = Math.max(0, Math.min(255, Math.round(bb + v * 0.82)));
+      dctx.fillStyle = `rgba(${r},${g},${b},0.46)`;
+      dctx.fillRect(0, y, S, h);
+    }
+
+    // 2. Wavy organic wood grain fibers + subtle weathered knots
+    dctx.lineWidth = 1.6;
+    for (let i = 0; i < 140; i++) {
+      const y0 = (i / 140) * S;
+      const dark = i % 2 === 0;
+      const alpha = (0.14 + p.grainDepth * 0.24) * (0.5 + hash(i * 13.3) * 0.5);
+      dctx.strokeStyle = dark ? `rgba(18,12,8,${alpha})` : `rgba(215,198,175,${alpha * 0.55})`;
+      dctx.beginPath();
+      const freq = 0.008 + hash(i * 17.1) * 0.01;
+      const amp = 3 + hash(i * 19.7) * 10;
+      const ph = hash(i * 23.3) * Math.PI * 2;
+      for (let x = 0; x <= S; x += 32) {
+        const yy = y0 + Math.sin(x * freq + ph) * amp;
+        if (x === 0) dctx.moveTo(x, yy);
+        else dctx.lineTo(x, yy);
+      }
+      dctx.stroke();
+    }
+
+    // 3. Deep aged drying splits / cracks & creosote patina
+    const crackCount = Math.round(8 + p.crackWeathering * 26);
+    for (let i = 0; i < crackCount; i++) {
+      const x0 = hash(i * 29.1) * S;
+      const y0 = hash(i * 31.7) * S;
+      const len = 90 + hash(i * 37.3) * 420;
+      const w = 1.5 + hash(i * 41.9) * (3.5 + p.crackWeathering * 4.0);
+      dctx.strokeStyle = `rgba(12, 8, 5, ${0.58 + p.crackWeathering * 0.34})`;
+      dctx.lineWidth = w;
+      dctx.beginPath();
+      let cx = x0;
+      let cy = y0;
+      dctx.moveTo(cx, cy);
+      const steps = 8;
+      for (let s = 1; s <= steps; s++) {
+        cx += len / steps;
+        cy += (hash(i * 53 + s * 7) - 0.5) * 6;
+        dctx.lineTo(cx, cy);
+      }
+      dctx.stroke();
+      // Subtle sun-bleached highlight lip along crack
+      dctx.strokeStyle = `rgba(210, 195, 172, ${0.14 * p.crackWeathering})`;
+      dctx.lineWidth = 1.2;
+      dctx.beginPath();
+      dctx.moveTo(x0, y0 - w * 0.65);
+      dctx.lineTo(cx, cy - w * 0.65);
+      dctx.stroke();
+    }
+
+    // 4. Aged weathered edge darkening (authentic rough-hewn sleeper feel!)
+    const topGrad = dctx.createLinearGradient(0, 0, 0, 88);
+    topGrad.addColorStop(0, `rgba(16,11,7,${0.32 * p.crackWeathering})`);
+    topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    dctx.fillStyle = topGrad;
+    dctx.fillRect(0, 0, S, 88);
+    const botGrad = dctx.createLinearGradient(0, S - 88, 0, S);
+    botGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    botGrad.addColorStop(1, `rgba(16,11,7,${0.35 * p.crackWeathering})`);
+    dctx.fillStyle = botGrad;
+    dctx.fillRect(0, S - 88, S, 88);
+
+    // 5. Matching 512x512 anisotropic wood-fiber + deep split Sobel Normal Map!
+    const N = 512;
+    const nctx = inst.normTex.getContext() as unknown as CanvasRenderingContext2D;
+    const img = nctx.createImageData(N, N);
+    const hBuf = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) {
+      const v = y / N;
+      for (let x = 0; x < N; x++) {
+        const u = x / N;
+        const grain =
+          Math.sin(v * Math.PI * 52 + Math.sin(u * Math.PI * 4) * 2.4) * 0.42 +
+          Math.sin(v * Math.PI * 138 + Math.cos(u * Math.PI * 6) * 1.8) * 0.28 +
+          (hash(Math.floor(u * 24) * 37 + Math.floor(v * 180) * 17) - 0.5) * 0.30;
+        const crackBand = Math.pow(Math.abs(Math.sin(v * Math.PI * 9 + Math.sin(u * Math.PI * 2) * 0.6)), 24);
+        hBuf[y * N + x] = grain * (0.45 + p.grainDepth * 0.55) - crackBand * (0.45 + p.crackWeathering * 0.75);
+      }
+    }
+    const slope = 2.6 + p.grainDepth * 2.4;
+    for (let y = 0; y < N; y++) {
+      const ym = (y - 1 + N) % N, yp = (y + 1) % N;
+      for (let x = 0; x < N; x++) {
+        const xm = (x - 1 + N) % N, xp = (x + 1) % N;
+        const dx = (hBuf[y * N + xp] - hBuf[y * N + xm]) * slope * 0.35;
+        const dy = (hBuf[yp * N + x] - hBuf[ym * N + x]) * slope;
+        const len = Math.hypot(-dx, -dy, 1.0);
+        const idx = (y * N + x) * 4;
+        img.data[idx] = Math.max(0, Math.min(255, Math.round(((-dx / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 1] = Math.max(0, Math.min(255, Math.round(((-dy / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 2] = Math.max(0, Math.min(255, Math.round(((1.0 / len) * 0.5 + 0.5) * 255)));
+        img.data[idx + 3] = 255;
+      }
+    }
+    nctx.putImageData(img, 0, 0);
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.dynTex.update(true);
+    inst.normTex.uScale = p.uvScale;
+    inst.normTex.vScale = p.uvScale;
+    inst.normTex.level = p.bumpDepth;
+    inst.normTex.update(true);
+    inst.material.roughness = p.roughness;
+    inst.material.metallic = 0.0;
+  }
+
+  /**
+   * Public helper for procedural systems (e.g. Super Duper Flower Bed Producer) to generate
+   * a standalone Railway Sleeper PBR material matching the exact Super Duper Sleeper presets!
+   */
+  public createStandaloneSleeperMaterial(
+    variation: SuperDuperSleeperParams['variation'],
+    uvScale = 1.0
+  ): { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } {
+    const tintMap: Record<SuperDuperSleeperParams['variation'], string> = {
+      weathered_oak: '#6e5945',
+      dark_creosote: '#3a2d24',
+      silvered_driftwood: '#7b756d',
+      warm_jarrah: '#5d3826',
+    };
+    const dynTex = new DynamicTexture(`SD_FB_Sleeper_${Date.now()}`, 1024, this.scene, true);
+    dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    dynTex.anisotropicFilteringLevel = 8;
+    const normTex = new DynamicTexture(`SD_FB_SleeperN_${Date.now()}`, 512, this.scene, true);
+    normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    normTex.anisotropicFilteringLevel = 8;
+    const mat = new PBRMaterial(`SD_FB_SleeperMat_${Date.now()}`, this.scene);
+    mat.albedoTexture = dynTex;
+    mat.bumpTexture = normTex;
+    mat.roughness = 0.86;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.78;
+    mat.backFaceCulling = false;
+    const tempInst: SuperDuperInstance = {
+      kind: 'pro_sleeper',
+      material: mat,
+      dynTex,
+      normTex,
+      sleeper: {
+        variation,
+        grainDepth: 0.82,
+        crackWeathering: 0.76,
+        bumpDepth: 1.4,
+        uvScale,
+        roughness: 0.86,
+        tint: tintMap[variation] || '#6e5945',
+      },
+    };
+    this.renderSleeperTexture(tempInst);
+    return { mat, dynTex, normTex };
+  }
+
+  /**
+   * Public helper for procedural systems (e.g. Super Duper Flower Bed Producer) to generate
+   * a standalone Rich Dark Soil PBR material matching the exact Super Duper Soil presets!
+   */
+  public createStandaloneSoilMaterial(
+    variation: SuperDuperSoilParams['variation'],
+    uvScale = 1.0
+  ): { mat: PBRMaterial; dynTex: DynamicTexture; normTex: DynamicTexture } {
+    const tintMap: Record<SuperDuperSoilParams['variation'], string> = {
+      rich_dark_loam: '#2a1d14',
+      damp_peat: '#1c140e',
+      bark_mulch: '#3b2618',
+      highveld_clay: '#4a2b1c',
+    };
+    const dynTex = new DynamicTexture(`SD_FB_Soil_${Date.now()}`, 1024, this.scene, true);
+    dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    dynTex.anisotropicFilteringLevel = 8;
+    const normTex = new DynamicTexture(`SD_FB_SoilN_${Date.now()}`, 512, this.scene, true);
+    normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    normTex.anisotropicFilteringLevel = 8;
+    const mat = new PBRMaterial(`SD_FB_SoilMat_${Date.now()}`, this.scene);
+    mat.albedoTexture = dynTex;
+    mat.bumpTexture = normTex;
+    mat.roughness = 0.84;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.75;
+    mat.backFaceCulling = false;
+    const tempInst: SuperDuperInstance = {
+      kind: 'pro_soil',
+      material: mat,
+      dynTex,
+      normTex,
+      soil: {
+        variation,
+        moisture: variation === 'damp_peat' ? 0.65 : 0.45,
+        clodDetail: 0.78,
+        bumpDepth: 1.25,
+        uvScale,
+        roughness: 0.84,
+        tint: tintMap[variation] || '#2a1d14',
+      },
+    };
+    this.renderSoilTexture(tempInst);
+    return { mat, dynTex, normTex };
+  }
+
   private async renderGrassTexture(inst: SuperDuperInstance): Promise<void> {
     if (!inst.dynTex || !inst.grass) return;
     const p = inst.grass;
@@ -1116,6 +1399,8 @@ export class SuperDuperMaterialSystem {
         ? '🌊 AAA WATER'
         : activeInst.kind === 'pro_soil'
         ? '🌱 RICH DARK SOIL'
+        : activeInst.kind === 'pro_sleeper'
+        ? '🪵 RAILWAY SLEEPER'
         : '🪟 PRO GLASS (HDRI)';
     hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
 
@@ -1310,6 +1595,33 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: s.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); } },
         { kind: 'color', label: 'Soil Tint', val: s.tint, onChange: (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); } }
       );
+    } else if (activeInst.kind === 'pro_sleeper' && activeInst.sleeper) {
+      const sl = activeInst.sleeper;
+      const vars: Array<{ id: SuperDuperSleeperParams['variation']; label: string; tint: string }> = [
+        { id: 'weathered_oak', label: 'WEATHERED OAK', tint: '#6e5945' },
+        { id: 'dark_creosote', label: 'DARK CREOSOTE', tint: '#3a2d24' },
+        { id: 'silvered_driftwood', label: 'SILVERED DRIFT', tint: '#7b756d' },
+        { id: 'warm_jarrah', label: 'WARM JARRAH', tint: '#5d3826' },
+      ];
+      const curV = vars.find((v) => v.id === sl.variation) || vars[0];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Sleeper Wood',
+          value: curV.label,
+          onClick: () => {
+            const nxt = vars[(vars.indexOf(curV) + 1) % vars.length];
+            sl.variation = nxt.id; sl.tint = nxt.tint;
+            this.renderSleeperTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Grain Depth', min: 0, max: 1, step: 0.05, val: sl.grainDepth, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { sl.grainDepth = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'range', label: 'Splits & Cracks', min: 0, max: 1, step: 0.05, val: sl.crackWeathering, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { sl.crackWeathering = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'range', label: 'Normal Depth', min: 0, max: 2.2, step: 0.05, val: sl.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { sl.bumpDepth = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: sl.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { sl.uvScale = v; this.renderSleeperTexture(activeInst); } },
+        { kind: 'color', label: 'Timber Tint', val: sl.tint, onChange: (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); } }
+      );
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       pods.push(
@@ -1398,6 +1710,8 @@ export class SuperDuperMaterialSystem {
         ? '🌊 SUPER DUPER AAA WATER'
         : activeInst.kind === 'pro_soil'
         ? '🌱 SUPER DUPER RICH SOIL'
+        : activeInst.kind === 'pro_sleeper'
+        ? '🪵 SUPER DUPER RAILWAY SLEEPER'
         : '🪟 SUPER DUPER PRO GLASS (HDRI)';
 
     const head = document.createElement('div');
@@ -1633,6 +1947,36 @@ export class SuperDuperMaterialSystem {
       addSlider('UV Scale', 0.25, 40, 0.25, s.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { s.uvScale = v; this.renderSoilTexture(activeInst); });
       addSlider('Roughness', 0.35, 0.98, 0.02, s.roughness, (v) => v.toFixed(2), (v) => { s.roughness = v; this.renderSoilTexture(activeInst); });
       addColor('Custom Soil Tint', s.tint, (hex) => { s.tint = hex; this.renderSoilTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_sleeper' && activeInst.sleeper) {
+      const sl = activeInst.sleeper;
+      const sleeperPresets: Record<SuperDuperSleeperParams['variation'], string> = {
+        weathered_oak: '#6e5945',
+        dark_creosote: '#3a2d24',
+        silvered_driftwood: '#7b756d',
+        warm_jarrah: '#5d3826',
+      };
+      addSelect(
+        'Sleeper Timber',
+        [
+          { id: 'weathered_oak', label: 'Weathered Oak (PBR)' },
+          { id: 'dark_creosote', label: 'Dark Creosote Sleeper' },
+          { id: 'silvered_driftwood', label: 'Silvered Aged Driftwood' },
+          { id: 'warm_jarrah', label: 'Warm Jarrah Hardwood' },
+        ],
+        sl.variation,
+        (v) => {
+          const k = v as SuperDuperSleeperParams['variation'];
+          sl.variation = k; sl.tint = sleeperPresets[k];
+          this.renderSleeperTexture(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addSlider('Timber Grain Depth', 0, 1, 0.05, sl.grainDepth, (v) => `${Math.round(v * 100)}%`, (v) => { sl.grainDepth = v; this.renderSleeperTexture(activeInst); });
+      addSlider('Splits & Weathering', 0, 1, 0.05, sl.crackWeathering, (v) => `${Math.round(v * 100)}%`, (v) => { sl.crackWeathering = v; this.renderSleeperTexture(activeInst); });
+      addSlider('Normal / Bump Depth', 0, 2.2, 0.05, sl.bumpDepth, (v) => v.toFixed(2), (v) => { sl.bumpDepth = v; this.renderSleeperTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, sl.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { sl.uvScale = v; this.renderSleeperTexture(activeInst); });
+      addSlider('Roughness', 0.45, 0.98, 0.02, sl.roughness, (v) => v.toFixed(2), (v) => { sl.roughness = v; this.renderSleeperTexture(activeInst); });
+      addColor('Timber Stain Tint', sl.tint, (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       addSlider('HDRI Fake Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });

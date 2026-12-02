@@ -58,6 +58,7 @@ import { Lush3DGrassSystem, GrassExclusionRect } from './environment/Lush3DGrass
 import { AmbientBirdsSystem, BirdBehaviorPreset, BirdAnimationPreset } from './environment/AmbientBirdsSystem';
 import { SuperDuperMaterialSystem, SuperDuperMaterialKind } from './materials/SuperDuperMaterialSystem';
 import { SuperDuperPoolSystem } from './materials/SuperDuperPoolSystem';
+import { SuperDuperFlowerBedSystem, SerializedFlowerBed } from './materials/SuperDuperFlowerBedSystem';
 import { SuperDuperSmartEdgeSystem, SuperDuperSmartEdgeParams } from './materials/SuperDuperSmartEdgeSystem';
 import { ScatterBrushSystem } from './viewport/ScatterBrushSystem';
 import { GuidedBakingEngine } from './baking/GuidedBakingEngine';
@@ -283,6 +284,7 @@ class ArchvizStudioProApp {
   private ambientBirds!: AmbientBirdsSystem;
   private superDuperMats!: SuperDuperMaterialSystem;
   private superDuperPools!: SuperDuperPoolSystem;
+  private superDuperFlowerBeds!: SuperDuperFlowerBedSystem;
   private superDuperSmartEdge!: SuperDuperSmartEdgeSystem;
   private poolPlaceMode = false;
   private scatterBrush!: ScatterBrushSystem;
@@ -570,6 +572,36 @@ class ArchvizStudioProApp {
     this.ambientBirds = new AmbientBirdsSystem(this.scene);
     this.superDuperMats = new SuperDuperMaterialSystem(this.scene);
     this.superDuperPools = new SuperDuperPoolSystem(this.scene, this.matMgr);
+    this.superDuperFlowerBeds = new SuperDuperFlowerBedSystem(this.scene, this.superDuperMats, {
+      getGroundY: (x, z) => {
+        const ty = this.terrainSystem?.getHeightAt(x, z);
+        if (ty !== null && ty !== undefined) return ty;
+        return this.activeDesign?.isEmptyPlot ? 0 : -0.18;
+      },
+      onCameraLock: (locked) => {
+        if (locked) this.orbitCam.detachControl();
+        else this.orbitCam.attachControl(this.canvas, true);
+      },
+    });
+    this.superDuperFlowerBeds.onStatusToast = (msg) => this.toast(msg);
+    this.superDuperFlowerBeds.onChanged = () => {
+      if (this.superDuperFlowerBeds.getBedIdFromMesh(this.selectedNode as AbstractMesh | null)) {
+        this.syncSelectedInspectors();
+      }
+    };
+    this.superDuperFlowerBeds.onSelectBedMesh = (mesh) => {
+      const bedId = this.superDuperFlowerBeds.getBedIdFromMesh(mesh);
+      const bedRoot = bedId ? this.superDuperFlowerBeds.getBedRoot(bedId) : null;
+      if (bedId && bedRoot) {
+        this.superDuperFlowerBeds.setSelectedBed(bedId);
+        this.multiSelectedNodes = [bedRoot];
+        this.selectedFurniture = null;
+        this.selectedIesLight = null;
+        this.selectedNode = bedRoot;
+        this.updateSelectionBar();
+        this.syncSelectedInspectors();
+      }
+    };
     this.superDuperSmartEdge = new SuperDuperSmartEdgeSystem(this.scene);
     this.superDuperSmartEdge.onChanged = () => this.syncSelectedInspectors();
     this.superDuperPools.onCarveTerrain = (cx, cz, w, l, d, surfY) => {
@@ -2444,6 +2476,7 @@ class ArchvizStudioProApp {
       superDuperMaterialOverrides: this.superDuperMats?.exportOverrides() || {},
       meshPbrTweaks: this.captureMeshPbrTweaks(),
       superDuperPools: this.superDuperPools?.exportAll() || [],
+      superDuperFlowerBeds: (this.superDuperFlowerBeds?.exportAll() || []) as unknown as ProjectSnapshot['superDuperFlowerBeds'],
       superDuperSmartEdges: (this.superDuperSmartEdge?.exportAll() || {}) as unknown as Record<string, Record<string, unknown>>,
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
       customPlotSpec: this.activeDesign.isEmptyPlot
@@ -2632,6 +2665,9 @@ class ArchvizStudioProApp {
       this.superDuperMats?.restoreOverrides(snap.superDuperMaterialOverrides);
       if (snap.superDuperPools) {
         this.superDuperPools?.restoreAll(snap.superDuperPools);
+      }
+      if (snap.superDuperFlowerBeds) {
+        this.superDuperFlowerBeds?.restoreAll(snap.superDuperFlowerBeds as unknown as SerializedFlowerBed[]);
       }
       if (snap.superDuperSmartEdges) {
         this.superDuperSmartEdge?.restoreAll(snap.superDuperSmartEdges as unknown as Record<string, SuperDuperSmartEdgeParams>);
@@ -2940,8 +2976,9 @@ class ArchvizStudioProApp {
     iesCard?.classList.add('hidden');
     const sdParamsEl = document.getElementById('inspSuperDuperParams');
     const selectedPool = this.superDuperPools?.getPoolByMesh(this.selectedNode as AbstractMesh | TransformNode | null) || null;
+    const selectedBedId = this.superDuperFlowerBeds?.getBedIdFromMesh(this.selectedNode as AbstractMesh | null) || null;
     const mat = this.getSelectedPrimaryMaterial() || selectedPool?.waterMat || null;
-    if (!mat && !selectedPool) {
+    if (!mat && !selectedPool && !selectedBedId) {
       if (sdParamsEl) { sdParamsEl.style.display = 'none'; sdParamsEl.innerHTML = ''; }
       matCard?.classList.add('hidden');
       return;
@@ -2949,13 +2986,22 @@ class ArchvizStudioProApp {
 
     matCard?.classList.remove('hidden');
     const nameEl = document.getElementById('inspObjName');
-    if (nameEl) nameEl.textContent = selectedPool ? `Super Duper Pool (${selectedPool.params.widthM.toFixed(1)}m × ${selectedPool.params.lengthM.toFixed(1)}m)` : this.getSelectedLabel();
+    if (nameEl) {
+      nameEl.textContent = selectedPool
+        ? `Super Duper Pool (${selectedPool.params.widthM.toFixed(1)}m × ${selectedPool.params.lengthM.toFixed(1)}m)`
+        : selectedBedId
+        ? 'Super Duper Flower Bed (Railway Sleepers)'
+        : this.getSelectedLabel();
+    }
 
-    // Auto-expose ALL Advanced Super Duper Settings in the right-hand Inspector for Pools, Super Duper Materials & Smart Edge!
+    // Auto-expose ALL Advanced Super Duper Settings in the right-hand Inspector for Pools, Flower Beds, Super Duper Materials & Smart Edge!
     const seParamsEl = document.getElementById('inspSmartEdgeParams');
     if (sdParamsEl) {
       if (selectedPool) {
         this.superDuperPools.renderInspectorControls(selectedPool, sdParamsEl);
+        sdParamsEl.style.display = 'block';
+      } else if (selectedBedId) {
+        this.superDuperFlowerBeds.renderInspectorControls(selectedBedId, sdParamsEl);
         sdParamsEl.style.display = 'block';
       } else {
         const sdMesh =
@@ -5159,6 +5205,30 @@ class ArchvizStudioProApp {
       }
 
       const isShift = Boolean(info.event.shiftKey);
+      // Do not hijack clicks when dragging a Flower Bed Bezier handle or drawing a new Flower Bed spline!
+      if (this.superDuperFlowerBeds?.drawModeActive || pick.pickedMesh?.metadata?.flowerBedHandle) {
+        return;
+      }
+      const hitBedId = this.superDuperFlowerBeds?.getBedIdFromMesh(pick.pickedMesh) || null;
+      if (hitBedId) {
+        const bedRoot = this.superDuperFlowerBeds.getBedRoot(hitBedId);
+        if (bedRoot) {
+          this.superDuperFlowerBeds.setSelectedBed(hitBedId);
+          this.multiSelectedNodes = [bedRoot];
+          this.selectedFurniture = null;
+          this.selectedIesLight = null;
+          this.selectedNode = bedRoot;
+          this.refreshMultiSelectHighlights();
+          if (this.gizmoMode === 'select') this.setGizmoMode('move');
+          else this.gizmoMgr.attachToNode(bedRoot);
+          this.updateSelectionBar();
+          this.syncSelectedInspectors();
+          return;
+        }
+      } else {
+        this.superDuperFlowerBeds?.setSelectedBed(null);
+      }
+
       const hitPool = this.superDuperPools?.getPoolByMesh(pick.pickedMesh) || null;
 
       if (hitPool) {
@@ -5848,7 +5918,10 @@ class ArchvizStudioProApp {
       });
     };
     bindBirdRange('slBirdAlt', 'valBirdAlt', (v) => `${Math.round(v)} m`, (v) => { this.ambientBirds.params.altitudeM = v; });
-    bindBirdRange('slBirdSpeed', 'valBirdSpeed', (v) => `${v.toFixed(2)}×`, (v) => { this.ambientBirds.params.flightSpeed = v; });
+    bindBirdRange('slBirdSpeed', 'valBirdSpeed', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.ambientBirds.params.flightSpeed = v;
+      this.ambientBirds.syncAnimationSpeeds();
+    });
     bindBirdRange('slBirdSpread', 'valBirdSpread', (v) => `${Math.round(v)} m`, (v) => { this.ambientBirds.params.flockSpreadM = v; });
     bindBirdRange('slBirdScale', 'valBirdScale', (v) => `${v.toFixed(2)}×`, (v) => { this.ambientBirds.setBirdScale(v); });
     bindBirdRange('slBirdWingRate', 'valBirdWingRate', (v) => `${v.toFixed(2)}×`, (v) => {
@@ -5890,6 +5963,36 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdMetal')?.addEventListener('click', () => applySuperDuperToSelected('pro_metal'));
     document.getElementById('btnSdWater')?.addEventListener('click', () => applySuperDuperToSelected('pro_water'));
     document.getElementById('btnSdSoil')?.addEventListener('click', () => applySuperDuperToSelected('pro_soil'));
+    document.getElementById('btnSdSleeper')?.addEventListener('click', () => applySuperDuperToSelected('pro_sleeper'));
+
+    // 3F. Super Duper Flower Bed Producer — Parametric Bezier Spline Stacked Railway Sleeper + Rich Soil Bed!
+    document.getElementById('btnFlowerBedProducer')?.addEventListener('click', () => {
+      // Spawn an organic S-Curve railway sleeper flower bed right in front of the current camera target (or let user click Draw New Spline in Inspector!)
+      const tgt = this.orbitCam.target;
+      const sx = Math.abs(tgt.x) < 40 ? tgt.x : 0;
+      const sz = Math.abs(tgt.z) < 40 ? tgt.z + 6.5 : 10.5;
+      const mesh = this.superDuperFlowerBeds.spawnFlowerBed(sx, sz, 's_curve');
+      const bedId = this.superDuperFlowerBeds.getBedIdFromMesh(mesh);
+      const bedRoot = bedId ? this.superDuperFlowerBeds.getBedRoot(bedId) : null;
+      if (bedId && bedRoot) {
+        this.multiSelectedNodes = [bedRoot];
+        this.selectedFurniture = null;
+        this.selectedIesLight = null;
+        this.selectedNode = bedRoot;
+        this.gizmoMgr.attachToNode(bedRoot);
+        this.updateSelectionBar();
+        this.syncSelectedInspectors();
+        this.superDuperFlowerBeds.openDraggablePie(bedId);
+        this.quickUndoStack.push({
+          label: 'Super Duper Flower Bed',
+          undo: () => { this.superDuperFlowerBeds.deleteFlowerBed(bedId); this.clearSelection(); },
+          redo: () => { this.superDuperFlowerBeds.spawnFlowerBed(sx, sz, 's_curve'); },
+        });
+        this.quickRedoStack = [];
+        this.syncUndoRedoButtons();
+      }
+      this.toast('🌺 Super Duper Flower Bed spawned! Drag any glowing cyan node or gold Bezier handle in 3D, or click "✏️ Draw New Spline" in Inspector.');
+    });
 
     // 3E. Super Duper Smart Edge — Triple-AAA Round Bevel Edge Shader (WebGPU + WebGL2) with Draggable Pie Menu & Inspector!
     const triggerSmartEdgeOnSelected = () => {
@@ -6895,6 +6998,13 @@ class ArchvizStudioProApp {
       this.toast('🗑️ Deleted Super Duper Pool');
       return;
     }
+    const selectedBedId = this.superDuperFlowerBeds?.getBedIdFromMesh(this.selectedNode as AbstractMesh | null);
+    if (selectedBedId) {
+      this.superDuperFlowerBeds.deleteFlowerBed(selectedBedId);
+      this.clearSelection();
+      this.toast('🗑️ Deleted Super Duper Flower Bed');
+      return;
+    }
     if (this.selectedFurniture) {
       const label = this.selectedFurniture.name;
       for (const m of this.selectedFurniture.meshes) m.dispose();
@@ -7366,9 +7476,9 @@ class ArchvizStudioProApp {
       });
     });
 
-    // 3 Architectural Project Presets (3-Bed, 4-Bed Double-Storey, Corporate 4-Storey)
+    // Architectural Project Preset (Villa Solis)
     const setProjChip = (activeId: string) => {
-      ['btnLoad3Bed', 'btnLoad4BedDouble', 'btnLoadCorp4'].forEach((id) => {
+      ['btnLoad3Bed', 'btnLoad4BedDouble'].forEach((id) => {
         document.getElementById(id)?.classList.toggle('active', id === activeId);
       });
     };
@@ -7379,10 +7489,6 @@ class ArchvizStudioProApp {
     document.getElementById('btnLoad4BedDouble')?.addEventListener('click', () => {
       setProjChip('btnLoad4BedDouble');
       void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence');
-    });
-    document.getElementById('btnLoadCorp4')?.addEventListener('click', () => {
-      setProjChip('btnLoadCorp4');
-      void this.loadBlueprint(CORPORATE_4STOREY_TOWER_BLUEPRINT, true);
     });
 
     // Exploded Axonometric Storey Button
