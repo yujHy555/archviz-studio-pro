@@ -2104,6 +2104,9 @@ class ArchvizStudioProApp {
       this.sunRig.applyActiveShadingToMeshes(res.root.getChildMeshes(), true);
       // Initialize unified 3-plane ground architecture (Inner 2K Sculptable Plot + Outer Collar + Infinite Horizon Ring) from startup!
       this.initUnified3PlaneGround();
+      this.sunRig.ensureSceneMaterialsLightLimit(5);
+      // Ensure Lowpoly Male Standing is removed before initial Outliner render
+      this.applyDefaultLowpolyManStyle();
 
       // Sync player controller & elevator bounds for seamless 3rd-person walkthrough inside SketchUp/GLB scenes!
       this.charController.setSiteBounds(res.blueprint.widthM, res.blueprint.depthM);

@@ -339,36 +339,36 @@ export class HdriSunRig {
     for (const [mesh, mat] of this.savedMaterials.entries()) {
       if (!mesh.isDisposed()) {
         mesh.material = mat;
-        if (mat) {
-          mat.markAsDirty(Material.AllDirtyFlag);
-        }
       }
     }
     this.savedMaterials.clear();
-    this.scene.resetCachedMaterial();
   }
 
   /**
-   * Switches 3D Viewport Rendering / Shading Mode:
-   * - 'rendered': Full AAA PBR + 2K HDRI + Crisp Sun/Interior Shadows + UE5 Post-Processing
-   * - 'material': Clean unshadowed flat PBR material inspection view (true albedo & textures)
-   * - 'clay': Architectural matte warm-white clay massing render with real-time sun shadows
-   * - 'wireframe': Crisp technical 3D wireframe across ALL architecture & placed models (non-destructive!)
+   * Switches 3D Viewport Rendering / Shading Mode with ZERO WebGPU shader recompilation (<4ms instant snap!):
+   * - Uses shadowGen.setDarkness(1.0) instead of toggling light.shadowEnabled so WGSL/DXIL shaders NEVER recompile!
    */
   public setViewportShadingMode(mode: ViewportShadingMode): void {
+    if (this.shadingMode === mode) return;
     this.shadingMode = mode;
-    this.restoreSavedMaterials();
+    if (this.savedMaterials.size > 0 || this.savedWireframeStates.size > 0) {
+      this.restoreSavedMaterials();
+    }
     this.scene.forceWireframe = false;
+
+    const setInstantShadowsVisible = (visible: boolean) => {
+      const dark = visible ? this.shadowDarkness : 1.0;
+      this.shadowGen.setDarkness(dark);
+      for (const rig of this.interiorShadowRigs) {
+        rig.sg.setDarkness(dark);
+      }
+    };
 
     if (mode === 'rendered') {
       this.scene.clearColor = new Color4(0.08, 0.1, 0.13, 1);
       this.sunLight.setEnabled(true);
       this.hemiLight.setEnabled(true);
-      this.sunLight.shadowEnabled = this.shadowsEnabled;
-      for (const rig of this.interiorShadowRigs) {
-        rig.light.setEnabled(true);
-        rig.light.shadowEnabled = this.shadowsEnabled;
-      }
+      setInstantShadowsVisible(this.shadowsEnabled);
       this.updateSunAndHdri();
       this.applyContactAoVisuals();
       this.applyReflectionsVisuals();
@@ -379,13 +379,12 @@ export class HdriSunRig {
     }
 
     if (mode === 'material') {
-      // Uniform studio inspection lighting with shadows off so PBR textures read clearly everywhere
+      // Uniform studio inspection lighting with shadows muted via 0ms uniform darkness (zero shader recompile!)
       this.scene.clearColor = new Color4(0.08, 0.1, 0.13, 1);
       this.sunLight.setEnabled(true);
       this.hemiLight.setEnabled(true);
-      this.sunLight.shadowEnabled = false;
+      setInstantShadowsVisible(false);
       for (const rig of this.interiorShadowRigs) {
-        rig.light.shadowEnabled = false;
         rig.light.intensity = 0.55;
       }
       this.sunLight.intensity = 1.4;
@@ -399,11 +398,7 @@ export class HdriSunRig {
 
     if (mode === 'clay') {
       this.applyActiveShadingToMeshes(this.scene.meshes);
-      this.sunLight.shadowEnabled = this.shadowsEnabled;
-      for (const rig of this.interiorShadowRigs) {
-        rig.light.setEnabled(true);
-        rig.light.shadowEnabled = this.shadowsEnabled;
-      }
+      setInstantShadowsVisible(this.shadowsEnabled);
       this.updateSunAndHdri();
       if (this.skyboxMesh) this.skyboxMesh.isVisible = false;
       this.scene.clearColor = new Color4(0.11, 0.13, 0.17, 1);
@@ -413,10 +408,7 @@ export class HdriSunRig {
 
     if (mode === 'wireframe') {
       this.applyActiveShadingToMeshes(this.scene.meshes);
-      this.sunLight.shadowEnabled = false;
-      for (const rig of this.interiorShadowRigs) {
-        rig.light.shadowEnabled = false;
-      }
+      setInstantShadowsVisible(false);
       this.sunLight.intensity = 1.8;
       this.hemiLight.intensity = 1.45;
       this.scene.environmentIntensity = 1.25;

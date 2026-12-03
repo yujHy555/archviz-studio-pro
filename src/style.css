@@ -3738,3 +3738,86 @@ body.game-view-mode #cubeGridHud {
 .right-dock-section-collapsed {
   display: none !important;
 }
+
+/* HERO TEMPLATE SWITCHER BUTTONS (VILLA SOLIS vs SHOP FITTER) */
+.template-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+  white-space: nowrap;
+  position: relative;
+}
+.template-hero-btn .tpl-icon {
+  font-size: 12.5px;
+  line-height: 1;
+}
+.template-hero-btn .tpl-name {
+  font-weight: 800;
+}
+.template-hero-btn .tpl-tag {
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 1.5px 5px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+.template-hero-btn.tpl-villa {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 182, 212, 0.28));
+  border: 1.5px solid rgba(52, 211, 153, 0.58);
+  color: #d1fae5;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.18);
+}
+.template-hero-btn.tpl-villa .tpl-tag {
+  background: rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+}
+.template-hero-btn.tpl-villa:hover {
+  transform: translateY(-1px);
+  border-color: #34d399;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.36);
+  color: #ffffff;
+}
+.template-hero-btn.tpl-villa.active {
+  background: linear-gradient(135deg, #059669, #0891b2);
+  border-color: #6ee7b7;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.28), 0 4px 18px rgba(6, 182, 212, 0.48);
+}
+.template-hero-btn.tpl-villa.active .tpl-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.template-hero-btn.tpl-shop {
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.22), rgba(245, 158, 11, 0.28));
+  border: 1.5px solid rgba(251, 146, 60, 0.62);
+  color: #ffedd5;
+  box-shadow: 0 2px 10px rgba(249, 115, 22, 0.18);
+}
+.template-hero-btn.tpl-shop .tpl-tag {
+  background: rgba(249, 115, 22, 0.3);
+  color: #fed7aa;
+}
+.template-hero-btn.tpl-shop:hover {
+  transform: translateY(-1px);
+  border-color: #fb923c;
+  box-shadow: 0 4px 16px rgba(249, 115, 22, 0.38);
+  color: #ffffff;
+}
+.template-hero-btn.tpl-shop.active {
+  background: linear-gradient(135deg, #ea580c, #d97706);
+  border-color: #fdba74;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.3), 0 4px 18px rgba(245, 158, 11, 0.5);
+}
+.template-hero-btn.tpl-shop.active .tpl-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}

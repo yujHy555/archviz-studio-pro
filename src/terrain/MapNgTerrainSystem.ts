@@ -344,13 +344,23 @@ export class MapNgTerrainSystem {
     }
   }
 
+  private sharedLawnDiff: Texture | null = null;
+  private sharedLawnNorm: Texture | null = null;
+
   /**
    * Builds a razor-sharp 2K tiled PBR material for the inner sculptable plot (488px/m vs 27px/m!)
    * aligned mathematically to exact 4.2m/tile world-space UVs so Plane 1, Plane 2 & Plane 3 blend seamlessly!
+   * Shares a single decoded GPU InternalTexture via .clone() so all ground planes load instantaneously with zero black frames!
    */
   private buildCrispWorldPbrMat(name: string, uvTileScaleX: number, uvTileScaleY: number, uOff = 0, vOff = 0): PBRMaterial {
     const m = new PBRMaterial(name, this.scene);
-    const diff = new Texture('/assets/textures/garden_lawn_pbr/diffuse.jpg', this.scene);
+    if (!this.sharedLawnDiff) {
+      this.sharedLawnDiff = new Texture('/assets/textures/garden_lawn_pbr/diffuse.jpg', this.scene);
+    }
+    if (!this.sharedLawnNorm) {
+      this.sharedLawnNorm = new Texture('/assets/textures/garden_lawn_pbr/normal.jpg', this.scene);
+    }
+    const diff = this.sharedLawnDiff.clone();
     diff.wrapU = Texture.WRAP_ADDRESSMODE;
     diff.wrapV = Texture.WRAP_ADDRESSMODE;
     diff.uScale = uvTileScaleX;
@@ -359,7 +369,7 @@ export class MapNgTerrainSystem {
     diff.vOffset = vOff;
     diff.anisotropicFilteringLevel = 16;
 
-    const norm = new Texture('/assets/textures/garden_lawn_pbr/normal.jpg', this.scene);
+    const norm = this.sharedLawnNorm.clone();
     norm.wrapU = Texture.WRAP_ADDRESSMODE;
     norm.wrapV = Texture.WRAP_ADDRESSMODE;
     norm.uScale = uvTileScaleX;
@@ -377,6 +387,7 @@ export class MapNgTerrainSystem {
     m.environmentIntensity = 0.85;
     m.directIntensity = 1.1;
     m.specularIntensity = 0.12;
+    m.maxSimultaneousLights = 5;
     m.backFaceCulling = false;
     return m;
   }
