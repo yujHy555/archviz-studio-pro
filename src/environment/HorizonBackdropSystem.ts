@@ -73,10 +73,12 @@ export class HorizonBackdropSystem {
     disc.position.y = -0.208;
     const mat = new PBRMaterial('HorizonInfiniteGroundMat', this.scene);
     mat.albedoColor = Color3.FromHexString('#587842');
-    mat.roughness = 0.94;
+    mat.roughness = 0.98;
     mat.metallic = 0.0;
-    mat.environmentIntensity = 0.85;
-    mat.specularIntensity = 0.1;
+    mat.metallicF0Factor = 0.02;
+    mat.environmentIntensity = 0.78;
+    mat.specularIntensity = 0.0;
+    mat.clearCoat.isEnabled = false;
     mat.fogEnabled = true;
     mat.backFaceCulling = false;
     disc.material = mat;

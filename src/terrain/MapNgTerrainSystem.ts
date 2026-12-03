@@ -228,8 +228,20 @@ export class MapNgTerrainSystem {
    *  - Under the coping: terrain drops straight down from surfaceY to surfaceY - depthM
    *  - Inside the basin: every terrain triangle sits strictly below the basin floor (ZERO grass inside pool!)
    */
+  public carvedPoolRects: Array<{ cx: number; cz: number; hw: number; hl: number }> = [];
+
   public carveRectPit(cx: number, cz: number, widthM: number, lengthM: number, depthM: number, surfaceY = 0, copingWidthM = 0.42): void {
     if (!this.isActive || !this.terrainMesh) return;
+    // Record protected pool footprint so Sculpt brushes NEVER overwrite or raise grass through the pool!
+    const hw = widthM * 0.5 + copingWidthM * 0.65;
+    const hl = lengthM * 0.5 + copingWidthM * 0.65;
+    const existing = this.carvedPoolRects.find((r) => Math.abs(r.cx - cx) < 0.25 && Math.abs(r.cz - cz) < 0.25);
+    if (existing) {
+      existing.hw = hw;
+      existing.hl = hl;
+    } else {
+      this.carvedPoolRects.push({ cx, cz, hw, hl });
+    }
     const gridW = this.res + 1;
     const cellX = this.widthM / this.res;
     const cellZ = this.depthM / this.res;
@@ -321,6 +333,7 @@ export class MapNgTerrainSystem {
   }
 
   public disposeTerrain(): void {
+    this.carvedPoolRects = [];
     if (this.terrainMesh) { this.terrainMesh.dispose(); this.terrainMesh = null; }
     for (const c of this.outerCollarMeshes) c.dispose();
     this.outerCollarMeshes = [];
@@ -382,11 +395,13 @@ export class MapNgTerrainSystem {
     m.albedoTexture = diff;
     m.bumpTexture = norm;
     m.albedoColor = Color3.White();
-    m.roughness = 0.90;
+    m.roughness = 0.97;
     m.metallic = 0.0;
-    m.environmentIntensity = 0.85;
-    m.directIntensity = 1.1;
-    m.specularIntensity = 0.12;
+    m.metallicF0Factor = 0.02;
+    m.environmentIntensity = 0.78;
+    m.directIntensity = 1.0;
+    m.specularIntensity = 0.0;
+    m.clearCoat.isEnabled = false;
     m.maxSimultaneousLights = 5;
     m.backFaceCulling = false;
     return m;
@@ -578,9 +593,11 @@ export class MapNgTerrainSystem {
     mat.useParallaxOcclusion = this.pomEnabled;
     mat.parallaxScaleBias = this.pomScaleBias;
     mat.metallic = 0.0;
-    mat.roughness = 0.90;
-    mat.environmentIntensity = 0.88;
-    mat.specularIntensity = 0.25;
+    mat.roughness = 0.97;
+    mat.metallicF0Factor = 0.02;
+    mat.environmentIntensity = 0.78;
+    mat.specularIntensity = 0.0;
+    mat.clearCoat.isEnabled = false;
     mat.backFaceCulling = false;
     this.terrainMat = mat;
 
@@ -599,9 +616,13 @@ export class MapNgTerrainSystem {
     } else {
       mesh.material = mat;
     }
+    mesh.sideOrientation = Mesh.DOUBLESIDE;
     mesh.receiveShadows = true;
     mesh.checkCollisions = true;
     mesh.isPickable = true;
+    mesh.isVisible = true;
+    mesh.setEnabled(true);
+    mesh.refreshBoundingInfo(true);
     mesh.metadata = {
       archType: 'groundPlane',
       groundZone: 'inner_sculpt',
@@ -761,6 +782,17 @@ export class MapNgTerrainSystem {
       const wz = (gz / this.res - 0.5) * this.depthM;
       for (let gx = minX; gx <= maxX; gx++) {
         const wx = (gx / this.res - 0.5) * this.widthM;
+        // Protect carved Super Duper Pool basins so sculpting around a pool never buries or breaks the pool!
+        if (this.carvedPoolRects.length > 0) {
+          let insidePool = false;
+          for (const pr of this.carvedPoolRects) {
+            if (Math.abs(wx - pr.cx) <= pr.hw && Math.abs(wz - pr.cz) <= pr.hl) {
+              insidePool = true;
+              break;
+            }
+          }
+          if (insidePool) continue;
+        }
         const dist = Math.hypot(wx - worldPos.x, wz - worldPos.z);
         if (dist >= this.brushRadiusM) continue;
         const falloff = 0.5 * (1 + Math.cos((dist / this.brushRadiusM) * Math.PI));
@@ -787,6 +819,7 @@ export class MapNgTerrainSystem {
     this.recomputeNormalsRegion(Math.max(0, minX - 1), Math.min(this.res, maxX + 1), Math.max(0, minZ - 1), Math.min(this.res, maxZ + 1));
     this.terrainMesh.updateVerticesData('position', this.positions, false, false);
     this.terrainMesh.updateVerticesData('normal', this.normals, false, false);
+    this.terrainMesh.refreshBoundingInfo(true);
   }
 
   public setPaintMaterials(layerA: TerrainPaintMaterialId, layerB: TerrainPaintMaterialId): void {

@@ -223,8 +223,10 @@ export class AerialHeroCloudSystem {
     mat.useAlphaFromDiffuseTexture = true;
     mat.opacityTexture = this.softEdgeTex;
     mat.emissiveTexture = tex;
-    mat.emissiveColor = new Color3(0.90, 0.93, 0.98);
-    mat.diffuseColor = new Color3(0.20, 0.22, 0.26);
+    // Balanced, photographic cloud luminance (disableLighting prevents sun + emissive double-addition blowout!)
+    mat.disableLighting = true;
+    mat.emissiveColor = new Color3(0.84, 0.87, 0.92);
+    mat.diffuseColor = Color3.Black();
     mat.specularColor = Color3.Black();
     mat.backFaceCulling = false;
     mat.disableDepthWrite = true;

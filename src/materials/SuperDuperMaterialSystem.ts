@@ -299,7 +299,16 @@ export class SuperDuperMaterialSystem {
   public applyToMesh(mesh: AbstractMesh, kind: SuperDuperMaterialKind, openPie = true): void {
     this.ensureValidMeshUVs(mesh);
     let inst = this.instances.get(mesh);
-    if (!inst || inst.kind !== kind) {
+    // Always cleanly replace any previous Super Duper Material when the user chooses a different Super Duper Material!
+    if (inst && inst.kind !== kind) {
+      try {
+        if (inst.dynTex) inst.dynTex.dispose();
+        if (inst.material && inst.material !== mesh.material) inst.material.dispose(true, false);
+      } catch {}
+      this.instances.delete(mesh);
+      inst = undefined;
+    }
+    if (!inst) {
       if (kind === 'mown_grass') {
         const isWorldUvGround = mesh.metadata?.groundZone === 'outer_collar' || mesh.metadata?.groundZone === 'horizon_ring';
         const dynTex = new DynamicTexture(`SD_MownGrass_${mesh.name}_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
@@ -309,9 +318,12 @@ export class SuperDuperMaterialSystem {
         const mat = new PBRMaterial(`SD_MownGrassMat_${Date.now()}`, this.scene);
         mat.albedoTexture = dynTex;
         mat.metallic = 0.0;
-        mat.roughness = 0.88;
-        mat.environmentIntensity = 0.85;
-        mat.directIntensity = 1.05;
+        mat.roughness = 0.97;
+        mat.metallicF0Factor = 0.02;
+        mat.specularIntensity = 0.0;
+        mat.clearCoat.isEnabled = false;
+        mat.environmentIntensity = 0.78;
+        mat.directIntensity = 1.0;
         mat.backFaceCulling = false;
         mesh.material = mat;
         inst = {
@@ -324,7 +336,7 @@ export class SuperDuperMaterialSystem {
             mowContrast: 0.42,
             pbrShowThrough: 0.85,
             uvScale: isWorldUvGround ? 0.35 : 6.0,
-            roughness: 0.88,
+            roughness: 0.97,
             lushTint: '#7ab03d',
           },
         };

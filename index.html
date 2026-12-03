@@ -120,8 +120,8 @@
         <button class="wf-tab" data-mode="blueprint">Technical CAD</button>
         <button class="wf-tab" data-mode="materials">Materials</button>
         <button class="wf-tab" data-mode="baking">🍞 Baking Room</button>
-        <button class="wf-tab" data-mode="cloudnine">☁️ Cloud Nine</button>
-        <button class="wf-tab" data-mode="horizons">🏔️ Super Duper Horizons</button>
+        <button class="wf-tab villa-only" data-mode="cloudnine">☁️ Cloud Nine</button>
+        <button class="wf-tab villa-only" data-mode="horizons">🏔️ Super Duper Horizons</button>
         <button class="wf-tab" data-mode="export">🚀 Export Studio</button>
         <button class="wf-tab" data-mode="walkthrough">3D View</button>
         <button class="wf-tab active" data-mode="split">[Split View]</button>
@@ -199,12 +199,12 @@
         <button id="btnGizmoRotate" class="chip-btn" title="Rotate Gizmo (E)">Rotate [E]</button>
         <button id="btnGizmoScale" class="chip-btn" title="Scale Gizmo (R)">Scale [R]</button>
         <button id="btnToolCubeGrid" class="chip-btn accent-cyan" title="UE5 CubeGrid Push/Pull Architectural Blockout Tool [B]">🧱 CubeGrid [B]</button>
-        <button id="btnToolSculptPie" class="chip-btn" title="Open Next-Gen Terrain Sculpt Pie Menu [Shift+S] (Raise, Lower, Flatten, Smooth)">⛰️ Sculpt [⇧S]</button>
-        <button id="btnToolPaintPie" class="chip-btn" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
+        <button id="btnToolSculptPie" class="chip-btn villa-only" title="Open Next-Gen Terrain Sculpt Pie Menu [Shift+S] (Raise, Lower, Flatten, Smooth)">⛰️ Sculpt [⇧S]</button>
+        <button id="btnToolPaintPie" class="chip-btn villa-only" title="Open 2-Material PBR Terrain Splat Paint Pie Menu [Shift+P]">🖌️ Paint [⇧P]</button>
         <button id="btnToolScatter" class="chip-btn" title="Open Per-Object Scatter Pie Menu [Shift+X] — adapts automatically to selected object">🌿 Scatter [⇧X]</button>
-        <button id="btnPlaceSuperDuperPool" class="chip-btn accent-cyan" title="Place a Super Duper Parametric Swimming Pool (recessed downwards into ground/terrain with live Pie Menu!)">🏊 Super Duper Pool</button>
-        <button id="btnFlowerBedProducer" class="chip-btn accent-cyan" title="Super Duper Flower Bed Producer — Triple-AAA Parametric Bezier Spline Railway Sleeper &amp; Soil Bed">🌺 Flower Bed</button>
-        <button id="btnRealGrassPainter" class="chip-btn" style="border-color: rgba(16, 185, 129, 0.7); color: #6ee7b7" title="Super Duper Real 3D Grass Painter — 4-LOD Draco PlantFactory Half-Sphere Slope-Hugging Brush &amp; Pie Menu">🌱 Grass Painter</button>
+        <button id="btnPlaceSuperDuperPool" class="chip-btn accent-cyan villa-only" title="Place a Super Duper Parametric Swimming Pool (recessed downwards into ground/terrain with live Pie Menu!)">🏊 Super Duper Pool</button>
+        <button id="btnFlowerBedProducer" class="chip-btn accent-cyan villa-only" title="Super Duper Flower Bed Producer — Triple-AAA Parametric Bezier Spline Railway Sleeper &amp; Soil Bed">🌺 Flower Bed</button>
+        <button id="btnRealGrassPainter" class="chip-btn villa-only" style="border-color: rgba(16, 185, 129, 0.7); color: #6ee7b7" title="Super Duper Real 3D Grass Painter — 4-LOD Draco PlantFactory Half-Sphere Slope-Hugging Brush &amp; Pie Menu">🌱 Grass Painter</button>
         <button id="btnSmartEdge" class="chip-btn" style="border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply Super Duper Smart Edge — Triple-AAA Rounded Bevel Edge Shader to hard-edged surfaces &amp; open Pie Menu">✨ Smart Edge</button>
         <button id="btnToggleSlopeAlign" class="chip-btn" title="Toggle Object Placement Slope Alignment (Upright vs Align to Terrain Normal)">📐 Slope Align</button>
         <button id="btnToggle1mGrid" class="chip-btn" title="Toggle White 1m × 1m Metric Grid Overlay in 3D Views, Sculpt &amp; Paint">⊞ 1m Grid</button>
@@ -398,8 +398,8 @@
             <button class="cad-pane-tab" data-cadtab="camera">🎬 Camera Director</button>
             <button class="cad-pane-tab" data-cadtab="spawns">📍 Player &amp; NPC Spawns</button>
             <button class="cad-pane-tab" data-cadtab="uv">🍞 UV &amp; Baking Room</button>
-            <button class="cad-pane-tab" data-cadtab="cloudnine">☁️ Cloud Nine</button>
-            <button class="cad-pane-tab" data-cadtab="horizons">🏔️ Super Duper Horizons</button>
+            <button class="cad-pane-tab villa-only" data-cadtab="cloudnine">☁️ Cloud Nine</button>
+            <button class="cad-pane-tab villa-only" data-cadtab="horizons">🏔️ Super Duper Horizons</button>
             <button class="cad-pane-tab" data-cadtab="export">🚀 Export Studio</button>
           </div>
 
@@ -1432,18 +1432,20 @@
 
       <!-- RIGHT STUDIO DOCK: SHOP LIGHTING + MATERIAL/IES INSPECTOR + SCENE LIGHTING + RAYTRACING/GI + SHADOWS + WIND + HDRI -->
       <aside class="right-dock" id="rightDock">
-        <!-- SHOP FITTER NEXT-GEN INTERIOR STUDIO LIGHTING MOODS (ALWAYS PINNED AT TOP OF RIGHT DOCK IN SHOP FITTER) -->
-        <div id="shopLightingSection" class="hidden" style="margin-bottom: 10px; padding: 8px; border-radius: 8px; background: linear-gradient(180deg, rgba(30, 41, 59, 0.94), rgba(15, 23, 42, 0.92)); border: 1px solid rgba(251, 191, 36, 0.55); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);">
-          <div id="shopLightingHeader" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 10px; font-weight: 800; color: #fde68a; letter-spacing: 0.05em; margin-bottom: 6px; user-select: none;" title="Click to collapse/expand Shop Fitter Studio Lighting">
-            <span>🏪 SHOP FITTER STUDIO LIGHTING MOODS</span>
+        <!-- SHOP FITTER SPECIALIZED INTERIOR LIGHTING & CAMERA STUDIO (ALWAYS PINNED AT TOP IN SHOP FITTER) -->
+        <div id="shopLightingSection" class="hidden" style="margin-bottom: 10px; padding: 9px; border-radius: 10px; background: linear-gradient(180deg, rgba(34, 27, 18, 0.96), rgba(16, 14, 12, 0.95)); border: 1px solid rgba(251, 191, 36, 0.6); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);">
+          <div id="shopLightingHeader" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 10.5px; font-weight: 800; color: #fde68a; letter-spacing: 0.06em; margin-bottom: 7px; user-select: none;" title="Click to collapse/expand Shop Fitter Interior Lighting Studio">
+            <span>🏪 INTERIOR LIGHTING &amp; POST STUDIO</span>
             <span id="shopLightingChevron" style="font-size: 11px; color: #fbbf24">▾</span>
           </div>
           <div id="shopLightingBody">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px">
-              <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10.5px" title="Raking sunlight through left glass storefront + 6x sharper shadow frustum (Blender Cycles look)">☀️ Daylight Storefront</button>
-              <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
-              <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial Studio</button>
-              <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 7px">
+              <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10px" title="Raking sunlight through left glass storefront + crisp interior shadows">☀️ Daylight Storefront</button>
+              <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
+              <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial High-CRI</button>
+              <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
+              <button id="btnShopMoodGallery" type="button" class="chip-btn" style="justify-content:center; font-size:10px" title="Focused 3800K museum spots + soft neutral architectural bounce">🏛️ Gallery Museum</button>
+              <button id="btnShopMoodLuxury" type="button" class="chip-btn" style="justify-content:center; font-size:10px" title="Crisp 5200K luxury showroom specular sheen + deep contact shadows">💎 Luxury Showroom</button>
             </div>
             <div class="slider-row">
               <span>Interior Ambient / Fill</span>
@@ -1455,6 +1457,42 @@
               <span id="valShopInteriorKey" class="slider-val">1.25</span>
             </div>
             <input id="slShopInteriorKey" type="range" min="0.0" max="2.5" step="0.05" value="1.25" class="studio-range" />
+
+            <div style="font-size: 9.5px; font-weight: 700; color: #f59e0b; letter-spacing: 0.05em; margin: 7px 0 4px; border-top: 1px solid rgba(251,191,36,0.2); padding-top: 6px;">🎬 SHOP FITTER POST-PROCESSING</div>
+            <div class="slider-row">
+              <span>Interior Exposure (EV)</span>
+              <span id="valShopExposure" class="slider-val">1.04</span>
+            </div>
+            <input id="slShopExposure" type="range" min="0.55" max="1.75" step="0.02" value="1.04" class="studio-range" />
+            <div class="slider-row">
+              <span>Interior Contrast</span>
+              <span id="valShopContrast" class="slider-val">1.14</span>
+            </div>
+            <input id="slShopContrast" type="range" min="0.80" max="1.60" step="0.02" value="1.14" class="studio-range" />
+            <div class="slider-row">
+              <span>Interior Bloom Glow</span>
+              <span id="valShopBloom" class="slider-val">0.18</span>
+            </div>
+            <input id="slShopBloom" type="range" min="0.00" max="0.65" step="0.02" value="0.18" class="studio-range" />
+            <div class="slider-row">
+              <span>Studio Vignette</span>
+              <span id="valShopVignette" class="slider-val">1.2</span>
+            </div>
+            <input id="slShopVignette" type="range" min="0.0" max="3.5" step="0.1" value="1.2" class="studio-range" />
+
+            <div style="font-size: 9.5px; font-weight: 700; color: #f59e0b; letter-spacing: 0.05em; margin: 7px 0 4px; border-top: 1px solid rgba(251,191,36,0.2); padding-top: 6px;">📷 INTERIOR CAMERA STUDIO</div>
+            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-bottom: 5px">
+              <button type="button" class="chip-btn shop-lens-btn" data-shoplens="18" style="justify-content:center; font-size:9.5px">18mm</button>
+              <button type="button" class="chip-btn shop-lens-btn active" data-shoplens="23" style="justify-content:center; font-size:9.5px">23mm</button>
+              <button type="button" class="chip-btn shop-lens-btn" data-shoplens="35" style="justify-content:center; font-size:9.5px">35mm</button>
+              <button type="button" class="chip-btn shop-lens-btn" data-shoplens="50" style="justify-content:center; font-size:9.5px">50mm</button>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px">
+              <button type="button" class="chip-btn shop-cam-btn" data-shopcam="hero" style="justify-content:center; font-size:9.5px">🎯 Storefront Hero</button>
+              <button type="button" class="chip-btn shop-cam-btn" data-shopcam="aisle" style="justify-content:center; font-size:9.5px">🚶 Center Aisle</button>
+              <button type="button" class="chip-btn shop-cam-btn" data-shopcam="counter" style="justify-content:center; font-size:9.5px">🛋️ Counter Detail</button>
+              <button type="button" class="chip-btn shop-cam-btn" data-shopcam="plan" style="justify-content:center; font-size:9.5px">📐 Overhead Plan</button>
+            </div>
           </div>
         </div>
 
@@ -1951,7 +1989,7 @@
         <div class="divider"></div>
 
         <!-- HORIZON BACKDROP, MAPNG TERRAIN & INTELLIGENT SCATTERING -->
-        <div class="section-heading">TERRAIN, HORIZON &amp; SCATTER</div>
+        <div class="section-heading villa-only">TERRAIN, HORIZON &amp; SCATTER</div>
         <div class="inspector-card">
           <button id="btnQuickMapNgTerrain" class="chip-btn accent-cyan full-w" style="margin-bottom: 6px" title="Create a clean flat or MapNG Heightmap terrain">🗺️ New Flat / MapNG Terrain</button>
 
@@ -2008,7 +2046,7 @@
         </div>
 
         <!-- SUPER DUPER BIRDS SYSTEM (ARTICULATED SKINNED FLOCK ENGINE) -->
-        <div class="section-heading">🕊️ SUPER DUPER BIRDS SYSTEM</div>
+        <div class="section-heading villa-only">🕊️ SUPER DUPER BIRDS SYSTEM</div>
         <div style="margin-bottom: 10px">
           <div style="font-size: 10px; color: #94a3b8; margin-bottom: 5px">Flocking Behaviour Preset</div>
           <select id="selAmbientBirds" class="studio-select" style="margin-bottom: 6px" title="Articulated animated birds flocking pattern">
@@ -2064,7 +2102,7 @@
         </div>
 
         <!-- EXTERIOR FOLIAGE & WIND SYSTEM (EXCLUDED BY DEFAULT — DRAG FROM MODELS → TREES OR POPULATE) -->
-        <div class="section-heading">EXTERIOR FOLIAGE &amp; WIND</div>
+        <div class="section-heading villa-only">EXTERIOR FOLIAGE &amp; WIND</div>
         <div class="pane-hint" style="margin-bottom: 6px">
           Buildings start clean. Drag trees &amp; ground cover from <strong>Models → Trees</strong>, or auto-populate:
         </div>
@@ -2089,7 +2127,7 @@
         <div class="divider"></div>
 
         <!-- DYNAMIC VOLUMETRIC SKY & CLOUDS (HDRI + SUN LINKED) -->
-        <div class="section-heading">DYNAMIC SKY &amp; CLOUDS (HDRI LINKED)</div>
+        <div class="section-heading villa-only">DYNAMIC SKY &amp; CLOUDS (HDRI LINKED)</div>
         <div class="toggle-list" style="margin-bottom: 6px">
           <label class="toggle-item">
             <span>Dynamic Volumetric Clouds</span>

@@ -237,10 +237,10 @@ export class SuperDuperPoolSystem {
     for (const s of this.groundVoidSlabs) s.dispose();
     this.groundVoidSlabs = [];
 
-    // When Unified 3-Plane Terrain (MapNG_RealWorld_Terrain) is active, onCarveTerrain already excavates the pit cleanly downward —
-    // NEVER spawn legacy PoolCut_Lawn_N/S/E/W slabs on top (which caused Z-fighting across the entire lawn)!
+    // When Unified 3-Plane Terrain (MapNG_RealWorld_Terrain) exists, onCarveTerrain already excavates the pit cleanly downward —
+    // NEVER spawn legacy PoolCut_Lawn_N/S/E/W slabs on top (which cut the terrain into separate pieces & caused Z-fighting)!
     const activeTerrain = this.scene.getMeshByName('MapNG_RealWorld_Terrain');
-    if (activeTerrain && !activeTerrain.isDisposed() && activeTerrain.isEnabled() && activeTerrain.isVisible) {
+    if (activeTerrain && !activeTerrain.isDisposed()) {
       return;
     }
 
@@ -1257,8 +1257,32 @@ export class SuperDuperPoolSystem {
   /**
    * Syncs ground excavation cutout & planar MirrorTexture plane whenever the pool is moved/dragged as a whole object!
    */
+  public recarveAllPools(): void {
+    for (const pool of this.pools) {
+      const p = pool.params;
+      this.onCarveTerrain?.(
+        pool.root.position.x,
+        pool.root.position.z,
+        p.widthM,
+        p.lengthM,
+        p.depthM,
+        pool.root.position.y,
+        p.copingWidthM
+      );
+    }
+  }
+
   public syncPoolPosition(pool: PlacedSuperDuperPool): void {
     const p = pool.params;
+    this.onCarveTerrain?.(
+      pool.root.position.x,
+      pool.root.position.z,
+      p.widthM,
+      p.lengthM,
+      p.depthM,
+      pool.root.position.y,
+      p.copingWidthM
+    );
     this.cutFlatGroundVoid(pool.root.position.x, pool.root.position.z, p.widthM + 0.06, p.lengthM + 0.06, pool.root.position.y);
     if (pool.waterMirrorTex) {
       pool.waterMirrorTex.mirrorPlane = new Plane(0, -1, 0, pool.root.position.y - 0.075);

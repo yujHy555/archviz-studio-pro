@@ -71,12 +71,12 @@ export class HdriSunRig {
 
   // Lighting & Shadow Parameters
   public timeHour = 14.5;
-  public sunIntensityScale = 1.15;
-  public skyExposure = 1.05;
+  public sunIntensityScale = 1.02;
+  public skyExposure = 0.96;
   public colorTempK = 5300;
   public interiorLumensScale = 1.0;
-  public indirectBounce = 1.1;
-  public exposureEv = 1.06;
+  public indirectBounce = 1.05;
+  public exposureEv = 0.98;
   public dofEnabled = false;
   public dofFocusDistanceM = 12.0;
   public dofFStop = 2.8;
@@ -468,8 +468,8 @@ export class HdriSunRig {
       const w = info.width;
       const h = info.height;
       const rgba = new Uint8Array(w * h * 4);
-      // ACES Filmic tone curve + crisp photographic sky contrast & saturation (zero banding, zero clipped clouds!)
-      const exp = 1.05;
+      // Balanced ACES Filmic tone curve (exp = 0.62) — prevents blown-out HDRI clouds while keeping rich blue skies!
+      const exp = 0.62;
       const aces = (x: number): number => {
         const a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
         const v = (x * (a * x + b)) / (x * (c * x + d) + e);
@@ -860,7 +860,9 @@ export class HdriSunRig {
     }
 
     if (this.pipeline) {
-      this.pipeline.bloomWeight = this.ssrEnabled ? Math.min(0.42, 0.24 + boost * 0.1) : 0.24;
+      // Keep Villa Solis crisp & un-clipped (never blow out white stucco or clouds!)
+      this.pipeline.bloomThreshold = Math.max(this.pipeline.bloomThreshold, 1.48);
+      this.pipeline.bloomWeight = this.ssrEnabled ? Math.min(0.14, 0.08 + boost * 0.04) : 0.08;
     }
     void this.reflectionProbe;
   }

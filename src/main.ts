@@ -299,7 +299,7 @@ class ArchvizStudioProApp {
   private shopStudioLights: Light[] = [];
   private isShopFitterScene = false;
   private activeTemplateId: 'villa_solis' | 'shop_fitter' = 'villa_solis';
-  private activeShopLightingMood: 'daylight' | 'boutique' | 'commercial' | 'showcase' = 'daylight';
+  private activeShopLightingMood: 'daylight' | 'boutique' | 'commercial' | 'showcase' | 'gallery' | 'luxury' = 'daylight';
   private lightPortalMeshNames = new Set<string>();
   private emissiveLightEntries = new Map<string, { hex: string; intensity: number; range: number; fakeOnly: boolean; lights: PointLight[] }>();
   private texPreviewCache = new WeakMap<Texture, string>();
@@ -2191,6 +2191,10 @@ class ArchvizStudioProApp {
     });
     // Keep Plane 3 cleanly at Y = -0.14m (13.5cm below Plane 2) so zero Z-fighting/clipping ever occurs at the outer corners!
     this.horizonBackdrop?.syncGroundMaterialFromSource(this.matMgr.getMaterial('garden_lawn_pbr'), false, -0.14);
+    // Re-carve any existing Super Duper Pools cleanly into the newly initialized terrain so pools NEVER disappear!
+    this.superDuperPools?.recarveAllPools();
+    // Sync the Outliner immediately so all 3 ground planes appear & stay synced with the 3D viewport!
+    this.renderOutlinerTree();
   }
 
   /**
@@ -2748,7 +2752,7 @@ class ArchvizStudioProApp {
    * - Tight 12m High-Res Sun Shadow Frustum (6x sharper raking sunlight shadows through storefront glass!)
    * - 4 Curated Retail Moods: Daylight Storefront, Evening Boutique, Commercial Studio, After-Hours Showcase
    */
-  private installShopStudioLighting(mood: 'daylight' | 'boutique' | 'commercial' | 'showcase' = this.activeShopLightingMood): void {
+  private installShopStudioLighting(mood: 'daylight' | 'boutique' | 'commercial' | 'showcase' | 'gallery' | 'luxury' = this.activeShopLightingMood): void {
     this.activeShopLightingMood = mood;
     this.clearShopStudioLighting();
 
@@ -2776,6 +2780,18 @@ class ArchvizStudioProApp {
         spotInt: 1.35, spotCol: new Color3(1.0, 0.85, 0.66), spotCone: Math.PI * 0.36,
         accentInt: 2.5, accentCol: new Color3(1.0, 0.78, 0.48),
         envInt: 0.20, hemiInt: 0.05, keyInt: 0.35, timeHour: 21.0, sunAzimuth: 240,
+      },
+      gallery: {
+        giInt: 0.14, giSky: new Color3(0.95, 0.94, 0.92), giGnd: new Color3(0.70, 0.68, 0.66),
+        spotInt: 1.75, spotCol: new Color3(1.0, 0.94, 0.85), spotCone: Math.PI * 0.44,
+        accentInt: 1.6, accentCol: new Color3(1.0, 0.90, 0.76),
+        envInt: 0.52, hemiInt: 0.18, keyInt: 1.65, timeHour: 13.5, sunAzimuth: 210,
+      },
+      luxury: {
+        giInt: 0.10, giSky: new Color3(0.92, 0.96, 1.0), giGnd: new Color3(0.55, 0.56, 0.60),
+        spotInt: 2.05, spotCol: new Color3(0.96, 0.98, 1.0), spotCone: Math.PI * 0.48,
+        accentInt: 1.9, accentCol: new Color3(0.98, 0.96, 0.92),
+        envInt: 0.68, hemiInt: 0.14, keyInt: 1.95, timeHour: 11.2, sunAzimuth: 195,
       },
     }[mood];
 
@@ -2811,11 +2827,11 @@ class ArchvizStudioProApp {
       sunShadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
       sunShadowMap.resetRefreshCounter();
     }
-    // Render interior shadow map every 2nd frame (2x GPU shadow throughput, visually identical at 100 FPS!)
+    // Render interior shadow map every 4th frame (4x GPU shadow throughput -> ~100 FPS in Shop Fitter!)
     for (const rig of this.sunRig.interiorShadowRigs) {
       const ism = rig.sg.getShadowMap();
       if (ism) {
-        ism.refreshRate = 2;
+        ism.refreshRate = 4;
         ism.resetRefreshCounter();
       }
     }
@@ -2840,6 +2856,8 @@ class ArchvizStudioProApp {
       boutique: 'btnShopMoodBoutique',
       commercial: 'btnShopMoodCommercial',
       showcase: 'btnShopMoodShowcase',
+      gallery: 'btnShopMoodGallery',
+      luxury: 'btnShopMoodLuxury',
     };
     Object.entries(moodBtns).forEach(([k, id]) => {
       document.getElementById(id)?.classList.toggle('active', k === mood);
@@ -2898,12 +2916,14 @@ class ArchvizStudioProApp {
       mat.unlit = fakeOnly; // Pure uniform AAA self-glow with zero lighting cost when fakeOnly is true!
     }
 
-    // Ensure HDR Bloom is enabled and responsive so high emissive values visually glow strongly!
+    // Keep HDR Bloom crisp so ONLY true HDR emissive lights glow (NEVER blow out white stucco or clouds in Villa Solis!)
     if (this.sunRig.pipeline) {
       this.sunRig.pipeline.bloomEnabled = true;
-      this.sunRig.pipeline.bloomThreshold = Math.min(this.sunRig.pipeline.bloomThreshold, 0.82);
-      this.sunRig.pipeline.bloomWeight = Math.max(this.sunRig.pipeline.bloomWeight, Math.min(0.75, 0.24 + intensity * 0.024));
-      this.sunRig.pipeline.bloomKernel = Math.max(this.sunRig.pipeline.bloomKernel, 64);
+      const safeThreshold = this.isShopFitterScene ? 1.18 : 1.48;
+      this.sunRig.pipeline.bloomThreshold = Math.max(safeThreshold, this.sunRig.pipeline.bloomThreshold);
+      if (this.isShopFitterScene) {
+        this.sunRig.pipeline.bloomWeight = Math.max(this.sunRig.pipeline.bloomWeight, Math.min(0.42, 0.16 + intensity * 0.014));
+      }
     }
 
     const existing = this.emissiveLightEntries.get(mesh.name);
@@ -2990,12 +3010,53 @@ class ArchvizStudioProApp {
    * - Confines Orbit Camera, Walkthrough Camera & 3rd-Person Player strictly inside the shop interior!
    */
   private applyShopFitterStudioMode(enabled: boolean): void {
+    document.body.classList.toggle('mode-shop-fitter', enabled);
     const shopSec = document.getElementById('shopLightingSection');
     shopSec?.classList.toggle('hidden', !enabled);
+    // Update Scatter button label to reflect Interior Scatter in Shop Fitter vs Exterior Scatter in Villa Solis
+    const scatterBtn = document.getElementById('btnToolScatter');
+    if (scatterBtn) {
+      scatterBtn.textContent = enabled ? '📦 Interior Scatter [⇧X]' : '🌿 Scatter [⇧X]';
+    }
     if (enabled) {
       document.getElementById('shopLightingBody')?.classList.remove('hidden');
       const chev = document.getElementById('shopLightingChevron');
       if (chev) chev.textContent = '▾';
+      this.ambientBirds?.setPreset('off');
+      // Tailor-made Shop Fitter Post-Processing + 100 FPS fast MSAA/FXAA!
+      if (this.sunRig.pipeline) {
+        this.sunRig.pipeline.samples = 1;
+        this.sunRig.pipeline.fxaaEnabled = true;
+        this.sunRig.pipeline.bloomEnabled = true;
+        this.sunRig.pipeline.bloomThreshold = 1.22;
+        this.sunRig.pipeline.bloomWeight = 0.18;
+        this.sunRig.pipeline.imageProcessing.exposure = 1.04;
+        this.sunRig.pipeline.imageProcessing.contrast = 1.14;
+        this.sunRig.pipeline.imageProcessing.vignetteEnabled = true;
+        this.sunRig.pipeline.imageProcessing.vignetteWeight = 1.2;
+      }
+      // Apply Super Duper Street to the single inner ground plane in Shop Fitter!
+      const innerGround = this.scene.getMeshByName('MapNG_RealWorld_Terrain');
+      if (innerGround && !innerGround.isDisposed()) {
+        innerGround.setEnabled(true);
+        innerGround.isVisible = true;
+        innerGround.isPickable = true;
+        if (!this.meshMaterialOverrides[innerGround.name]) {
+          this.superDuperMats?.applyToMesh(innerGround, 'pro_street', false);
+        }
+      }
+    } else {
+      this.ambientBirds?.setPreset('thermal_soar');
+      // Restore crisp non-blown-out Villa Solis exterior/interior post-processing!
+      if (this.sunRig.pipeline) {
+        this.sunRig.pipeline.samples = 2;
+        this.sunRig.pipeline.bloomEnabled = true;
+        this.sunRig.pipeline.bloomThreshold = 1.48;
+        this.sunRig.pipeline.bloomWeight = 0.08;
+        this.sunRig.pipeline.imageProcessing.exposure = 0.98;
+        this.sunRig.pipeline.imageProcessing.contrast = 1.10;
+        this.sunRig.pipeline.imageProcessing.vignetteWeight = 1.1;
+      }
     }
     if (enabled) {
       if (!this.savedExteriorState) {
@@ -3354,6 +3415,21 @@ class ArchvizStudioProApp {
             l.kelvin,
             l.angleDeg
           );
+        }
+      }
+
+      // Ensure Unified 3-Plane Ground (or 1-Plane Pro Street in Shop Fitter) is NEVER missing after snapshot restore!
+      if (!this.terrainSystem.isActive || !this.terrainSystem.terrainMesh || this.terrainSystem.terrainMesh.isDisposed()) {
+        this.initUnified3PlaneGround();
+      }
+      if (this.isShopFitterScene) {
+        for (const sm of this.scene.meshes) {
+          if (!sm || sm.isDisposed()) continue;
+          if (sm.name === 'GroundPlane2_OuterEstateCollar' || sm.name.startsWith('TerrainOuterCollar_') || sm.name === 'Horizon_Infinite_Ground_Skirt') {
+            sm.setEnabled(false);
+            sm.isVisible = false;
+            sm.isPickable = false;
+          }
         }
       }
 
@@ -5404,14 +5480,16 @@ class ArchvizStudioProApp {
       }))
     );
 
-    // 2B. Unified 3-Plane Ground & Terrain System (Ground Plane 1, 2 & 3 always selectable & toggleable!)
+    // 2B. Unified 3-Plane Ground & Terrain System (3 planes in Villa Solis; strictly 1 Inner Plane in Shop Fitter!)
     const groundPlanes = this.scene.meshes
       .filter(
         (m) =>
           !m.isDisposed() &&
-          (m.name === 'MapNG_RealWorld_Terrain' ||
-            m.name === 'GroundPlane2_OuterEstateCollar' ||
-            m.name === 'Horizon_Infinite_Ground_Skirt')
+          (this.isShopFitterScene
+            ? m.name === 'MapNG_RealWorld_Terrain'
+            : m.name === 'MapNG_RealWorld_Terrain' ||
+              m.name === 'GroundPlane2_OuterEstateCollar' ||
+              m.name === 'Horizon_Infinite_Ground_Skirt')
       )
       .sort((a, b) => {
         const order = (n: string) =>
@@ -7331,17 +7409,91 @@ class ArchvizStudioProApp {
     document.getElementById('slEmissiveIntensity')?.addEventListener('input', () => applyEmissiveFromUi());
     document.getElementById('slEmissiveRange')?.addEventListener('input', () => applyEmissiveFromUi());
 
-    // 🏪 Shop Fitter Studio Lighting Mood Presets
-    const bindShopMood = (id: string, mood: 'daylight' | 'boutique' | 'commercial' | 'showcase', label: string) => {
+    // 🏪 Shop Fitter Studio Lighting Mood Presets (6 specialized interior presets!)
+    const bindShopMood = (id: string, mood: 'daylight' | 'boutique' | 'commercial' | 'showcase' | 'gallery' | 'luxury', label: string) => {
       document.getElementById(id)?.addEventListener('click', () => {
         this.installShopStudioLighting(mood);
         this.toast(`🏪 Shop Studio Lighting: ${label}`);
       });
     };
-    bindShopMood('btnShopMoodDaylight', 'daylight', '☀️ Daylight Storefront (Raking Sun + 6× Sharp Shadows)');
+    bindShopMood('btnShopMoodDaylight', 'daylight', '☀️ Daylight Storefront (Raking Sun + Crisp Shadows)');
     bindShopMood('btnShopMoodBoutique', 'boutique', '✨ Evening Boutique (Warm 3200K Spotlight Pools)');
-    bindShopMood('btnShopMoodCommercial', 'commercial', '🎬 Commercial Studio (Bright 4500K High-CRI)');
+    bindShopMood('btnShopMoodCommercial', 'commercial', '🎬 Commercial High-CRI (Bright 4500K Retail)');
     bindShopMood('btnShopMoodShowcase', 'showcase', '🌙 After-Hours Showcase (Blue-Hour + Display Glow)');
+    bindShopMood('btnShopMoodGallery', 'gallery', '🏛️ Gallery Museum (3800K Focused Architectural Spots)');
+    bindShopMood('btnShopMoodLuxury', 'luxury', '💎 Luxury Showroom (5200K Specular Sheen + Deep Shadows)');
+
+    // Tailor-made Shop Fitter Post-Processing sliders
+    document.getElementById('slShopExposure')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = document.getElementById('valShopExposure');
+      if (lbl) lbl.textContent = v.toFixed(2);
+      if (this.sunRig.pipeline) this.sunRig.pipeline.imageProcessing.exposure = v;
+    });
+    document.getElementById('slShopContrast')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = document.getElementById('valShopContrast');
+      if (lbl) lbl.textContent = v.toFixed(2);
+      if (this.sunRig.pipeline) this.sunRig.pipeline.imageProcessing.contrast = v;
+    });
+    document.getElementById('slShopBloom')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = document.getElementById('valShopBloom');
+      if (lbl) lbl.textContent = v.toFixed(2);
+      if (this.sunRig.pipeline) {
+        this.sunRig.pipeline.bloomEnabled = v > 0.005;
+        this.sunRig.pipeline.bloomWeight = v;
+      }
+    });
+    document.getElementById('slShopVignette')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = document.getElementById('valShopVignette');
+      if (lbl) lbl.textContent = v.toFixed(1);
+      if (this.sunRig.pipeline) {
+        this.sunRig.pipeline.imageProcessing.vignetteEnabled = v > 0.05;
+        this.sunRig.pipeline.imageProcessing.vignetteWeight = v;
+      }
+    });
+
+    // Specialized Interior Camera Studio (Lenses & Framing Views for Shop Fitter)
+    document.querySelectorAll<HTMLButtonElement>('.shop-lens-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mm = Number(btn.dataset.shoplens || 23);
+        const fovRad = 2 * Math.atan(12 / Math.max(12, mm));
+        this.orbitCam.fov = fovRad;
+        this.walkCam.fov = fovRad;
+        document.querySelectorAll('.shop-lens-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        this.toast(`📷 Interior Lens → ${mm}mm`);
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('.shop-cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const view = btn.dataset.shopcam || 'hero';
+        this.switchToOrbit();
+        if (view === 'hero') {
+          this.orbitCam.setTarget(new Vector3(0, 1.45, 0));
+          this.orbitCam.alpha = -Math.PI * 0.42;
+          this.orbitCam.beta = Math.PI * 0.46;
+          this.orbitCam.radius = 8.2;
+        } else if (view === 'aisle') {
+          this.orbitCam.setTarget(new Vector3(0, 1.4, -1.2));
+          this.orbitCam.alpha = -Math.PI * 0.5;
+          this.orbitCam.beta = Math.PI * 0.48;
+          this.orbitCam.radius = 5.4;
+        } else if (view === 'counter') {
+          this.orbitCam.setTarget(new Vector3(1.8, 1.1, 0.6));
+          this.orbitCam.alpha = -Math.PI * 0.28;
+          this.orbitCam.beta = Math.PI * 0.44;
+          this.orbitCam.radius = 3.8;
+        } else if (view === 'plan') {
+          this.orbitCam.setTarget(new Vector3(0, 0.5, 0));
+          this.orbitCam.alpha = -Math.PI * 0.5;
+          this.orbitCam.beta = 0.12;
+          this.orbitCam.radius = 16.5;
+        }
+        this.toast(`📷 Interior View → ${btn.textContent?.trim()}`);
+      });
+    });
 
     // Live Interior Ambient / Fill & Shadow Key Sliders (dial ambient down to 0.00 for dramatic shadow contrast!)
     document.getElementById('slShopAmbientFill')?.addEventListener('input', (e) => {
@@ -8474,9 +8626,11 @@ class ArchvizStudioProApp {
         this.sunRig.sunLight.position.set(p.x - dir.x * 42, p.y - dir.y * 42, p.z - dir.z * 42);
       }
     }
-    const birdAnchor = this.charController?.active ? this.charController.position : this.orbitCam?.target;
-    this.ambientBirds?.update(dt, birdAnchor);
-    this.realGrassPainter?.update(dt);
+    if (!this.isShopFitterScene) {
+      const birdAnchor = this.charController?.active ? this.charController.position : this.orbitCam?.target;
+      this.ambientBirds?.update(dt, birdAnchor);
+      this.realGrassPainter?.update(dt);
+    }
 
     // Dynamically scale Right-Mouse-Button pan speed AND strictly prevent Editor Camera from clipping beneath the floor/terrain!
     if (this.scene.activeCamera === this.orbitCam) {
@@ -9933,7 +10087,7 @@ class ArchvizStudioProApp {
     devModal?.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) devModal.classList.add('hidden');
     });
-    document.getElementById('btnDevSaveDefault')?.addEventListener('click', () => {
+    document.getElementById('btnDevSaveDefault')?.addEventListener('click', async () => {
       const tpl = this.activeTemplateId;
       const snap = this.captureProjectSnapshot();
       const json = JSON.stringify(snap);
@@ -9942,15 +10096,25 @@ class ArchvizStudioProApp {
         if (tpl === 'villa_solis') {
           localStorage.setItem('archviz_studio_pro_dev_default_v1', json);
         }
-        // Also persist permanently to disk (AppData/Roaming/Archviz Studio Pro/dev_defaults/<tpl>.json) so it can NEVER be lost!
-        void fetch(`/api/dev-defaults/${tpl}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: json,
-        }).catch(() => {});
+        // Fail-safe atomic double-backed disk persistence (AppData + Documents/Archviz Studio Pro/Defaults)
+        let diskSaved = false;
+        try {
+          const resp = await fetch(`/api/dev-defaults/${tpl}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: json,
+          });
+          diskSaved = resp.ok;
+        } catch {
+          diskSaved = false;
+        }
         this.aerialHeroClouds?.saveSettings();
         syncDevZoneStatus();
-        this.toast(`🛠️ Saved Current Scene as Permanent Default for ${getTemplateLabel(tpl)} (disk + localStorage)!`);
+        this.toast(
+          diskSaved
+            ? `✅ Fail-Safe Saved ${getTemplateLabel(tpl)} Default (Disk + Documents Backup + LocalStorage)!`
+            : `🛠️ Saved ${getTemplateLabel(tpl)} Default to LocalStorage!`
+        );
       } catch (err) {
         this.toast(`Could not save Dev Default: ${String(err)}`);
       }
@@ -10265,37 +10429,39 @@ class ArchvizStudioProApp {
         document.querySelectorAll('.c9-preset-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const id = btn.dataset.c9preset || 'ue5_cumulus';
+        // Always ensure dynamic sky & weather system is enabled when activating a Cloud Nine preset in Villa Solis!
+        this.skyClouds.setEnabled(true);
         if (id === 'ue5_cumulus') {
           this.sunRig.applyPreset('daylight');
           this.sunRig.setTimeOfDay(13.5);
           this.skyClouds.applyPreset('archviz_cumulus');
-          this.skyClouds.cirrusAmount = 0.62;
+          this.skyClouds.cirrusAmount = 0.52;
           applySkyVisibility('both');
           applyWeatherMode('clear');
-          this.sunRig.setCloudNinePostProcess({ exposure: 1.08, contrast: 1.18, bloomWeight: 0.08, sharpenAmount: 0.28, saturation: 6, warmth: 4 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 0.98, contrast: 1.14, bloomThreshold: 1.48, bloomWeight: 0.06, sharpenAmount: 0.24, saturation: 6, warmth: 4 });
         } else if (id === 'dawn_mist') {
           this.sunRig.applyPreset('golden');
           this.sunRig.setTimeOfDay(6.45);
           this.skyClouds.applyPreset('golden_cirrus');
           applySkyVisibility('both');
           applyWeatherMode('mist');
-          this.sunRig.setCloudNinePostProcess({ exposure: 1.06, contrast: 1.14, bloomWeight: 0.14, sharpenAmount: 0.22, saturation: 8, warmth: 16 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 0.96, contrast: 1.12, bloomThreshold: 1.48, bloomWeight: 0.08, sharpenAmount: 0.20, saturation: 8, warmth: 14 });
         } else if (id === 'golden_sunset') {
           this.sunRig.applyPreset('golden');
           this.sunRig.setTimeOfDay(17.45);
           this.skyClouds.applyPreset('golden_cirrus');
-          this.skyClouds.coverage = 0.46;
-          this.skyClouds.sunScatter = 1.9;
+          this.skyClouds.coverage = 0.44;
+          this.skyClouds.sunScatter = 1.65;
           applySkyVisibility('both');
           applyWeatherMode('clear');
-          this.sunRig.setCloudNinePostProcess({ exposure: 1.06, contrast: 1.2, bloomWeight: 0.15, sharpenAmount: 0.24, saturation: 12, warmth: 24 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 0.96, contrast: 1.16, bloomThreshold: 1.48, bloomWeight: 0.09, sharpenAmount: 0.22, saturation: 10, warmth: 20 });
         } else if (id === 'blue_twilight') {
           this.sunRig.applyPreset('night');
           this.sunRig.setTimeOfDay(18.75);
           this.skyClouds.applyPreset('golden_cirrus');
           applySkyVisibility('both');
           applyWeatherMode('clear');
-          this.sunRig.setCloudNinePostProcess({ exposure: 1.14, contrast: 1.18, bloomWeight: 0.18, sharpenAmount: 0.22, saturation: 4, warmth: -18 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.02, contrast: 1.16, bloomThreshold: 1.42, bloomWeight: 0.11, sharpenAmount: 0.20, saturation: 4, warmth: -16 });
         } else if (id === 'starry_night') {
           this.sunRig.applyPreset('night');
           this.sunRig.setTimeOfDay(22.5);
@@ -10303,14 +10469,14 @@ class ArchvizStudioProApp {
           this.skyClouds.cirrusAmount = 0.25;
           applySkyVisibility('cloud_nine_only');
           applyWeatherMode('clear');
-          this.sunRig.setCloudNinePostProcess({ exposure: 1.16, contrast: 1.22, bloomWeight: 0.22, sharpenAmount: 0.2, saturation: 2, warmth: -22 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 1.02, contrast: 1.18, bloomThreshold: 1.42, bloomWeight: 0.12, sharpenAmount: 0.18, saturation: 2, warmth: -18 });
         } else if (id === 'highveld_storm') {
           this.sunRig.applyPreset('overcast');
           this.sunRig.setTimeOfDay(15.6);
           this.skyClouds.applyPreset('dramatic_overcast');
           applySkyVisibility('both');
           applyWeatherMode('thunderstorm');
-          this.sunRig.setCloudNinePostProcess({ exposure: 0.96, contrast: 1.24, bloomWeight: 0.12, sharpenAmount: 0.26, saturation: -8, warmth: -12 });
+          this.sunRig.setCloudNinePostProcess({ exposure: 0.92, contrast: 1.20, bloomThreshold: 1.48, bloomWeight: 0.08, sharpenAmount: 0.24, saturation: -8, warmth: -10 });
         }
         syncCloudNineSlidersFromState();
       });

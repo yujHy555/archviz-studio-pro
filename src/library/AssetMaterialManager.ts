@@ -971,20 +971,24 @@ export class AssetMaterialManager {
       // Natural sunlit matte architectural lawn — calibrated linear reflectance so grass looks vibrant
       // by default AND responds vividly to Sun Intensity, Time of Day, Lighting Presets & 2K HDRI skies!
       if (spec.id === 'garden_lawn_pbr') {
-        mat.albedoColor = new Color3(1.42, 1.56, 1.18);
+        mat.albedoColor = new Color3(1.18, 1.30, 1.02);
         mat.metallic = 0.0;
-        mat.roughness = 0.86;
-        mat.metallicF0Factor = 0.18;
-        mat.directIntensity = 1.16;
-        mat.environmentIntensity = 0.92;
+        mat.roughness = 0.98;
+        mat.metallicF0Factor = 0.02;
+        mat.specularIntensity = 0.0;
+        mat.clearCoat.isEnabled = false;
+        mat.directIntensity = 1.02;
+        mat.environmentIntensity = 0.78;
         if (mat.bumpTexture) mat.bumpTexture.level = 0.36;
       } else if (spec.id === 'exterior_lawn' || spec.id === 'exterior_grass_ground') {
-        mat.albedoColor = new Color3(1.34, 1.48, 1.16);
+        mat.albedoColor = new Color3(1.16, 1.28, 1.00);
         mat.metallic = 0.0;
-        mat.roughness = 0.88;
-        mat.metallicF0Factor = 0.16;
-        mat.directIntensity = 1.14;
-        mat.environmentIntensity = 0.90;
+        mat.roughness = 0.98;
+        mat.metallicF0Factor = 0.02;
+        mat.specularIntensity = 0.0;
+        mat.clearCoat.isEnabled = false;
+        mat.directIntensity = 1.02;
+        mat.environmentIntensity = 0.78;
         if (mat.bumpTexture) mat.bumpTexture.level = 0.38;
       } else if (spec.id === 'stucco_plaster') {
         // Matte architectural plaster — ZERO white sheen/blowout!

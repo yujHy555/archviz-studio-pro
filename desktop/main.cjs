@@ -234,17 +234,34 @@ function startLocalStudioServer() {
         }
       }
 
-      // 1B. Permanent Disk Persistence for Dev Zone Template Defaults (userData/dev_defaults/<templateId>.json)
+      // 1B. Fail-Safe Atomic Double-Backed Disk Persistence for Template Defaults
+      //     Saves to BOTH userData/dev_defaults/<tpl>.json AND Documents/Archviz Studio Pro/Defaults/<tpl>.json
       if (pathname.startsWith('/api/dev-defaults/')) {
-        const safeId = pathname.slice('/api/dev-defaults/'.length).replace(/[^a-zA-Z0-9_-]/g, '');
+        const safeId = pathname.slice('/api/dev-defaults/'.length).replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
         const devDir = path.join(app.getPath('userData'), 'dev_defaults');
+        const docsDir = path.join(app.getPath('documents'), 'Archviz Studio Pro', 'Defaults');
         if (!fs.existsSync(devDir)) fs.mkdirSync(devDir, { recursive: true });
-        const filePath = path.join(devDir, `${safeId || 'default'}.json`);
+        if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
+        const filePath = path.join(devDir, `${safeId}.json`);
+        const backupPath = path.join(docsDir, `${safeId}.json`);
         res.setHeader('Access-Control-Allow-Origin', '*');
         if (req.method === 'GET') {
-          if (fs.existsSync(filePath)) {
+          let chosen = null;
+          let bestMtime = -1;
+          for (const candidate of [filePath, backupPath]) {
+            if (fs.existsSync(candidate)) {
+              try {
+                const st = fs.statSync(candidate);
+                if (st.size > 2 && st.mtimeMs > bestMtime) {
+                  bestMtime = st.mtimeMs;
+                  chosen = candidate;
+                }
+              } catch {}
+            }
+          }
+          if (chosen) {
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
-            fs.createReadStream(filePath).pipe(res);
+            fs.createReadStream(chosen).pipe(res);
           } else {
             res.writeHead(404, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: false }));
@@ -256,9 +273,16 @@ function startLocalStudioServer() {
           req.on('data', (c) => chunks.push(c));
           req.on('end', () => {
             try {
-              fs.writeFileSync(filePath, Buffer.concat(chunks));
+              const buf = Buffer.concat(chunks);
+              // Validate JSON before committing atomically so a truncated write can NEVER corrupt saved defaults!
+              JSON.parse(buf.toString('utf8'));
+              for (const target of [filePath, backupPath]) {
+                const tmp = `${target}.tmp`;
+                fs.writeFileSync(tmp, buf);
+                fs.renameSync(tmp, target);
+              }
               res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, filePath }));
+              res.end(JSON.stringify({ ok: true, filePath, backupPath }));
             } catch (err) {
               res.writeHead(500, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: false, error: String(err) }));
@@ -267,7 +291,9 @@ function startLocalStudioServer() {
           return;
         }
         if (req.method === 'DELETE') {
-          try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+          for (const target of [filePath, backupPath]) {
+            try { if (fs.existsSync(target)) fs.unlinkSync(target); } catch {}
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true }));
           return;

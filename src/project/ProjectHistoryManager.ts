@@ -73,7 +73,7 @@ export interface ProjectSnapshot {
   lightPortalMeshNames?: string[];
   emissiveLights?: Record<string, { hex: string; intensity: number; range: number; fakeOnly?: boolean }>;
   shopStudioLighting?: {
-    mood: 'daylight' | 'boutique' | 'commercial' | 'showcase';
+    mood: 'daylight' | 'boutique' | 'commercial' | 'showcase' | 'gallery' | 'luxury';
     ambientFill: number;
     interiorKey: number;
   };
