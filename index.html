@@ -1482,6 +1482,36 @@
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
               <button id="btnInspSmartEdge" type="button" class="chip-btn full-w" style="margin-top: 4px; border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply or edit Super Duper Smart Edge Triple-AAA Bevel Shader on selected object(s)">✨ Super Duper Smart Edge (Round Bevel)</button>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px">
+                <button id="btnInspEmissiveLight" type="button" class="chip-btn" style="border-color: rgba(251, 191, 36, 0.7); color: #fde68a; justify-content: center" title="Turn the selected object into a glowing Emissive Light source that casts real-time illumination into the room!">💡 Emissive Light</button>
+                <button id="btnInspLightPortal" type="button" class="chip-btn" style="border-color: rgba(56, 189, 248, 0.65); color: #bae6fd; justify-content: center" title="Keep this roof/ceiling/glass component 100% visible while letting sunlight &amp; shadows pass straight through it!">☀️ Light Portal</button>
+              </div>
+              <div id="inspEmissiveParams" style="display: none; margin-top: 6px; padding: 8px; border-radius: 8px; background: rgba(30, 24, 10, 0.78); border: 1px solid rgba(251, 191, 36, 0.45);">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px">
+                  <span style="font-size: 10px; font-weight: 700; color: #fde68a">💡 EMISSIVE LIGHT SOURCE</span>
+                  <button id="btnRemoveEmissiveLight" type="button" class="chip-btn" style="padding: 2px 6px; font-size: 9.5px; color: #fca5a5; border-color: rgba(248,113,113,0.45)">✕ Off</button>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-bottom: 6px">
+                  <button type="button" class="chip-btn em-kelvin-btn" data-em-hex="#ffd9a0" style="justify-content:center; padding:3px; font-size:9.5px">3000K</button>
+                  <button type="button" class="chip-btn em-kelvin-btn" data-em-hex="#fff3e0" style="justify-content:center; padding:3px; font-size:9.5px">4000K</button>
+                  <button type="button" class="chip-btn em-kelvin-btn" data-em-hex="#f0f7ff" style="justify-content:center; padding:3px; font-size:9.5px">5500K</button>
+                  <button type="button" class="chip-btn em-kelvin-btn" data-em-hex="#7dd3fc" style="justify-content:center; padding:3px; font-size:9.5px">Cyan</button>
+                </div>
+                <div class="slider-row">
+                  <span>Light Color</span>
+                  <input id="inpEmissiveColor" type="color" value="#fff3e0" class="color-swatch" />
+                </div>
+                <div class="slider-row">
+                  <span>Glow &amp; Light Intensity</span>
+                  <span id="valEmissiveIntensity" class="slider-val">2.4</span>
+                </div>
+                <input id="slEmissiveIntensity" type="range" min="0.4" max="8.0" step="0.1" value="2.4" class="studio-range" />
+                <div class="slider-row">
+                  <span>Room Illumination Range</span>
+                  <span id="valEmissiveRange" class="slider-val">10.0m</span>
+                </div>
+                <input id="slEmissiveRange" type="range" min="3.0" max="20.0" step="0.5" value="10.0" class="studio-range" />
+              </div>
               <button id="btnSyncAllGroundPlanes" type="button" class="chip-btn accent-cyan full-w" style="display: none; margin-top: 6px" title="Apply this exact material &amp; world-space UV scale seamlessly across all 3 ground planes (Inner Plot + Outer Collar + Horizon Ring)">🔗 Sync Material Seamlessly to All 3 Ground Planes</button>
               <div id="inspSuperDuperParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.35);"></div>
               <div id="inspSmartEdgeParams" style="display: none; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(167, 139, 250, 0.45);"></div>
@@ -1971,6 +2001,17 @@
         <div id="hdriGrid" class="hdri-grid"></div>
 
         <div class="divider"></div>
+
+        <!-- SHOP FITTER NEXT-GEN INTERIOR STUDIO LIGHTING MOODS -->
+        <div id="shopLightingSection" style="margin-bottom: 10px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(251, 191, 36, 0.35);">
+          <div style="font-size: 10px; font-weight: 700; color: #fde68a; letter-spacing: 0.05em; margin-bottom: 6px">🏪 SHOP FITTER STUDIO LIGHTING MOODS</div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px">
+            <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10.5px" title="Raking sunlight through left glass storefront + 6x sharper shadow frustum (Blender Cycles look)">☀️ Daylight Storefront</button>
+            <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
+            <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial Studio</button>
+            <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
+          </div>
+        </div>
 
         <div class="section-heading">SUN COMPASS &amp; EXPOSURE</div>
         <div class="preset-grid">

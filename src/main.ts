@@ -298,6 +298,9 @@ class ArchvizStudioProApp {
   private shopStudioLights: Light[] = [];
   private isShopFitterScene = false;
   private activeTemplateId: 'villa_solis' | 'shop_fitter' = 'villa_solis';
+  private activeShopLightingMood: 'daylight' | 'boutique' | 'commercial' | 'showcase' = 'daylight';
+  private lightPortalMeshNames = new Set<string>();
+  private emissiveLightEntries = new Map<string, { hex: string; intensity: number; range: number; light: PointLight }>();
   private shopInteriorBounds = { minX: -7.6, maxX: 7.4, minY: 0.45, maxY: 2.95, minZ: -4.4, maxZ: 5.6 };
   private savedExteriorState: {
     horizonPreset: HorizonBackdropPreset;
@@ -1658,9 +1661,9 @@ class ArchvizStudioProApp {
   /** Computes a scenic arrival spawn point OUTSIDE on the lawn/plaza looking directly onto the property! */
   private getExteriorPlayerSpawn(design: BlueprintDesign): { pos: Vector3; look: Vector3 } {
     if (this.isShopFitterScene) {
-      // Spawn cleanly on the open terrazzo floor between the 23mm entrance camera and the central orange island cabinet!
+      // Spawn cleanly on the wide-open terrazzo floor right in front of the 23mm entrance camera, 2m+ clear of the central cabinet!
       return {
-        pos: new Vector3(-3.6, 0.05, 0.95),
+        pos: new Vector3(-4.65, 0.05, 0.95),
         look: new Vector3(1.5, 1.45, 0.95),
       };
     }
@@ -2703,41 +2706,67 @@ class ArchvizStudioProApp {
 
   /**
    * Dedicated Next-Gen Indoor Shop Fitter Studio Lighting Rig:
-   * - Clean Studio HDRI IBL + Sun Key for crisp architectural light & reflections
-   * - Indirect Hemispheric GI Bounce Fill (cool-white ceiling + warm floor bounce)
-   * - 2x3 Gallery Ceiling Track SpotLights (4000K high-CRI boutique downlights at Y = 3.15m)
-   * - 2x Warm 3400K Display-Wall Accent Lights for retail merchandising depth
+   * - Tight 12m High-Res Sun Shadow Frustum (6x sharper raking sunlight shadows through storefront glass!)
+   * - 4 Curated Retail Moods: Daylight Storefront, Evening Boutique, Commercial Studio, After-Hours Showcase
    */
-  private installShopStudioLighting(): void {
+  private installShopStudioLighting(mood: 'daylight' | 'boutique' | 'commercial' | 'showcase' = this.activeShopLightingMood): void {
+    this.activeShopLightingMood = mood;
     this.clearShopStudioLighting();
 
-    // 1. Subtle Indirect Studio GI Bounce (low enough to preserve rich Blender-like architectural shadow contrast!)
+    const moodCfg = {
+      daylight: {
+        giInt: 0.16, giSky: new Color3(0.92, 0.96, 1.0), giGnd: new Color3(0.76, 0.70, 0.62),
+        spotInt: 1.25, spotCol: new Color3(1.0, 0.96, 0.91), spotCone: Math.PI * 0.54,
+        accentInt: 0.85, accentCol: new Color3(1.0, 0.91, 0.78),
+        envInt: 0.82, timeHour: 15.2, sunAzimuth: 228,
+      },
+      boutique: {
+        giInt: 0.10, giSky: new Color3(0.76, 0.82, 0.94), giGnd: new Color3(0.55, 0.45, 0.36),
+        spotInt: 2.55, spotCol: new Color3(1.0, 0.88, 0.72), spotCone: Math.PI * 0.42,
+        accentInt: 2.15, accentCol: new Color3(1.0, 0.82, 0.58),
+        envInt: 0.45, timeHour: 19.6, sunAzimuth: 255,
+      },
+      commercial: {
+        giInt: 0.34, giSky: new Color3(0.98, 0.99, 1.0), giGnd: new Color3(0.84, 0.82, 0.80),
+        spotInt: 2.25, spotCol: new Color3(0.98, 0.99, 1.0), spotCone: Math.PI * 0.62,
+        accentInt: 1.2, accentCol: new Color3(1.0, 0.97, 0.93),
+        envInt: 1.15, timeHour: 12.2, sunAzimuth: 215,
+      },
+      showcase: {
+        giInt: 0.07, giSky: new Color3(0.42, 0.54, 0.78), giGnd: new Color3(0.32, 0.28, 0.25),
+        spotInt: 1.45, spotCol: new Color3(1.0, 0.85, 0.66), spotCone: Math.PI * 0.36,
+        accentInt: 2.6, accentCol: new Color3(1.0, 0.78, 0.48),
+        envInt: 0.32, timeHour: 21.0, sunAzimuth: 240,
+      },
+    }[mood];
+
+    // 1. Subtle Indirect Studio GI Bounce
     const giBounce = new HemisphericLight('ShopStudio_GIBounce', new Vector3(0, 1, 0), this.scene);
-    giBounce.diffuse = new Color3(0.94, 0.96, 1.0);
-    giBounce.groundColor = new Color3(0.72, 0.67, 0.60);
+    giBounce.diffuse = moodCfg.giSky;
+    giBounce.groundColor = moodCfg.giGnd;
     giBounce.specular = new Color3(0.22, 0.22, 0.25);
-    giBounce.intensity = 0.18;
+    giBounce.intensity = moodCfg.giInt;
     this.shopStudioLights.push(giBounce);
 
     // 2. 6x Architectural Boutique Track SpotLights right below the 3.5m ceiling (Y = 3.15m)
     const trackPositions: Array<[number, number, number, number]> = [
-      [-4.6, 3.15, -1.8, 1.45],
-      [0.0,  3.15, -1.8, 1.65],
-      [4.6,  3.15, -1.8, 1.45],
-      [-4.6, 3.15,  2.2, 1.45],
-      [0.0,  3.15,  2.2, 1.65],
-      [4.6,  3.15,  2.2, 1.45],
+      [-4.6, 3.15, -1.8, moodCfg.spotInt * 0.92],
+      [0.0,  3.15, -1.8, moodCfg.spotInt * 1.1],
+      [4.6,  3.15, -1.8, moodCfg.spotInt * 0.92],
+      [-4.6, 3.15,  2.2, moodCfg.spotInt * 0.92],
+      [0.0,  3.15,  2.2, moodCfg.spotInt * 1.1],
+      [4.6,  3.15,  2.2, moodCfg.spotInt * 0.92],
     ];
     trackPositions.forEach(([x, y, z, intensity], idx) => {
       const spot = new SpotLight(
         `ShopStudio_TrackSpot_${idx + 1}`,
         new Vector3(x, y, z),
         new Vector3(0, -1, 0),
-        Math.PI * 0.54, // 97 deg focused gallery pool
-        2.4,
+        moodCfg.spotCone,
+        2.6,
         this.scene
       );
-      spot.diffuse = new Color3(1.0, 0.96, 0.90); // High-CRI 4000K architectural retail white
+      spot.diffuse = moodCfg.spotCol;
       spot.specular = new Color3(1.0, 0.98, 0.95);
       spot.intensity = intensity;
       spot.range = 9.5;
@@ -2745,25 +2774,131 @@ class ArchvizStudioProApp {
       this.shopStudioLights.push(spot);
     });
 
-    // 3. 2x Warm 3400K Merchandising Wall-Wash Accent Lights
+    // 3. 2x Merchandising Wall-Wash Accent Lights (orange reception wall & display aisle)
     const accents: Array<[number, number, number]> = [
-      [-5.8, 2.35, -1.2],
-      [5.8,  2.35, -1.2],
+      [-4.8, 2.35, -1.6],
+      [4.2,  2.35, -1.6],
     ];
     accents.forEach(([x, y, z], idx) => {
       const pl = new PointLight(`ShopStudio_Accent_${idx + 1}`, new Vector3(x, y, z), this.scene);
-      pl.diffuse = new Color3(1.0, 0.90, 0.76); // Warm 3400K display accent
+      pl.diffuse = moodCfg.accentCol;
       pl.specular = new Color3(1.0, 0.94, 0.85);
-      pl.intensity = 1.05;
-      pl.range = 8.0;
+      pl.intensity = moodCfg.accentInt;
+      pl.range = 8.5;
       pl.falloffType = Light.FALLOFF_PHYSICAL;
       this.shopStudioLights.push(pl);
     });
 
-    // 4. Clean Studio HDRI IBL + Raking Sun Key through the left glass storefront
-    this.scene.environmentIntensity = 0.88;
+    // 4. Tighten Sun Shadow Frustum strictly to the 18m shop footprint for 6x sharper raking shadows!
+    this.sunRig.timeHour = moodCfg.timeHour;
+    this.sunRig.sunLight.autoCalcShadowZBounds = false;
+    this.sunRig.sunLight.shadowOrthoScale = 0.08;
+    this.sunRig.sunLight.orthoLeft = -12;
+    this.sunRig.sunLight.orthoRight = 12;
+    this.sunRig.sunLight.orthoTop = 12;
+    this.sunRig.sunLight.orthoBottom = -12;
+    this.scene.environmentIntensity = moodCfg.envInt;
     this.sunRig.interiorLightsOn = true;
     this.sunRig.updateSunAndHdri();
+
+    // Update Shop Mood button highlights
+    const moodBtns: Record<string, string> = {
+      daylight: 'btnShopMoodDaylight',
+      boutique: 'btnShopMoodBoutique',
+      commercial: 'btnShopMoodCommercial',
+      showcase: 'btnShopMoodShowcase',
+    };
+    Object.entries(moodBtns).forEach(([k, id]) => {
+      document.getElementById(id)?.classList.toggle('active', k === mood);
+    });
+  }
+
+  /**
+   * Keeps a roof, ceiling, or glass component 100% VISIBLE while allowing directional sunlight & shadows to pass right through it!
+   */
+  private setMeshLightPortal(mesh: AbstractMesh, enabled: boolean): void {
+    const sg = this.sunRig?.shadowGen;
+    if (enabled) {
+      this.lightPortalMeshNames.add(mesh.name);
+      sg?.removeShadowCaster(mesh, false);
+    } else {
+      this.lightPortalMeshNames.delete(mesh.name);
+      if (mesh instanceof Mesh && mesh.getTotalVertices() > 0) {
+        sg?.addShadowCaster(mesh, false);
+      }
+    }
+  }
+
+  /**
+   * Turns any selected object (ceiling LED bar, downlight can, lightbox, signage) into a glowing Emissive Light
+   * that both glows with HDR bloom AND casts real-time illumination into the room!
+   */
+  private applyEmissiveLightToMesh(mesh: AbstractMesh, hex: string, intensity: number, range: number): void {
+    const col = Color3.FromHexString(hex);
+    let mat = mesh.material;
+    if (!mat || !(mat instanceof PBRMaterial)) {
+      const pbr = new PBRMaterial(`EmissiveLightMat_${mesh.name}`, this.scene);
+      pbr.albedoColor = col.clone();
+      pbr.roughness = 0.25;
+      pbr.metallic = 0.0;
+      pbr.backFaceCulling = false;
+      mesh.material = pbr;
+      mat = pbr;
+    } else if (this.scene.meshes.filter((m) => m.material === mat).length > 1) {
+      // Clone shared material so only this component becomes an emissive light!
+      const cloned = mat.clone(`EmissiveLightMat_${mesh.name}`);
+      if (cloned) {
+        mesh.material = cloned;
+        mat = cloned;
+      }
+    }
+    if (mat instanceof PBRMaterial) {
+      mat.emissiveColor = col.clone();
+      mat.emissiveIntensity = intensity;
+      mat.albedoColor = Color3.Lerp(col, Color3.White(), 0.55);
+      mat.unlit = false;
+    }
+
+    // Spawn or update matched real-time PointLight just below/at the mesh center so it illuminates surrounding surfaces!
+    mesh.computeWorldMatrix(true);
+    const bi = mesh.getBoundingInfo()?.boundingBox;
+    const center = bi ? bi.centerWorld.clone() : mesh.getAbsolutePosition().clone();
+    if (bi && center.y > 2.4) {
+      center.y = Math.max(0.4, bi.minimumWorld.y - 0.14);
+    }
+    const existing = this.emissiveLightEntries.get(mesh.name);
+    let pl: PointLight;
+    if (existing && !existing.light.isDisposed()) {
+      pl = existing.light;
+      pl.position.copyFrom(center);
+    } else {
+      pl = new PointLight(`EmissiveObjLight_${mesh.name}`, center, this.scene);
+      pl.falloffType = Light.FALLOFF_PHYSICAL;
+    }
+    pl.diffuse = col.clone();
+    pl.specular = Color3.Lerp(col, Color3.White(), 0.4);
+    pl.intensity = intensity * 0.95;
+    pl.range = range;
+    this.emissiveLightEntries.set(mesh.name, { hex, intensity, range, light: pl });
+  }
+
+  private removeEmissiveLightFromMesh(mesh: AbstractMesh): void {
+    const entry = this.emissiveLightEntries.get(mesh.name);
+    if (entry) {
+      try { entry.light.dispose(); } catch { /* ignore */ }
+      this.emissiveLightEntries.delete(mesh.name);
+    }
+    if (mesh.material instanceof PBRMaterial) {
+      mesh.material.emissiveColor = Color3.Black();
+      mesh.material.emissiveIntensity = 1.0;
+    }
+  }
+
+  private clearAllEmissiveLights(): void {
+    for (const entry of this.emissiveLightEntries.values()) {
+      try { entry.light.dispose(); } catch { /* ignore */ }
+    }
+    this.emissiveLightEntries.clear();
   }
 
   /**
@@ -2811,6 +2946,26 @@ class ArchvizStudioProApp {
             maxZ = Math.max(maxZ, bi.maximumWorld.z);
             maxY = Math.max(maxY, bi.maximumWorld.y);
           }
+          // Auto-Light-Portal on storefront glass so raking sun shafts stream cleanly through glass doors!
+          const mname = (m.name || '').toLowerCase();
+          const mat = m.material instanceof PBRMaterial ? m.material : null;
+          const matName = (mat?.name || '').toLowerCase();
+          if (
+            mname.includes('glass') ||
+            mname.includes('window') ||
+            matName.includes('glass') ||
+            matName.includes('window') ||
+            (mat && mat.alpha < 0.85)
+          ) {
+            this.setMeshLightPortal(m, true);
+          }
+          // Calibrate terrazzo/shop floor roughness for realistic studio reflections
+          if (m.metadata?.archType === 'floor' && mat) {
+            mat.roughness = Math.min(mat.roughness ?? 0.5, 0.28);
+            mat.clearCoat.isEnabled = true;
+            mat.clearCoat.intensity = 0.28;
+            mat.clearCoat.roughness = 0.22;
+          }
           // Freeze static shop matrices to eliminate per-frame matrix recomputation overhead!
           m.freezeWorldMatrix();
         }
@@ -2827,25 +2982,31 @@ class ArchvizStudioProApp {
         }
       }
 
-      // 3. Confine 3rd-Person Player strictly INSIDE the shop, start Orbit Camera at exact Blender 23mm interior shot,
-      //    and allow zooming out/tilting up in the Editor Orbit view to inspect from above!
+      // 3. Confine 3rd-Person Player strictly INSIDE the shop, start Orbit Camera at exact Blender 23mm interior shot
+      //    (slightly further back for a cleaner entrance view), and allow full aerial zoom-out (75m) in Editor Orbit view!
       const b = this.shopInteriorBounds;
       this.charController.setStrictInteriorBounds(b.minX, b.maxX, b.minZ, b.maxZ);
       this.orbitCam.fov = 2 * Math.atan(12 / 23); // Exact 23mm full-frame (36x24mm) vertical FOV (~55.1 deg)
       this.orbitCam.lowerRadiusLimit = 0.55;
-      this.orbitCam.upperRadiusLimit = 22.0; // Allow zooming out to inspect the shop from above in Editor view
-      this.orbitCam.lowerBetaLimit = 0.12;   // Allow top-down / aerial inspection angle
+      this.orbitCam.upperRadiusLimit = 75.0; // Wide aerial zoom-out to inspect from above & place exterior lighting!
+      this.orbitCam.lowerBetaLimit = 0.08;   // Full top-down aerial inspection
       this.orbitCam.upperBetaLimit = Math.PI * 0.49;
-      // Exact Blender 23mm Camera composition: pos (-5.72, 1.53, 0.97) looking down the shop aisle at (-0.72, 1.29, 0.97)
+      // Exact Blender 23mm Camera composition, pulled slightly back to X = -6.37 for clean open-floor framing!
       this.orbitCam.setTarget(new Vector3(-0.72, 1.29, 0.97));
       this.orbitCam.alpha = Math.PI;
       this.orbitCam.beta = 1.522;
-      this.orbitCam.radius = 5.0;
+      this.orbitCam.radius = 5.65;
 
-      // 4. Install Next-Gen Studio Interior Lighting
-      this.installShopStudioLighting();
+      // 4. Install Next-Gen Studio Interior Lighting (Daylight Storefront default)
+      this.installShopStudioLighting('daylight');
     } else {
       this.clearShopStudioLighting();
+      this.sunRig.sunLight.autoCalcShadowZBounds = true;
+      this.sunRig.sunLight.shadowOrthoScale = 0.18;
+      this.sunRig.sunLight.orthoLeft = Number.MIN_VALUE;
+      this.sunRig.sunLight.orthoRight = Number.MIN_VALUE;
+      this.sunRig.sunLight.orthoTop = Number.MIN_VALUE;
+      this.sunRig.sunLight.orthoBottom = Number.MIN_VALUE;
       if (this.savedExteriorState) {
         this.horizonBackdrop.setInfiniteHorizonEnabled(this.savedExteriorState.infiniteHorizon);
         this.horizonBackdrop.setBackdropPreset(this.savedExteriorState.horizonPreset);
@@ -3229,7 +3390,16 @@ class ArchvizStudioProApp {
 
     this.updateSelectionBar();
     this.syncSelectedInspectors();
+    if (this.selectedFurniture) {
+      this.collapsedOutlinerGroups.delete('Furniture, Plants & Tech');
+    }
     this.renderOutlinerTree();
+    if (this.selectedFurniture) {
+      requestAnimationFrame(() => {
+        const selRow = document.querySelector('#outlinerTree .outliner-row.selected');
+        selRow?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    }
   }
 
   private selectIesLight(light: PlacedIesLight | null): void {
@@ -3252,7 +3422,16 @@ class ArchvizStudioProApp {
 
     this.updateSelectionBar();
     this.syncSelectedInspectors();
+    if (light) {
+      this.collapsedOutlinerGroups.delete('IES Photometric Lights');
+    }
     this.renderOutlinerTree();
+    if (light) {
+      requestAnimationFrame(() => {
+        const selRow = document.querySelector('#outlinerTree .outliner-row.selected');
+        selRow?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    }
   }
 
   private selectArchMesh(mesh: AbstractMesh | null): void {
@@ -3282,7 +3461,19 @@ class ArchvizStudioProApp {
 
     this.updateSelectionBar();
     this.syncSelectedInspectors();
+    if (mesh) {
+      // Auto-expand the Outliner group containing this component so viewport <-> outliner selection is always visible!
+      const grpName =
+        mesh.metadata?.archType === 'floor' ? 'Storey Floors & Slabs' : 'Architectural Shell & Components';
+      this.collapsedOutlinerGroups.delete(grpName);
+    }
     this.renderOutlinerTree();
+    if (mesh) {
+      requestAnimationFrame(() => {
+        const selRow = document.querySelector('#outlinerTree .outliner-row.selected');
+        selRow?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    }
   }
 
   private clearSelection(): void {
@@ -3472,6 +3663,33 @@ class ArchvizStudioProApp {
 
     // Auto-expose ALL Advanced Super Duper Settings in the right-hand Inspector for Pools, Flower Beds, Super Duper Materials & Smart Edge!
     const seParamsEl = document.getElementById('inspSmartEdgeParams');
+    // Sync Light Portal & Emissive Light inspector controls for selected mesh(es)
+    const lpBtn = document.getElementById('btnInspLightPortal');
+    const emBtn = document.getElementById('btnInspEmissiveLight');
+    const emParamsEl = document.getElementById('inspEmissiveParams');
+    const primaryMesh = this.selectedNode instanceof AbstractMesh ? this.selectedNode : null;
+    if (lpBtn) {
+      const isPortal = primaryMesh ? this.lightPortalMeshNames.has(primaryMesh.name) : false;
+      lpBtn.classList.toggle('active', isPortal);
+      lpBtn.textContent = isPortal ? '☀️ Light Portal: ON' : '☀️ Light Portal';
+    }
+    if (emBtn && emParamsEl) {
+      const emEntry = primaryMesh ? this.emissiveLightEntries.get(primaryMesh.name) : undefined;
+      emBtn.classList.toggle('active', Boolean(emEntry));
+      emParamsEl.style.display = emEntry ? 'block' : 'none';
+      if (emEntry) {
+        const colIn = document.getElementById('inpEmissiveColor') as HTMLInputElement | null;
+        const intSl = document.getElementById('slEmissiveIntensity') as HTMLInputElement | null;
+        const intVal = document.getElementById('valEmissiveIntensity');
+        const rngSl = document.getElementById('slEmissiveRange') as HTMLInputElement | null;
+        const rngVal = document.getElementById('valEmissiveRange');
+        if (colIn) colIn.value = emEntry.hex;
+        if (intSl) intSl.value = String(emEntry.intensity);
+        if (intVal) intVal.textContent = emEntry.intensity.toFixed(1);
+        if (rngSl) rngSl.value = String(emEntry.range);
+        if (rngVal) rngVal.textContent = `${emEntry.range.toFixed(1)}m`;
+      }
+    }
     if (sdParamsEl) {
       if (selectedPool) {
         this.superDuperPools.renderInspectorControls(selectedPool, sdParamsEl);
@@ -4801,28 +5019,34 @@ class ArchvizStudioProApp {
       }))
     );
 
-    // 3. Architectural Floors, Walls & Exterior
-    const archMeshes = this.activeResult ? this.activeResult.root.getChildMeshes() : [];
+    // 3. Architectural Floors, Walls & Individual Shop / Villa Components (ALL components individually selectable!)
+    const archMeshes = this.activeResult
+      ? this.activeResult.root.getChildMeshes().filter((m) => !m.isDisposed() && m.getTotalVertices() > 0)
+      : [];
     const floors = archMeshes.filter((m) => m.metadata?.archType === 'floor');
-    const shell = archMeshes.filter(
-      (m) =>
-        m.metadata?.archType === 'wall' ||
-        m.metadata?.archType === 'ceiling' ||
-        m.metadata?.archType === 'exterior' ||
-        m.metadata?.archType === 'joinery'
-    );
+    const floorSet = new Set(floors);
+    const components = archMeshes.filter((m) => !floorSet.has(m));
 
-    buildGroup(
-      'Storey Floors & Slabs',
-      floors.map((m) => ({
-        label: (m.metadata?.label as string) || m.name,
-        selected: this.selectedNode === m,
+    const makeArchEntry = (m: AbstractMesh) => {
+      const isSelected =
+        this.selectedNode === m || this.multiSelectedNodes.includes(m);
+      const isPortal = this.lightPortalMeshNames.has(m.name);
+      return {
+        label: `${isPortal ? '☀️ ' : ''}${(m.metadata?.label as string) || m.name}`,
+        selected: isSelected,
         visible: m.isVisible,
         locked: this.lockedMeshIds.has(m.uniqueId),
-        onSelect: () => this.selectArchMesh(m),
+        onSelect: () => {
+          this.multiSelectedNodes = [];
+          this.selectArchMesh(m);
+        },
         onFrame: () => this.frameSelectionOrScene(),
         onToggleVis: () => {
-          m.isVisible = !m.isVisible;
+          const nextVis = !m.isVisible;
+          m.isVisible = nextVis;
+          m.isPickable = nextVis;
+          if (nextVis) this.hiddenArchMeshNames.delete(m.name);
+          else this.hiddenArchMeshNames.add(m.name);
           this.renderOutlinerTree();
         },
         onToggleLock: () => {
@@ -4830,29 +5054,57 @@ class ArchvizStudioProApp {
           else this.lockedMeshIds.add(m.uniqueId);
           this.renderOutlinerTree();
         },
-      }))
-    );
+      };
+    };
 
-    buildGroup(
-      'Architectural Shell & Exterior',
-      shell.slice(0, 48).map((m) => ({
-        label: (m.metadata?.label as string) || m.name,
-        selected: this.selectedNode === m,
-        visible: m.isVisible,
-        locked: this.lockedMeshIds.has(m.uniqueId),
-        onSelect: () => this.selectArchMesh(m),
-        onFrame: () => this.frameSelectionOrScene(),
-        onToggleVis: () => {
-          m.isVisible = !m.isVisible;
-          this.renderOutlinerTree();
-        },
-        onToggleLock: () => {
-          if (this.lockedMeshIds.has(m.uniqueId)) this.lockedMeshIds.delete(m.uniqueId);
-          else this.lockedMeshIds.add(m.uniqueId);
-          this.renderOutlinerTree();
-        },
-      }))
-    );
+    buildGroup('Storey Floors & Slabs', floors.map(makeArchEntry));
+    buildGroup('Architectural Shell & Components', components.map(makeArchEntry));
+
+    // 4. Material Groups — Click any group to multi-select ALL components sharing that material for 1-click material assignment!
+    const matGroups = new Map<string, AbstractMesh[]>();
+    for (const m of archMeshes) {
+      const matName = m.material?.name || 'DefaultMaterial';
+      const arr = matGroups.get(matName) || [];
+      arr.push(m);
+      matGroups.set(matName, arr);
+    }
+    const multiGroupEntries = Array.from(matGroups.entries())
+      .filter(([, list]) => list.length > 1)
+      .sort((a, b) => b[1].length - a[1].length)
+      .map(([matName, list]) => {
+        const allVis = list.some((m) => m.isVisible);
+        const allSelected = list.length > 0 && list.every((m) => this.multiSelectedNodes.includes(m));
+        return {
+          label: `🎨 ${matName} (${list.length})`,
+          selected: allSelected,
+          visible: allVis,
+          locked: false,
+          onSelect: () => {
+            this.selectedFurniture = null;
+            this.selectedIesLight = null;
+            this.multiSelectedNodes = [...list];
+            this.selectedNode = list[0];
+            this.refreshMultiSelectHighlights();
+            this.updateSelectionBar();
+            this.syncSelectedInspectors();
+            this.renderOutlinerTree();
+            this.toast(`🎨 Selected Material Group "${matName}" (${list.length} components) — assign any material or Emissive Light!`);
+          },
+          onFrame: () => this.frameSelectionOrScene(),
+          onToggleVis: () => {
+            const nextVis = !allVis;
+            for (const m of list) {
+              m.isVisible = nextVis;
+              m.isPickable = nextVis;
+              if (nextVis) this.hiddenArchMeshNames.delete(m.name);
+              else this.hiddenArchMeshNames.add(m.name);
+            }
+            this.renderOutlinerTree();
+          },
+          onToggleLock: () => {},
+        };
+      });
+    buildGroup('Material Groups (Select All)', multiGroupEntries);
   }
 
   private renderRoomQuickButtons(): void {
@@ -6540,6 +6792,87 @@ class ArchvizStudioProApp {
       }
     });
 
+    // Helper: gather currently selected mesh(es) (supports both single component & Outliner Material Group multi-selection!)
+    const getSelectedTargetMeshes = (): AbstractMesh[] => {
+      const out: AbstractMesh[] = [];
+      for (const n of this.multiSelectedNodes) {
+        if (n instanceof AbstractMesh && !n.isDisposed()) out.push(n);
+      }
+      if (out.length === 0 && this.selectedNode instanceof AbstractMesh && !this.selectedNode.isDisposed()) {
+        out.push(this.selectedNode);
+      }
+      return out;
+    };
+
+    // ☀️ Light Portal Toggle (Visible component that lets sunlight & shadows pass straight through!)
+    document.getElementById('btnInspLightPortal')?.addEventListener('click', () => {
+      const targets = getSelectedTargetMeshes();
+      if (targets.length === 0) return;
+      const nextOn = !this.lightPortalMeshNames.has(targets[0].name);
+      for (const m of targets) {
+        this.setMeshLightPortal(m, nextOn);
+      }
+      this.syncSelectedInspectors();
+      this.renderOutlinerTree();
+      this.toast(
+        nextOn
+          ? `☀️ Light Portal ON for ${targets.length} component${targets.length > 1 ? 's' : ''} — visible, letting sunlight & shadows pass through!`
+          : `☀️ Light Portal OFF for ${targets.length} component${targets.length > 1 ? 's' : ''} — now casting solid shadows.`
+      );
+    });
+
+    // 💡 Emissive Light Material (Turns any object into a glowing light source casting real illumination!)
+    const applyEmissiveFromUi = (overrideHex?: string) => {
+      const targets = getSelectedTargetMeshes();
+      if (targets.length === 0) return;
+      const colIn = document.getElementById('inpEmissiveColor') as HTMLInputElement | null;
+      const intSl = document.getElementById('slEmissiveIntensity') as HTMLInputElement | null;
+      const rngSl = document.getElementById('slEmissiveRange') as HTMLInputElement | null;
+      const hex = overrideHex || colIn?.value || '#fff3e0';
+      if (colIn && overrideHex) colIn.value = overrideHex;
+      const intensity = Number(intSl?.value ?? 2.4);
+      const range = Number(rngSl?.value ?? 10.0);
+      for (const m of targets) {
+        this.applyEmissiveLightToMesh(m, hex, intensity, range);
+      }
+      this.syncSelectedInspectors();
+    };
+    document.getElementById('btnInspEmissiveLight')?.addEventListener('click', () => {
+      const targets = getSelectedTargetMeshes();
+      if (targets.length === 0) return;
+      applyEmissiveFromUi();
+      this.toast(`💡 Turned ${targets.length} component${targets.length > 1 ? 's' : ''} into a glowing Emissive Light source!`);
+    });
+    document.getElementById('btnRemoveEmissiveLight')?.addEventListener('click', () => {
+      const targets = getSelectedTargetMeshes();
+      for (const m of targets) {
+        this.removeEmissiveLightFromMesh(m);
+      }
+      this.syncSelectedInspectors();
+      this.toast('💡 Emissive Light turned OFF for selected component(s)');
+    });
+    document.querySelectorAll<HTMLElement>('.em-kelvin-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = btn.getAttribute('data-em-hex');
+        if (hex) applyEmissiveFromUi(hex);
+      });
+    });
+    document.getElementById('inpEmissiveColor')?.addEventListener('input', () => applyEmissiveFromUi());
+    document.getElementById('slEmissiveIntensity')?.addEventListener('input', () => applyEmissiveFromUi());
+    document.getElementById('slEmissiveRange')?.addEventListener('input', () => applyEmissiveFromUi());
+
+    // 🏪 Shop Fitter Studio Lighting Mood Presets
+    const bindShopMood = (id: string, mood: 'daylight' | 'boutique' | 'commercial' | 'showcase', label: string) => {
+      document.getElementById(id)?.addEventListener('click', () => {
+        this.installShopStudioLighting(mood);
+        this.toast(`🏪 Shop Studio Lighting: ${label}`);
+      });
+    };
+    bindShopMood('btnShopMoodDaylight', 'daylight', '☀️ Daylight Storefront (Raking Sun + 6× Sharp Shadows)');
+    bindShopMood('btnShopMoodBoutique', 'boutique', '✨ Evening Boutique (Warm 3200K Spotlight Pools)');
+    bindShopMood('btnShopMoodCommercial', 'commercial', '🎬 Commercial Studio (Bright 4500K High-CRI)');
+    bindShopMood('btnShopMoodShowcase', 'showcase', '🌙 After-Hours Showcase (Blue-Hour + Display Glow)');
+
     // Drag-and-Drop any Super Duper Material Preset (including Pro Metal & AAA Water!) directly onto ANY 3D surface/object!
     document.querySelectorAll<HTMLElement>('[data-sd-kind]').forEach((btn) => {
       btn.addEventListener('dragstart', (ev) => {
@@ -7665,21 +7998,12 @@ class ArchvizStudioProApp {
       this.cloudNineWeather?.update(dt, this.sunRig.timeHour);
       this.skyClouds.storminess = this.cloudNineWeather?.getStorminess() ?? 0;
       this.skyClouds.update(dt, this.sunRig.sunLight.position, this.sunRig.sunLight.diffuse, this.sunRig.timeHour);
-    } else {
-      // Strictly confine Orbit Camera & Walkthrough Camera inside the Shop Fitter interior!
+    } else if (this.scene.activeCamera === this.walkCam) {
+      // Strictly confine First-Person Walkthrough Camera inside the Shop Fitter interior (while Orbit Camera stays free for aerial zoom-out!)
       const b = this.shopInteriorBounds;
-      const t = this.orbitCam.target;
-      const cx = Math.max(b.minX, Math.min(b.maxX, t.x));
-      const cy = Math.max(b.minY, Math.min(b.maxY, t.y));
-      const cz = Math.max(b.minZ, Math.min(b.maxZ, t.z));
-      if (cx !== t.x || cy !== t.y || cz !== t.z) {
-        this.orbitCam.target.set(cx, cy, cz);
-      }
-      if (this.scene.activeCamera === this.walkCam) {
-        this.walkCam.position.x = Math.max(b.minX, Math.min(b.maxX, this.walkCam.position.x));
-        this.walkCam.position.y = Math.max(0.85, Math.min(b.maxY, this.walkCam.position.y));
-        this.walkCam.position.z = Math.max(b.minZ, Math.min(b.maxZ, this.walkCam.position.z));
-      }
+      this.walkCam.position.x = Math.max(b.minX, Math.min(b.maxX, this.walkCam.position.x));
+      this.walkCam.position.y = Math.max(0.85, Math.min(b.maxY, this.walkCam.position.y));
+      this.walkCam.position.z = Math.max(b.minZ, Math.min(b.maxZ, this.walkCam.position.z));
     }
     if (this.selectedNode instanceof TransformNode && this.selectedNode.metadata?.playerPuppetKind) {
       this.spawnNpcSys?.syncFromGizmoNode(this.selectedNode);
@@ -8010,6 +8334,8 @@ class ArchvizStudioProApp {
     };
     const resetSceneForTemplate = () => {
       this.clearShopStudioLighting();
+      this.clearAllEmissiveLights();
+      this.lightPortalMeshNames.clear();
       this.superDuperPools?.clearAll();
       this.superDuperFlowerBeds?.clearAll();
       this.realGrassPainter?.clearAll();
