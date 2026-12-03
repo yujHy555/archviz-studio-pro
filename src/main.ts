@@ -3333,6 +3333,13 @@ class ArchvizStudioProApp {
       }
       if (this.activeResult) {
         for (const m of this.activeResult.root.getChildMeshes()) {
+          // NEVER re-enable retired legacy ground planes (would cover Ground Plane 1 MapNG_RealWorld_Terrain!)
+          if (m.name === 'Site_AAA_Estate_Lawn' || m.name === 'Plot_Land_Surface' || m.name.startsWith('PoolCut_Lawn_')) {
+            m.setEnabled(false);
+            m.isVisible = false;
+            m.isPickable = false;
+            continue;
+          }
           const isHidden = this.hiddenArchMeshNames.has(m.name);
           m.isVisible = !isHidden;
           m.isPickable = !isHidden;
@@ -5357,7 +5364,16 @@ class ArchvizStudioProApp {
 
     // 3. Architectural Floors, Walls & Individual Shop / Villa Components (ALL components individually selectable!)
     const archMeshes = this.activeResult
-      ? this.activeResult.root.getChildMeshes().filter((m) => !m.isDisposed() && m.getTotalVertices() > 0)
+      ? this.activeResult.root
+          .getChildMeshes()
+          .filter(
+            (m) =>
+              !m.isDisposed() &&
+              m.getTotalVertices() > 0 &&
+              m.name !== 'Site_AAA_Estate_Lawn' &&
+              m.name !== 'Plot_Land_Surface' &&
+              !m.name.startsWith('PoolCut_Lawn_')
+          )
       : [];
     const floors = archMeshes.filter((m) => m.metadata?.archType === 'floor');
     const floorSet = new Set(floors);
