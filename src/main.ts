@@ -489,13 +489,13 @@ class ArchvizStudioProApp {
 
     this.scene.activeCamera = this.orbitCam;
 
-    // Bubblegum Pink Soft-Glow Architectural Selection Outline Layer!
+    // Vivid Bubblegum Pink Architectural Selection Outline Layer (bold outer + inner rim glow on all objects!)
     this.highlightLayer = new HighlightLayer('archvizBlueSelectionOutline', this.scene, {
-      blurHorizontalSize: 0.48,
-      blurVerticalSize: 0.48,
+      blurHorizontalSize: 1.55,
+      blurVerticalSize: 1.55,
       mainTextureRatio: 1.0,
     });
-    this.highlightLayer.innerGlow = false;
+    this.highlightLayer.innerGlow = true;
     this.highlightLayer.outerGlow = true;
 
     this.charController = new ThirdPersonCharacterController(this.scene, this.canvas, {
@@ -3335,12 +3335,12 @@ class ArchvizStudioProApp {
   private applyLightBlueOutline(meshes: AbstractMesh[]): void {
     this.highlightLayer.removeAllMeshes();
     this.clearGroundPlaneBorder();
-    const skyBlue = Color3.FromHexString('#ff6ec7');
-    // Cap stencil-blur outline vertex budget so selecting ultra-detailed 50k-tri SketchUp models never tanks WebGPU FPS!
+    const hotPink = Color3.FromHexString('#ff2ea6');
+    // Generous stencil-blur outline vertex budget so chairs, cabinets, walls & detailed models highlight boldly!
     let added = 0;
     let totalVerts = 0;
-    const MAX_OUTLINE_MESHES = 18;
-    const MAX_OUTLINE_VERTS = 28000;
+    const MAX_OUTLINE_MESHES = 40;
+    const MAX_OUTLINE_VERTS = 80000;
     for (const m of meshes) {
       if (
         m.name === 'MapNG_RealWorld_Terrain' ||
@@ -3355,7 +3355,7 @@ class ArchvizStudioProApp {
         const v = m.getTotalVertices();
         if (added >= MAX_OUTLINE_MESHES || (added > 0 && totalVerts + v > MAX_OUTLINE_VERTS)) continue;
         if (v > MAX_OUTLINE_VERTS && meshes.length > 1) continue;
-        this.highlightLayer.addMesh(m, skyBlue);
+        this.highlightLayer.addMesh(m, hotPink, true);
         added++;
         totalVerts += v;
       }
@@ -3492,13 +3492,13 @@ class ArchvizStudioProApp {
 
   private refreshMultiSelectHighlights(): void {
     this.highlightLayer.removeAllMeshes();
-    const col = Color3.FromHexString('#ff6ec7');
+    const col = Color3.FromHexString('#ff2ea6');
     for (const node of this.multiSelectedNodes) {
       if (node instanceof Mesh) {
-        this.highlightLayer.addMesh(node, col);
+        this.highlightLayer.addMesh(node, col, true);
       } else if (node instanceof TransformNode) {
         for (const cm of node.getChildMeshes(false)) {
-          if (cm instanceof Mesh) this.highlightLayer.addMesh(cm, col);
+          if (cm instanceof Mesh) this.highlightLayer.addMesh(cm, col, true);
         }
       }
     }
