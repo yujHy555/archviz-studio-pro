@@ -1430,8 +1430,34 @@
 
       <div id="rightDockResizer" class="dock-resizer" title="Drag horizontally to resize Right Panel • Double-click to reset"></div>
 
-      <!-- RIGHT STUDIO DOCK: MATERIAL/IES INSPECTOR + RAYTRACING/GI + SHADOWS + WIND + HDRI -->
+      <!-- RIGHT STUDIO DOCK: SHOP LIGHTING + MATERIAL/IES INSPECTOR + SCENE LIGHTING + RAYTRACING/GI + SHADOWS + WIND + HDRI -->
       <aside class="right-dock" id="rightDock">
+        <!-- SHOP FITTER NEXT-GEN INTERIOR STUDIO LIGHTING MOODS (ALWAYS PINNED AT TOP OF RIGHT DOCK IN SHOP FITTER) -->
+        <div id="shopLightingSection" class="hidden" style="margin-bottom: 10px; padding: 8px; border-radius: 8px; background: linear-gradient(180deg, rgba(30, 41, 59, 0.94), rgba(15, 23, 42, 0.92)); border: 1px solid rgba(251, 191, 36, 0.55); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);">
+          <div id="shopLightingHeader" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 10px; font-weight: 800; color: #fde68a; letter-spacing: 0.05em; margin-bottom: 6px; user-select: none;" title="Click to collapse/expand Shop Fitter Studio Lighting">
+            <span>🏪 SHOP FITTER STUDIO LIGHTING MOODS</span>
+            <span id="shopLightingChevron" style="font-size: 11px; color: #fbbf24">▾</span>
+          </div>
+          <div id="shopLightingBody">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px">
+              <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10.5px" title="Raking sunlight through left glass storefront + 6x sharper shadow frustum (Blender Cycles look)">☀️ Daylight Storefront</button>
+              <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
+              <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial Studio</button>
+              <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
+            </div>
+            <div class="slider-row">
+              <span>Interior Ambient / Fill</span>
+              <span id="valShopAmbientFill" class="slider-val">0.35</span>
+            </div>
+            <input id="slShopAmbientFill" type="range" min="0.0" max="1.5" step="0.05" value="0.35" class="studio-range" />
+            <div class="slider-row">
+              <span>Interior Shadow Key Light</span>
+              <span id="valShopInteriorKey" class="slider-val">1.25</span>
+            </div>
+            <input id="slShopInteriorKey" type="range" min="0.0" max="2.5" step="0.05" value="1.25" class="studio-range" />
+          </div>
+        </div>
+
         <!-- DYNAMIC SELECTED OBJECT MATERIAL & TEXTURE INSPECTOR -->
         <div id="selectedMaterialInspector" class="inspector-card hidden">
           <div class="section-heading" style="color: #7dd3fc">
@@ -1679,26 +1705,72 @@
           </div>
         </div>
 
-        <!-- SHOP FITTER NEXT-GEN INTERIOR STUDIO LIGHTING MOODS (TOP OF RIGHT DOCK WHEN IN SHOP FITTER) -->
-        <div id="shopLightingSection" class="hidden" style="margin-bottom: 10px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(251, 191, 36, 0.5);">
-          <div style="font-size: 10px; font-weight: 700; color: #fde68a; letter-spacing: 0.05em; margin-bottom: 6px">🏪 SHOP FITTER STUDIO LIGHTING MOODS</div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px">
-            <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10.5px" title="Raking sunlight through left glass storefront + 6x sharper shadow frustum (Blender Cycles look)">☀️ Daylight Storefront</button>
-            <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
-            <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial Studio</button>
-            <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
-          </div>
-          <div class="slider-row">
-            <span>Interior Ambient / Fill</span>
-            <span id="valShopAmbientFill" class="slider-val">0.35</span>
-          </div>
-          <input id="slShopAmbientFill" type="range" min="0.0" max="1.5" step="0.05" value="0.35" class="studio-range" />
-          <div class="slider-row">
-            <span>Interior Shadow Key Light</span>
-            <span id="valShopInteriorKey" class="slider-val">1.25</span>
-          </div>
-          <input id="slShopInteriorKey" type="range" min="0.0" max="2.5" step="0.05" value="1.25" class="studio-range" />
+        <!-- SCENE LIGHTING, AMBIENT & SUN (EXPANDED BY DEFAULT AT TOP OF RIGHT DOCK) -->
+        <div class="section-heading" data-default-open="true" style="color: #fde68a">☀️ SCENE LIGHTING, AMBIENT &amp; SUN</div>
+        <div class="preset-grid">
+          <button class="preset-btn active" data-preset="daylight">Daylight</button>
+          <button class="preset-btn" data-preset="golden">Golden Hour</button>
+          <button class="preset-btn" data-preset="overcast">Studio Soft</button>
+          <button class="preset-btn" data-preset="night">Twilight</button>
         </div>
+
+        <div class="sun-dial-wrap">
+          <div class="sun-dial" id="sunDialVisual">
+            <span class="dial-dir dir-n">N</span>
+            <span class="dial-dir dir-e">E</span>
+            <span class="dial-dir dir-s">S</span>
+            <span class="dial-dir dir-w">W</span>
+            <div id="sunDialArm" class="sun-dial-arm"><div class="sun-dial-dot"></div></div>
+            <div id="sunDialTime" class="sun-dial-time">14:30</div>
+          </div>
+          <input id="timeOfDaySlider" type="range" min="6.5" max="20.5" step="0.25" value="14.5" class="studio-range" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <span>Ambient / Sky Fill</span>
+            <span id="valSceneAmbient" class="slider-val">0.45</span>
+          </div>
+          <input id="slSceneAmbient" type="range" min="0.0" max="2.0" step="0.05" value="0.45" class="studio-range" />
+
+          <div class="slider-row">
+            <span>HDRI Environment Light</span>
+            <span id="valSceneEnvInt" class="slider-val">1.05</span>
+          </div>
+          <input id="slSceneEnvInt" type="range" min="0.05" max="2.5" step="0.05" value="1.05" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Sun Intensity</span>
+            <span id="valSunInt" class="slider-val">115%</span>
+          </div>
+          <input id="slSunInt" type="range" min="0.1" max="2.2" step="0.05" value="1.15" class="studio-range" />
+
+          <div class="slider-row">
+            <span>HDRI Sky Exposure</span>
+            <span id="valSkyExp" class="slider-val">1.05 EV</span>
+          </div>
+          <input id="slSkyExp" type="range" min="0.2" max="2.2" step="0.05" value="1.05" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Interior Lumens</span>
+            <span id="valLumens" class="slider-val">100%</span>
+          </div>
+          <input id="slLumens" type="range" min="0.2" max="2.6" step="0.1" value="1.0" class="studio-range" />
+
+          <div class="slider-row">
+            <span>Camera Lens</span>
+            <span id="valLens" class="slider-val">26 mm</span>
+          </div>
+          <input id="slLens" type="range" min="18" max="50" step="1" value="26" class="studio-range" />
+
+          <div class="slider-row">
+            <span>ACES Filmic EV</span>
+            <span id="valExp" class="slider-val">1.06 EV</span>
+          </div>
+          <input id="slExp" type="range" min="0.6" max="1.8" step="0.04" value="1.06" class="studio-range" />
+        </div>
+
+        <div class="divider"></div>
 
         <!-- NEXT-GEN GRAPHICS API (WEBGPU DX12/VULKAN + WEBGL2 FALLBACK) -->
         <div class="section-heading">GRAPHICS ENGINE (GPU API)</div>
@@ -2067,60 +2139,6 @@
         <!-- 2K HDRI LIBRARY & SUN RIG -->
         <div class="section-heading">2K HDRI HAVEN SKY LIBRARY</div>
         <div id="hdriGrid" class="hdri-grid"></div>
-
-        <div class="divider"></div>
-
-        <div class="section-heading">SUN COMPASS &amp; EXPOSURE</div>
-        <div class="preset-grid">
-          <button class="preset-btn active" data-preset="daylight">Daylight</button>
-          <button class="preset-btn" data-preset="golden">Golden Hour</button>
-          <button class="preset-btn" data-preset="overcast">Studio Soft</button>
-          <button class="preset-btn" data-preset="night">Twilight</button>
-        </div>
-
-        <div class="sun-dial-wrap">
-          <div class="sun-dial" id="sunDialVisual">
-            <span class="dial-dir dir-n">N</span>
-            <span class="dial-dir dir-e">E</span>
-            <span class="dial-dir dir-s">S</span>
-            <span class="dial-dir dir-w">W</span>
-            <div id="sunDialArm" class="sun-dial-arm"><div class="sun-dial-dot"></div></div>
-            <div id="sunDialTime" class="sun-dial-time">14:30</div>
-          </div>
-          <input id="timeOfDaySlider" type="range" min="6.5" max="20.5" step="0.25" value="14.5" class="studio-range" />
-        </div>
-
-        <div class="slider-group">
-          <div class="slider-row">
-            <span>Sun Intensity</span>
-            <span id="valSunInt" class="slider-val">115%</span>
-          </div>
-          <input id="slSunInt" type="range" min="0.1" max="2.2" step="0.05" value="1.15" class="studio-range" />
-
-          <div class="slider-row">
-            <span>HDRI Exposure</span>
-            <span id="valSkyExp" class="slider-val">1.05 EV</span>
-          </div>
-          <input id="slSkyExp" type="range" min="0.2" max="2.2" step="0.05" value="1.05" class="studio-range" />
-
-          <div class="slider-row">
-            <span>Interior Lumens</span>
-            <span id="valLumens" class="slider-val">100%</span>
-          </div>
-          <input id="slLumens" type="range" min="0.2" max="2.6" step="0.1" value="1.0" class="studio-range" />
-
-          <div class="slider-row">
-            <span>Camera Lens</span>
-            <span id="valLens" class="slider-val">26 mm</span>
-          </div>
-          <input id="slLens" type="range" min="18" max="50" step="1" value="26" class="studio-range" />
-
-          <div class="slider-row">
-            <span>ACES Filmic EV</span>
-            <span id="valExp" class="slider-val">1.06 EV</span>
-          </div>
-          <input id="slExp" type="range" min="0.6" max="1.8" step="0.04" value="1.06" class="studio-range" />
-        </div>
       </aside>
     </main>
 

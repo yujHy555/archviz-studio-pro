@@ -2971,7 +2971,13 @@ class ArchvizStudioProApp {
    * - Confines Orbit Camera, Walkthrough Camera & 3rd-Person Player strictly inside the shop interior!
    */
   private applyShopFitterStudioMode(enabled: boolean): void {
-    document.getElementById('shopLightingSection')?.classList.toggle('hidden', !enabled);
+    const shopSec = document.getElementById('shopLightingSection');
+    shopSec?.classList.toggle('hidden', !enabled);
+    if (enabled) {
+      document.getElementById('shopLightingBody')?.classList.remove('hidden');
+      const chev = document.getElementById('shopLightingChevron');
+      if (chev) chev.textContent = '▾';
+    }
     if (enabled) {
       if (!this.savedExteriorState) {
         this.savedExteriorState = {
@@ -6685,17 +6691,19 @@ class ArchvizStudioProApp {
   }
 
   private bindTerrainAndFoundationUI(): void {
-    // 0. Collapsible Right Dock Sections (neatly collapsed by default on app load!)
+    // 0. Collapsible Right Dock Sections (sections with data-default-open="true" start expanded!)
     const rightDock = document.getElementById('rightDock');
     if (rightDock) {
       const headings = Array.from(rightDock.querySelectorAll<HTMLElement>(':scope > .section-heading'));
       for (const h of headings) {
-        h.classList.add('collapsible-head', 'is-collapsed');
+        const defaultOpen = h.getAttribute('data-default-open') === 'true';
+        h.classList.add('collapsible-head');
+        if (!defaultOpen) h.classList.add('is-collapsed');
         const siblings: HTMLElement[] = [];
         let next = h.nextElementSibling as HTMLElement | null;
         while (next && !next.classList.contains('section-heading')) {
           siblings.push(next);
-          next.classList.add('right-dock-section-collapsed');
+          if (!defaultOpen) next.classList.add('right-dock-section-collapsed');
           next = next.nextElementSibling as HTMLElement | null;
         }
         h.addEventListener('click', () => {
@@ -6704,6 +6712,14 @@ class ArchvizStudioProApp {
         });
       }
     }
+    // Collapsible header for pinned Shop Fitter Studio Lighting panel
+    document.getElementById('shopLightingHeader')?.addEventListener('click', () => {
+      const body = document.getElementById('shopLightingBody');
+      const chev = document.getElementById('shopLightingChevron');
+      if (!body) return;
+      const hidden = body.classList.toggle('hidden');
+      if (chev) chev.textContent = hidden ? '▸' : '▾';
+    });
 
     // 1. New Project Modal: Flat Plot vs Real-World Terrain (MapNG) tab toggle
     const btnFlat = document.getElementById('btnPlotModeFlat');
@@ -10698,6 +10714,19 @@ class ArchvizStudioProApp {
       this.sunRig.updateSunAndHdri();
     });
 
+    bindRange('slSceneAmbient', 'valSceneAmbient', (v) => v.toFixed(2), (v) => {
+      this.sunRig.hemiLight.intensity = v;
+      for (const l of this.shopStudioLights) {
+        if (l instanceof HemisphericLight) l.intensity = v * 0.5;
+      }
+      const shopSl = document.getElementById('slShopAmbientFill') as HTMLInputElement | null;
+      const shopLbl = document.getElementById('valShopAmbientFill');
+      if (shopSl) shopSl.value = String(Math.min(1.5, v));
+      if (shopLbl) shopLbl.textContent = Math.min(1.5, v).toFixed(2);
+    });
+    bindRange('slSceneEnvInt', 'valSceneEnvInt', (v) => v.toFixed(2), (v) => {
+      this.scene.environmentIntensity = Math.max(0.05, v);
+    });
     bindRange('slSunInt', 'valSunInt', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.sunRig.sunIntensityScale = v;
       this.sunRig.updateSunAndHdri();
