@@ -1243,6 +1243,25 @@ class ArchvizStudioProApp {
     //     and if the user saved a custom Developer Zone Default Scene, restore it automatically!
     this.applyDefaultLowpolyManStyle();
     await this.tryRestoreDevDefaultScene();
+    // Guarantee all 3 unified ground planes (Plane 1 Inner, Plane 2 Outer Collar, Plane 3 Infinite Horizon) are visible & pickable on Villa Solis boot!
+    if (!this.isShopFitterScene) {
+      this.horizonBackdrop.setInfiniteHorizonEnabled(true);
+      for (const m of this.scene.meshes) {
+        if (!m || m.isDisposed()) continue;
+        if (
+          m.name === 'MapNG_RealWorld_Terrain' ||
+          m.name === 'GroundPlane2_OuterEstateCollar' ||
+          m.name.startsWith('TerrainOuterCollar_') ||
+          m.name === 'Horizon_Infinite_Ground_Skirt'
+        ) {
+          m.setEnabled(true);
+          m.isVisible = true;
+          m.isPickable = true;
+          this.hiddenArchMeshNames.delete(m.name);
+        }
+      }
+      this.renderOutlinerTree();
+    }
 
     // 3. Guarantee EVERY GPU texture, HDRI irradiance map, CAD overlay & 3D frame is 100% rendered BEFORE closing splash!
     this.setScenePreloader(94, 'Warming Up GPU Shaders', 'Finalizing HDRI lighting, shadows & 3D viewport...');
@@ -2997,9 +3016,14 @@ class ArchvizStudioProApp {
       this.aerialHeroClouds.setEnabled(false);
       for (const m of this.scene.meshes) {
         if (!m || m.isDisposed()) continue;
-        if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
+        if (
+          m.name === 'GroundPlane2_OuterEstateCollar' ||
+          m.name.startsWith('TerrainOuterCollar_') ||
+          m.name === 'Horizon_Infinite_Ground_Skirt'
+        ) {
           m.setEnabled(false);
           m.isVisible = false;
+          m.isPickable = false;
         }
       }
 
@@ -3111,9 +3135,15 @@ class ArchvizStudioProApp {
       this.superDuperHorizons?.setAllRingsVisible(true);
       for (const m of this.scene.meshes) {
         if (!m || m.isDisposed()) continue;
-        if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
+        if (
+          m.name === 'MapNG_RealWorld_Terrain' ||
+          m.name === 'GroundPlane2_OuterEstateCollar' ||
+          m.name.startsWith('TerrainOuterCollar_') ||
+          m.name === 'Horizon_Infinite_Ground_Skirt'
+        ) {
           m.setEnabled(true);
           m.isVisible = true;
+          m.isPickable = true;
         }
       }
       this.orbitCam.fov = 0.8;
@@ -3329,6 +3359,12 @@ class ArchvizStudioProApp {
 
       // Restore architectural mesh visibility (deleted walls/floors/planes/etc.) across the ENTIRE scene AND material overrides!
       this.hiddenArchMeshNames = new Set(snap.hiddenArchMeshNames || []);
+      // Never allow stale saved hidden lists to hide Ground Plane 1, or Ground Planes 2 & 3 in Villa Solis!
+      this.hiddenArchMeshNames.delete('MapNG_RealWorld_Terrain');
+      if (!this.isShopFitterScene) {
+        this.hiddenArchMeshNames.delete('GroundPlane2_OuterEstateCollar');
+        this.hiddenArchMeshNames.delete('Horizon_Infinite_Ground_Skirt');
+      }
       this.meshMaterialOverrides = { ...snap.meshMaterialOverrides };
       for (const sm of this.scene.meshes) {
         if (!sm || sm.isDisposed()) continue;
@@ -5363,6 +5399,58 @@ class ArchvizStudioProApp {
         onToggleLock: () => {
           item.locked = !item.locked;
           if (item.locked && this.selectedFurniture?.uid === item.uid) this.gizmoMgr.attachToNode(null);
+          this.renderOutlinerTree();
+        },
+      }))
+    );
+
+    // 2B. Unified 3-Plane Ground & Terrain System (Ground Plane 1, 2 & 3 always selectable & toggleable!)
+    const groundPlanes = this.scene.meshes
+      .filter(
+        (m) =>
+          !m.isDisposed() &&
+          (m.name === 'MapNG_RealWorld_Terrain' ||
+            m.name === 'GroundPlane2_OuterEstateCollar' ||
+            m.name === 'Horizon_Infinite_Ground_Skirt')
+      )
+      .sort((a, b) => {
+        const order = (n: string) =>
+          n === 'MapNG_RealWorld_Terrain' ? 1 : n === 'GroundPlane2_OuterEstateCollar' ? 2 : 3;
+        return order(a.name) - order(b.name);
+      });
+    buildGroup(
+      '🌍 Ground & Terrain Planes',
+      groundPlanes.map((m) => ({
+        label: (m.metadata?.label as string) || m.name,
+        selected: this.selectedNode === m || this.multiSelectedNodes.includes(m),
+        visible: m.isEnabled() && m.isVisible,
+        locked: this.lockedMeshIds.has(m.uniqueId),
+        onSelect: () => {
+          if (!m.isEnabled() || !m.isVisible) {
+            m.setEnabled(true);
+            m.isVisible = true;
+            m.isPickable = true;
+            this.hiddenArchMeshNames.delete(m.name);
+          }
+          this.multiSelectedNodes = [];
+          this.selectArchMesh(m);
+        },
+        onFrame: () => this.frameSelectionOrScene(),
+        onToggleVis: () => {
+          const nextVis = !(m.isEnabled() && m.isVisible);
+          m.setEnabled(nextVis);
+          m.isVisible = nextVis;
+          m.isPickable = nextVis;
+          if (m.name === 'Horizon_Infinite_Ground_Skirt') {
+            this.horizonBackdrop.setInfiniteHorizonEnabled(nextVis);
+          }
+          if (nextVis) this.hiddenArchMeshNames.delete(m.name);
+          else this.hiddenArchMeshNames.add(m.name);
+          this.renderOutlinerTree();
+        },
+        onToggleLock: () => {
+          if (this.lockedMeshIds.has(m.uniqueId)) this.lockedMeshIds.delete(m.uniqueId);
+          else this.lockedMeshIds.add(m.uniqueId);
           this.renderOutlinerTree();
         },
       }))
@@ -8843,11 +8931,19 @@ class ArchvizStudioProApp {
           this.initUnified3PlaneGround();
           for (const m of this.scene.meshes) {
             if (!m || m.isDisposed()) continue;
-            if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
+            if (
+              m.name === 'MapNG_RealWorld_Terrain' ||
+              m.name === 'GroundPlane2_OuterEstateCollar' ||
+              m.name.startsWith('TerrainOuterCollar_') ||
+              m.name === 'Horizon_Infinite_Ground_Skirt'
+            ) {
               m.setEnabled(true);
               m.isVisible = true;
+              m.isPickable = true;
+              this.hiddenArchMeshNames.delete(m.name);
             }
           }
+          this.renderOutlinerTree();
           await this.waitForGpuSceneReady(1800);
           this.toast(
             restored
