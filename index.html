@@ -1534,6 +1534,37 @@
             </div>
             <input id="slInspMetal" type="range" min="0.0" max="1.0" step="0.02" value="0.05" class="studio-range" />
 
+            <!-- SPECULAR / REFLECTIVE / GLOSSY PLASTIC CLEARCOAT CONTROLS -->
+            <div style="margin: 6px 0; padding: 7px 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.3);">
+              <div style="font-size: 9.5px; font-weight: 700; color: #7dd3fc; letter-spacing: 0.05em; margin-bottom: 5px">✨ SPECULAR &amp; REFLECTIVE FINISH</div>
+              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-bottom: 6px">
+                <button type="button" class="chip-btn finish-preset-btn" data-finish="matte" style="justify-content:center; padding:3px 2px; font-size:9.5px" title="Soft matte architectural finish">Matte</button>
+                <button type="button" class="chip-btn finish-preset-btn" data-finish="satin" style="justify-content:center; padding:3px 2px; font-size:9.5px" title="Smooth satin sheen">Satin</button>
+                <button type="button" class="chip-btn finish-preset-btn" data-finish="plastic" style="justify-content:center; padding:3px 2px; font-size:9.5px; border-color:rgba(56,189,248,0.6); color:#bae6fd" title="Glossy molded ABS/acrylic shiny plastic (great for shop chairs &amp; counters!)">Plastic</button>
+                <button type="button" class="chip-btn finish-preset-btn" data-finish="lacquer" style="justify-content:center; padding:3px 2px; font-size:9.5px; border-color:rgba(251,191,36,0.55); color:#fde68a" title="High-gloss piano lacquer / mirror coat">Lacquer</button>
+              </div>
+              <div class="slider-row">
+                <span>Clearcoat Gloss</span>
+                <span id="valInspClearcoat" class="slider-val">0.00</span>
+              </div>
+              <input id="slInspClearcoat" type="range" min="0.0" max="1.0" step="0.02" value="0.0" class="studio-range" />
+              <div class="slider-row">
+                <span>Clearcoat Roughness</span>
+                <span id="valInspClearcoatRough" class="slider-val">0.08</span>
+              </div>
+              <input id="slInspClearcoatRough" type="range" min="0.01" max="0.60" step="0.01" value="0.08" class="studio-range" />
+              <div class="slider-row">
+                <span>Specular / Reflectivity (F0)</span>
+                <span id="valInspSpecF0" class="slider-val">0.80</span>
+              </div>
+              <input id="slInspSpecF0" type="range" min="0.0" max="1.5" step="0.05" value="0.8" class="studio-range" />
+              <div class="slider-row">
+                <span>Env Reflection Boost</span>
+                <span id="valInspEnvRefl" class="slider-val">1.00×</span>
+              </div>
+              <input id="slInspEnvRefl" type="range" min="0.0" max="2.5" step="0.05" value="1.0" class="studio-range" />
+            </div>
+
             <div class="slider-row">
               <span>Normal / Bump Depth</span>
               <span id="valInspBump" class="slider-val">0.80</span>

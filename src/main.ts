@@ -3791,6 +3791,26 @@ class ArchvizStudioProApp {
     (document.getElementById('valInspRough') as HTMLElement).textContent = rough.toFixed(2);
     (document.getElementById('slInspMetal') as HTMLInputElement).value = String(metal);
     (document.getElementById('valInspMetal') as HTMLElement).textContent = metal.toFixed(2);
+    const ccInt = mat.clearCoat?.isEnabled ? (mat.clearCoat.intensity ?? 0) : 0;
+    const ccRough = mat.clearCoat?.roughness ?? 0.08;
+    const specF0 = mat.metallicF0Factor ?? 0.8;
+    const envRefl = mat.environmentIntensity ?? 1.0;
+    const slCc = document.getElementById('slInspClearcoat') as HTMLInputElement | null;
+    const valCc = document.getElementById('valInspClearcoat');
+    if (slCc) slCc.value = String(ccInt);
+    if (valCc) valCc.textContent = ccInt.toFixed(2);
+    const slCcR = document.getElementById('slInspClearcoatRough') as HTMLInputElement | null;
+    const valCcR = document.getElementById('valInspClearcoatRough');
+    if (slCcR) slCcR.value = String(ccRough);
+    if (valCcR) valCcR.textContent = ccRough.toFixed(2);
+    const slF0 = document.getElementById('slInspSpecF0') as HTMLInputElement | null;
+    const valF0 = document.getElementById('valInspSpecF0');
+    if (slF0) slF0.value = String(specF0);
+    if (valF0) valF0.textContent = specF0.toFixed(2);
+    const slEnv = document.getElementById('slInspEnvRefl') as HTMLInputElement | null;
+    const valEnv = document.getElementById('valInspEnvRefl');
+    if (slEnv) slEnv.value = String(envRefl);
+    if (valEnv) valEnv.textContent = `${envRefl.toFixed(2)}×`;
     (document.getElementById('slInspBump') as HTMLInputElement).value = String(bump);
     (document.getElementById('valInspBump') as HTMLElement).textContent = bump.toFixed(2);
     (document.getElementById('slInspUv') as HTMLInputElement).value = String(uvScale);
@@ -8837,6 +8857,72 @@ class ArchvizStudioProApp {
     bindRange('slInspMetal', 'valInspMetal', (v) => v.toFixed(2), (v) => {
       const mat = this.getSelectedPrimaryMaterial();
       if (mat) mat.metallic = v;
+    });
+
+    // Helper: collect all unique PBRMaterials across single selection or multi-selected Material Group!
+    const getSelectedPbrMaterials = (): PBRMaterial[] => {
+      const mats = new Set<PBRMaterial>();
+      for (const n of this.multiSelectedNodes) {
+        if (n instanceof AbstractMesh && n.material instanceof PBRMaterial) mats.add(n.material);
+      }
+      if (mats.size === 0) {
+        const primary = this.getSelectedPrimaryMaterial();
+        if (primary) mats.add(primary);
+      }
+      return Array.from(mats);
+    };
+
+    bindRange('slInspClearcoat', 'valInspClearcoat', (v) => v.toFixed(2), (v) => {
+      for (const mat of getSelectedPbrMaterials()) {
+        mat.clearCoat.isEnabled = v > 0.01;
+        mat.clearCoat.intensity = v;
+        if (v > 0.01 && !mat.clearCoat.indexOfRefraction) mat.clearCoat.indexOfRefraction = 1.5;
+      }
+    });
+    bindRange('slInspClearcoatRough', 'valInspClearcoatRough', (v) => v.toFixed(2), (v) => {
+      for (const mat of getSelectedPbrMaterials()) {
+        mat.clearCoat.roughness = v;
+        if (mat.clearCoat.intensity > 0.01) mat.clearCoat.isEnabled = true;
+      }
+    });
+    bindRange('slInspSpecF0', 'valInspSpecF0', (v) => v.toFixed(2), (v) => {
+      for (const mat of getSelectedPbrMaterials()) {
+        mat.metallicF0Factor = v;
+        mat.directIntensity = Math.max(0.75, Math.min(1.6, 0.85 + v * 0.35));
+      }
+    });
+    bindRange('slInspEnvRefl', 'valInspEnvRefl', (v) => `${v.toFixed(2)}×`, (v) => {
+      for (const mat of getSelectedPbrMaterials()) {
+        mat.environmentIntensity = v;
+      }
+    });
+    document.querySelectorAll<HTMLElement>('.finish-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.getAttribute('data-finish');
+        const mats = getSelectedPbrMaterials();
+        if (!preset || mats.length === 0) return;
+        const cfg: Record<string, { rough: number; metal: number; cc: number; ccRough: number; f0: number; env: number; label: string }> = {
+          matte:   { rough: 0.86, metal: 0.0,  cc: 0.0,  ccRough: 0.35, f0: 0.35, env: 0.72, label: 'Matte Finish' },
+          satin:   { rough: 0.42, metal: 0.02, cc: 0.28, ccRough: 0.22, f0: 0.65, env: 1.15, label: 'Satin Sheen' },
+          plastic: { rough: 0.14, metal: 0.0,  cc: 0.96, ccRough: 0.05, f0: 1.15, env: 1.65, label: '✨ Glossy Plastic (ABS/Acrylic)' },
+          lacquer: { rough: 0.05, metal: 0.04, cc: 1.0,  ccRough: 0.02, f0: 1.45, env: 2.10, label: '💎 High-Gloss Lacquer' },
+        };
+        const p = cfg[preset];
+        if (!p) return;
+        for (const mat of mats) {
+          mat.roughness = p.rough;
+          mat.metallic = p.metal;
+          mat.clearCoat.isEnabled = p.cc > 0.01;
+          mat.clearCoat.intensity = p.cc;
+          mat.clearCoat.roughness = p.ccRough;
+          mat.clearCoat.indexOfRefraction = 1.52;
+          mat.metallicF0Factor = p.f0;
+          mat.environmentIntensity = p.env;
+          mat.enableSpecularAntiAliasing = true;
+        }
+        this.syncSelectedInspectors();
+        this.toast(`Applied ${p.label} to selected surface!`);
+      });
     });
     bindRange('slInspBump', 'valInspBump', (v) => v.toFixed(2), (v) => {
       const mat = this.getSelectedPrimaryMaterial();
