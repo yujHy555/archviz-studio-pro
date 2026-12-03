@@ -1235,7 +1235,7 @@ class ArchvizStudioProApp {
     // 2. Load the user's new bespoke Villa Solis (.GLB) as the Default Villa + Mixamo characters IN PARALLEL!
     this.setScenePreloader(48, 'Loading Villa Solis & Characters', 'Staging bespoke Villa Solis architecture, 2K HDRI & Mixamo rigs...');
     await Promise.all([
-      this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence'),
+      this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence', undefined, true),
       this.charController.preloadCharacters(CHARACTER_ROSTER),
     ]);
 
@@ -2052,7 +2052,8 @@ class ArchvizStudioProApp {
   private async loadBlenderBuildingFromUrl(
     url: string,
     displayName: string,
-    presetId?: string
+    presetId?: string,
+    keepPreloaderOpen = false
   ): Promise<void> {
     // Bump loadGeneration immediately so any in-flight default blueprint furniture/IES spawning cancels cleanly!
     const gen = ++this.loadGeneration;
@@ -2140,7 +2141,7 @@ class ArchvizStudioProApp {
       this.recordUndoState();
       this.toast(`🏠 Loaded "${displayName}" with Triple-AAA PBR materials & walkthrough collision ready!`);
     } finally {
-      this.hideScenePreloader();
+      if (!keepPreloaderOpen) this.hideScenePreloader();
     }
   }
 
@@ -2981,9 +2982,11 @@ class ArchvizStudioProApp {
           envIntensity: this.scene.environmentIntensity,
         };
       }
-      // 1. Strip Horizons, Clouds, Hero Clouds & Outer Ground Planes (keep ONLY centre plane!)
+      // 1. Strip Horizons, Concentric Ring PNGs, Clouds, Hero Clouds & Outer Ground Planes (strict template isolation!)
       this.horizonBackdrop.setInfiniteHorizonEnabled(false);
       this.horizonBackdrop.setBackdropPreset('off');
+      this.superDuperHorizons?.closeWorkspace();
+      this.superDuperHorizons?.setAllRingsVisible(false);
       this.skyClouds.setEnabled(false);
       this.aerialHeroClouds.setEnabled(false);
       for (const m of this.scene.meshes) {
@@ -3099,6 +3102,7 @@ class ArchvizStudioProApp {
         this.scene.environmentIntensity = this.savedExteriorState.envIntensity;
         this.savedExteriorState = null;
       }
+      this.superDuperHorizons?.setAllRingsVisible(true);
       for (const m of this.scene.meshes) {
         if (!m || m.isDisposed()) continue;
         if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
@@ -3800,7 +3804,9 @@ class ArchvizStudioProApp {
     const cached = this.texPreviewCache.get(tex);
     if (cached) return cached;
     const url = tex.url || '';
-    if (/^(data:)/i.test(url)) {
+    // IMPORTANT: Babylon glTF loader names internal embedded textures "data:<file>_0" (NOT a valid image data URI!).
+    // Only treat actual "data:image/..." strings as directly renderable!
+    if (/^data:image\//i.test(url)) {
       this.texPreviewCache.set(tex, url);
       return url;
     }
@@ -4010,7 +4016,7 @@ class ArchvizStudioProApp {
       if (tex && tex instanceof Texture) {
         const url = tex.url || '';
         const cached = this.texPreviewCache.get(tex);
-        const isRenderableUrl = /^(\/|https?:|data:|blob:)/i.test(url);
+        const isRenderableUrl = /^(\/|https?:|data:image\/|blob:)/i.test(url);
         if (cached) {
           thumbEl.style.backgroundImage = `url('${cached}')`;
           thumbEl.style.backgroundSize = 'cover';
@@ -8171,36 +8177,80 @@ class ArchvizStudioProApp {
   }
 
   private deleteSelected(): void {
+    const pushUndoAct = (label: string, undo: () => void, redo: () => void) => {
+      this.quickUndoStack.push({ label, undo, redo });
+      if (this.quickUndoStack.length > 60) this.quickUndoStack.shift();
+      this.quickRedoStack = [];
+      this.syncUndoRedoButtons();
+    };
+
     const selectedPool = this.superDuperPools?.getPoolByMesh(this.selectedNode as AbstractMesh | TransformNode | null);
     if (selectedPool) {
+      const beforePools = this.superDuperPools.exportAll();
       this.superDuperPools.deletePool(selectedPool);
+      const afterPools = this.superDuperPools.exportAll();
       this.clearSelection();
-      this.toast('🗑️ Deleted Super Duper Pool');
+      pushUndoAct(
+        'Delete Pool',
+        () => { this.superDuperPools.restoreAll(beforePools); this.renderOutlinerTree(); },
+        () => { this.superDuperPools.restoreAll(afterPools); this.renderOutlinerTree(); }
+      );
+      this.toast('🗑️ Deleted Super Duper Pool — Press Ctrl+Z to Undo');
       return;
     }
     const selectedBedId = this.superDuperFlowerBeds?.getBedIdFromMesh(this.selectedNode as AbstractMesh | null);
     if (selectedBedId) {
+      const beforeBeds = this.superDuperFlowerBeds.exportAll();
       this.superDuperFlowerBeds.deleteFlowerBed(selectedBedId);
+      const afterBeds = this.superDuperFlowerBeds.exportAll();
       this.clearSelection();
-      this.toast('🗑️ Deleted Super Duper Flower Bed');
+      pushUndoAct(
+        'Delete Flower Bed',
+        () => { this.superDuperFlowerBeds.restoreAll(beforeBeds); this.renderOutlinerTree(); },
+        () => { this.superDuperFlowerBeds.restoreAll(afterBeds); this.renderOutlinerTree(); }
+      );
+      this.toast('🗑️ Deleted Super Duper Flower Bed — Press Ctrl+Z to Undo');
       return;
     }
     if (this.selectedFurniture) {
-      const label = this.selectedFurniture.name;
-      for (const m of this.selectedFurniture.meshes) m.dispose();
-      this.selectedFurniture.root.dispose();
-      this.matMgr.placedModels = this.matMgr.placedModels.filter((x) => x !== this.selectedFurniture);
-      this.clearSelection();
-      this.syncBlueprintOverlayCanvas();
-      this.renderOutlinerTree();
-      this.recordUndoState();
+      const item = this.selectedFurniture;
+      const label = item.name;
+      const doDelete = () => {
+        item.root.setEnabled(false);
+        this.matMgr.placedModels = this.matMgr.placedModels.filter((x) => x !== item);
+        this.clearSelection();
+        this.syncBlueprintOverlayCanvas();
+        this.renderOutlinerTree();
+      };
+      const doRestore = () => {
+        item.root.setEnabled(true);
+        if (!this.matMgr.placedModels.includes(item)) this.matMgr.placedModels.push(item);
+        this.syncBlueprintOverlayCanvas();
+        this.renderOutlinerTree();
+        this.selectFurnitureItem(item);
+      };
+      doDelete();
+      pushUndoAct(`Delete "${label}"`, doRestore, doDelete);
       this.toast(`Deleted "${label}" — Press Ctrl+Z to Undo`);
     } else if (this.selectedIesLight) {
-      const label = this.selectedIesLight.name;
-      this.iesSystem.removeLight(this.selectedIesLight.uid);
-      this.clearSelection();
-      this.renderOutlinerTree();
-      this.recordUndoState();
+      const lightObj = this.selectedIesLight;
+      const label = lightObj.name;
+      const doDelete = () => {
+        lightObj.light.setEnabled(false);
+        lightObj.root.setEnabled(false);
+        this.iesSystem.placedLights = this.iesSystem.placedLights.filter((x) => x !== lightObj);
+        this.clearSelection();
+        this.renderOutlinerTree();
+      };
+      const doRestore = () => {
+        lightObj.light.setEnabled(true);
+        lightObj.root.setEnabled(true);
+        if (!this.iesSystem.placedLights.includes(lightObj)) this.iesSystem.placedLights.push(lightObj);
+        this.renderOutlinerTree();
+        this.selectIesLight(lightObj);
+      };
+      doDelete();
+      pushUndoAct(`Delete IES Light "${label}"`, doRestore, doDelete);
       this.toast(`Deleted IES Light "${label}" — Press Ctrl+Z to Undo`);
     } else if (this.selectedNode instanceof TransformNode && this.selectedNode.metadata?.playerPuppetKind === 'npc') {
       const npcId = this.selectedNode.metadata?.npcId as string | undefined;
@@ -8209,15 +8259,38 @@ class ArchvizStudioProApp {
         this.clearSelection();
         this.toast('Removed selected Background NPC & spline loop');
       }
-    } else if (this.selectedNode instanceof AbstractMesh) {
-      const mesh = this.selectedNode;
-      const label = this.getSelectedLabel();
-      mesh.isVisible = false;
-      mesh.isPickable = false;
-      this.hiddenArchMeshNames.add(mesh.name);
-      this.clearSelection();
-      this.renderOutlinerTree();
-      this.recordUndoState();
+    } else {
+      // Support deleting single OR multi-selected architectural / shop components with strict LIFO instant Undo!
+      const targets: AbstractMesh[] = [];
+      for (const n of this.multiSelectedNodes) {
+        if (n instanceof AbstractMesh && !n.isDisposed()) targets.push(n);
+      }
+      if (targets.length === 0 && this.selectedNode instanceof AbstractMesh && !this.selectedNode.isDisposed()) {
+        targets.push(this.selectedNode);
+      }
+      if (targets.length === 0) return;
+      const label = targets.length > 1 ? `${targets.length} Components` : this.getSelectedLabel();
+      const doDelete = () => {
+        for (const m of targets) {
+          m.isVisible = false;
+          m.isPickable = false;
+          this.hiddenArchMeshNames.add(m.name);
+        }
+        this.clearSelection();
+        this.renderOutlinerTree();
+      };
+      const doRestore = () => {
+        for (const m of targets) {
+          if (m.isDisposed()) continue;
+          m.isVisible = true;
+          m.isPickable = true;
+          this.hiddenArchMeshNames.delete(m.name);
+        }
+        this.renderOutlinerTree();
+        if (targets.length === 1) this.selectArchMesh(targets[0]);
+      };
+      doDelete();
+      pushUndoAct(`Delete "${label}"`, doRestore, doDelete);
       this.toast(`Deleted "${label}" — Press Ctrl+Z to Undo`);
     }
   }
@@ -8698,54 +8771,63 @@ class ArchvizStudioProApp {
       setProjChip('btnLoad4BedDouble');
       this.activeTemplateId = 'villa_solis';
       this.isShopFitterScene = false;
+      this.setScenePreloader(15, 'Switching to Villa Solis', 'Preparing exterior residence, 3-plane estate terrain & horizons...');
       this.applyShopFitterStudioMode(false);
       resetSceneForTemplate();
-      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(async () => {
-        this.applyDefaultLowpolyManStyle();
-        const restored = await this.tryRestoreDevDefaultScene('villa_solis');
-        // Guarantee Ground Planes 2 & 3 are ALWAYS restored & visible in Villa Solis even if deleted/hidden in Shop Fitter!
-        this.horizonBackdrop.setInfiniteHorizonEnabled(true);
-        if (this.horizonBackdrop.currentPreset === 'off') {
-          this.horizonBackdrop.setBackdropPreset('mountains');
-        }
-        this.initUnified3PlaneGround();
-        for (const m of this.scene.meshes) {
-          if (!m || m.isDisposed()) continue;
-          if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
-            m.setEnabled(true);
-            m.isVisible = true;
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence', undefined, true)
+        .then(async () => {
+          this.setScenePreloader(88, 'Restoring Villa Solis', 'Applying materials, horizons & 3-plane ground...');
+          this.applyDefaultLowpolyManStyle();
+          const restored = await this.tryRestoreDevDefaultScene('villa_solis');
+          this.horizonBackdrop.setInfiniteHorizonEnabled(true);
+          if (this.horizonBackdrop.currentPreset === 'off') {
+            this.horizonBackdrop.setBackdropPreset('mountains');
           }
-        }
-        this.toast(
-          restored
-            ? '🏛️ Loaded Villa Solis with your saved Dev Zone Default (all 3 ground planes restored)!'
-            : '🏛️ Loaded fresh Villa Solis default scene (all 3 ground planes active)'
-        );
-      });
+          this.initUnified3PlaneGround();
+          for (const m of this.scene.meshes) {
+            if (!m || m.isDisposed()) continue;
+            if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
+              m.setEnabled(true);
+              m.isVisible = true;
+            }
+          }
+          await this.waitForGpuSceneReady(1800);
+          this.toast(
+            restored
+              ? '🏛️ Loaded Villa Solis with your saved Dev Zone Default!'
+              : '🏛️ Loaded fresh Villa Solis default scene (all 3 ground planes active)'
+          );
+        })
+        .finally(() => this.hideScenePreloader());
     });
     document.getElementById('btnLoadShopFitter')?.addEventListener('click', () => {
       setProjChip('btnLoadShopFitter');
       this.activeTemplateId = 'shop_fitter';
       this.isShopFitterScene = true;
+      this.setScenePreloader(15, 'Switching to Shop Fitter Studio', 'Preparing 1:1 retail interior & studio lighting...');
       resetSceneForTemplate();
-      void this.loadBlenderBuildingFromUrl('/assets/buildings/shop_fitter_default.glb', 'Shop Fitter — Indoor Retail Studio').then(async () => {
-        this.applyDefaultLowpolyManStyle();
-        this.applyShopFitterStudioMode(true);
-        const restored = await this.tryRestoreDevDefaultScene('shop_fitter');
-        if (restored) {
-          // Keep exterior horizons & clouds culled without overwriting the restored Shop Studio lighting mood/sliders!
-          this.horizonBackdrop.setInfiniteHorizonEnabled(false);
-          this.horizonBackdrop.setBackdropPreset('off');
-          this.skyClouds.setEnabled(false);
-          this.aerialHeroClouds.setEnabled(false);
-        }
-        this.charController?.refreshArchitectureCache();
-        this.toast(
-          restored
-            ? '🏪 Loaded Shop Fitter Studio with your saved Dev Zone Default!'
-            : '🏪 Shop Fitter Studio loaded (65-draw-call optimized • Next-Gen Studio Lighting • Interior-Confined Walkthrough!)'
-        );
-      });
+      void this.loadBlenderBuildingFromUrl('/assets/buildings/shop_fitter_default.glb', 'Shop Fitter — Indoor Retail Studio', undefined, true)
+        .then(async () => {
+          this.setScenePreloader(88, 'Finalizing Shop Fitter Studio', 'Configuring studio lighting, interior shadows & saved defaults...');
+          this.applyDefaultLowpolyManStyle();
+          this.applyShopFitterStudioMode(true);
+          const restored = await this.tryRestoreDevDefaultScene('shop_fitter');
+          if (restored) {
+            this.horizonBackdrop.setInfiniteHorizonEnabled(false);
+            this.horizonBackdrop.setBackdropPreset('off');
+            this.superDuperHorizons?.setAllRingsVisible(false);
+            this.skyClouds.setEnabled(false);
+            this.aerialHeroClouds.setEnabled(false);
+          }
+          this.charController?.refreshArchitectureCache();
+          await this.waitForGpuSceneReady(1800);
+          this.toast(
+            restored
+              ? '🏪 Loaded Shop Fitter Studio with your saved Dev Zone Default!'
+              : '🏪 Shop Fitter Studio loaded (Next-Gen Studio Lighting • 3rd-Person Walkthrough Ready!)'
+          );
+        })
+        .finally(() => this.hideScenePreloader());
     });
 
     // Exploded Axonometric Storey Button

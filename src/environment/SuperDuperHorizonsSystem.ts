@@ -125,6 +125,20 @@ export class SuperDuperHorizonsSystem {
     }
   }
 
+  /** Cleanly hides/restores all concentric horizon rings & PNG billboard cards when switching between Villa & Shop Fitter templates! */
+  public setAllRingsVisible(visible: boolean): void {
+    for (const r of this.rings) {
+      if (r.root && !r.root.isDisposed()) r.root.setEnabled(visible);
+      for (const c of r.cards) {
+        if (c.mesh && !c.mesh.isDisposed()) {
+          c.mesh.setEnabled(visible);
+          c.mesh.isVisible = visible;
+        }
+      }
+    }
+    if (!visible) this.setGuidesVisible(false);
+  }
+
   public openWorkspace(panelBodyEl: HTMLElement): void {
     if (!this.active) {
       this.active = true;
