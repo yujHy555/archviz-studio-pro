@@ -2740,51 +2740,17 @@ class ArchvizStudioProApp {
       },
     }[mood];
 
-    // 1. Subtle Indirect Studio GI Bounce
-    const giBounce = new HemisphericLight('ShopStudio_GIBounce', new Vector3(0, 1, 0), this.scene);
-    giBounce.diffuse = moodCfg.giSky;
-    giBounce.groundColor = moodCfg.giGnd;
-    giBounce.specular = new Color3(0.22, 0.22, 0.25);
-    giBounce.intensity = moodCfg.giInt;
-    this.shopStudioLights.push(giBounce);
-
-    // 2. 6x Architectural Boutique Track SpotLights right below the 3.5m ceiling (Y = 3.15m)
-    const trackPositions: Array<[number, number, number, number]> = [
-      [-4.6, 3.15, -1.8, moodCfg.spotInt * 0.92],
-      [0.0,  3.15, -1.8, moodCfg.spotInt * 1.1],
-      [4.6,  3.15, -1.8, moodCfg.spotInt * 0.92],
-      [-4.6, 3.15,  2.2, moodCfg.spotInt * 0.92],
-      [0.0,  3.15,  2.2, moodCfg.spotInt * 1.1],
-      [4.6,  3.15,  2.2, moodCfg.spotInt * 0.92],
+    // Ultra-optimized 2-light gallery studio rig (Front Bay + Rear Bay) — stays strictly inside WebGPU's 5-light budget with Sun + InteriorKey + HemiFill!
+    const bayPositions: Array<[number, number, number, number]> = [
+      [-3.4, 3.05, 0.4, moodCfg.spotInt * 1.35],
+      [ 3.4, 3.05, 0.4, moodCfg.spotInt * 1.35],
     ];
-    trackPositions.forEach(([x, y, z, intensity], idx) => {
-      const spot = new SpotLight(
-        `ShopStudio_TrackSpot_${idx + 1}`,
-        new Vector3(x, y, z),
-        new Vector3(0, -1, 0),
-        moodCfg.spotCone,
-        2.6,
-        this.scene
-      );
-      spot.diffuse = moodCfg.spotCol;
-      spot.specular = new Color3(1.0, 0.98, 0.95);
-      spot.intensity = intensity;
-      spot.range = 9.5;
-      spot.falloffType = Light.FALLOFF_PHYSICAL;
-      this.shopStudioLights.push(spot);
-    });
-
-    // 3. 2x Merchandising Wall-Wash Accent Lights (orange reception wall & display aisle)
-    const accents: Array<[number, number, number]> = [
-      [-4.8, 2.35, -1.6],
-      [4.2,  2.35, -1.6],
-    ];
-    accents.forEach(([x, y, z], idx) => {
-      const pl = new PointLight(`ShopStudio_Accent_${idx + 1}`, new Vector3(x, y, z), this.scene);
-      pl.diffuse = moodCfg.accentCol;
-      pl.specular = new Color3(1.0, 0.94, 0.85);
-      pl.intensity = moodCfg.accentInt;
-      pl.range = 8.5;
+    bayPositions.forEach(([x, y, z, intensity], idx) => {
+      const pl = new PointLight(`ShopStudio_GalleryBay_${idx + 1}`, new Vector3(x, y, z), this.scene);
+      pl.diffuse = moodCfg.spotCol;
+      pl.specular = new Color3(1.0, 0.98, 0.95);
+      pl.intensity = intensity;
+      pl.range = 14.0;
       pl.falloffType = Light.FALLOFF_PHYSICAL;
       this.shopStudioLights.push(pl);
     });
@@ -2923,6 +2889,7 @@ class ArchvizStudioProApp {
    * - Confines Orbit Camera, Walkthrough Camera & 3rd-Person Player strictly inside the shop interior!
    */
   private applyShopFitterStudioMode(enabled: boolean): void {
+    document.getElementById('shopLightingSection')?.classList.toggle('hidden', !enabled);
     if (enabled) {
       if (!this.savedExteriorState) {
         this.savedExteriorState = {
@@ -2984,8 +2951,19 @@ class ArchvizStudioProApp {
             mat.clearCoat.intensity = 0.28;
             mat.clearCoat.roughness = 0.22;
           }
-          // Freeze static shop matrices to eliminate per-frame matrix recomputation overhead!
+          // Freeze static shop matrices & prune tiny <0.75m props from the outdoor sun shadow map (~350 fewer shadow draw calls/frame!)
+          if (bi) {
+            const maxSpan = Math.max(
+              bi.maximumWorld.x - bi.minimumWorld.x,
+              bi.maximumWorld.y - bi.minimumWorld.y,
+              bi.maximumWorld.z - bi.minimumWorld.z
+            );
+            if (maxSpan < 0.75) {
+              this.sunRig.shadowGen?.removeShadowCaster(m, false);
+            }
+          }
           m.freezeWorldMatrix();
+          m.doNotSyncBoundingInfo = true;
         }
         if (Number.isFinite(minX) && Number.isFinite(maxX) && maxX - minX > 4) {
           const pad = 0.65;

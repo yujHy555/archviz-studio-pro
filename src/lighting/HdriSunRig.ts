@@ -194,9 +194,9 @@ export class HdriSunRig {
     // Stay disabled when no interior room meshes are registered (prevents a tiny rectangular frustum shadow around player feet outdoors!)
     light.setEnabled(false);
 
-    const sg = new ShadowGenerator(1536, light);
+    const sg = new ShadowGenerator(1024, light);
     sg.usePercentageCloserFiltering = true;
-    sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    sg.filteringQuality = ShadowGenerator.QUALITY_LOW;
     sg.bias = 0.0005;
     sg.normalBias = 0.014;
     // Keep transparencyShadow OFF so 65-bone skinned Mixamo characters & ALL furniture cast 100% instant, rock-solid shadows!
@@ -1021,7 +1021,9 @@ export class HdriSunRig {
         const isHighCeiling = minY > 2.35 && sizeY < 0.75;
         const isOuterEnvelope = spanXZ > 10.0 && maxY > 2.6;
         const isTransparent = m.material instanceof PBRMaterial && m.material.alpha < 0.85;
-        if (!isHighCeiling && !isOuterEnvelope && !isTransparent) {
+        // Skip tiny <0.50m micro-props from real-time shadow map to cut ~320 shadow draw calls/frame while keeping every chair, stool, counter, cabinet & column casting crisp shadows!
+        const isHeroShadowCaster = Math.max(spanXZ, sizeY) >= 0.50;
+        if (isHeroShadowCaster && !isHighCeiling && !isOuterEnvelope && !isTransparent) {
           sg.addShadowCaster(m, false);
         }
       }

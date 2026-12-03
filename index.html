@@ -1663,6 +1663,27 @@
           </div>
         </div>
 
+        <!-- SHOP FITTER NEXT-GEN INTERIOR STUDIO LIGHTING MOODS (TOP OF RIGHT DOCK WHEN IN SHOP FITTER) -->
+        <div id="shopLightingSection" class="hidden" style="margin-bottom: 10px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(251, 191, 36, 0.5);">
+          <div style="font-size: 10px; font-weight: 700; color: #fde68a; letter-spacing: 0.05em; margin-bottom: 6px">🏪 SHOP FITTER STUDIO LIGHTING MOODS</div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px">
+            <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10.5px" title="Raking sunlight through left glass storefront + 6x sharper shadow frustum (Blender Cycles look)">☀️ Daylight Storefront</button>
+            <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
+            <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial Studio</button>
+            <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
+          </div>
+          <div class="slider-row">
+            <span>Interior Ambient / Fill</span>
+            <span id="valShopAmbientFill" class="slider-val">0.35</span>
+          </div>
+          <input id="slShopAmbientFill" type="range" min="0.0" max="1.5" step="0.05" value="0.35" class="studio-range" />
+          <div class="slider-row">
+            <span>Interior Shadow Key Light</span>
+            <span id="valShopInteriorKey" class="slider-val">1.25</span>
+          </div>
+          <input id="slShopInteriorKey" type="range" min="0.0" max="2.5" step="0.05" value="1.25" class="studio-range" />
+        </div>
+
         <!-- NEXT-GEN GRAPHICS API (WEBGPU DX12/VULKAN + WEBGL2 FALLBACK) -->
         <div class="section-heading">GRAPHICS ENGINE (GPU API)</div>
         <div class="slider-group" style="margin-bottom: 8px">
@@ -2032,27 +2053,6 @@
         <div id="hdriGrid" class="hdri-grid"></div>
 
         <div class="divider"></div>
-
-        <!-- SHOP FITTER NEXT-GEN INTERIOR STUDIO LIGHTING MOODS -->
-        <div id="shopLightingSection" style="margin-bottom: 10px; padding: 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(251, 191, 36, 0.35);">
-          <div style="font-size: 10px; font-weight: 700; color: #fde68a; letter-spacing: 0.05em; margin-bottom: 6px">🏪 SHOP FITTER STUDIO LIGHTING MOODS</div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px">
-            <button id="btnShopMoodDaylight" type="button" class="chip-btn active" style="justify-content:center; font-size:10.5px" title="Raking sunlight through left glass storefront + 6x sharper shadow frustum (Blender Cycles look)">☀️ Daylight Storefront</button>
-            <button id="btnShopMoodBoutique" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Dramatic warm 3200K spotlight pools + glowing ceiling LEDs">✨ Evening Boutique</button>
-            <button id="btnShopMoodCommercial" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Bright 4500K even high-CRI retail merchandising light">🎬 Commercial Studio</button>
-            <button id="btnShopMoodShowcase" type="button" class="chip-btn" style="justify-content:center; font-size:10.5px" title="Moody blue-hour exterior + warm display-case accent glow">🌙 After-Hours</button>
-          </div>
-          <div class="slider-row">
-            <span>Interior Ambient / Fill</span>
-            <span id="valShopAmbientFill" class="slider-val">0.35</span>
-          </div>
-          <input id="slShopAmbientFill" type="range" min="0.0" max="1.5" step="0.05" value="0.35" class="studio-range" />
-          <div class="slider-row">
-            <span>Interior Shadow Key Light</span>
-            <span id="valShopInteriorKey" class="slider-val">1.25</span>
-          </div>
-          <input id="slShopInteriorKey" type="range" min="0.0" max="2.5" step="0.05" value="1.25" class="studio-range" />
-        </div>
 
         <div class="section-heading">SUN COMPASS &amp; EXPOSURE</div>
         <div class="preset-grid">
