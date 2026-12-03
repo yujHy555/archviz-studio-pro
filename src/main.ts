@@ -3050,7 +3050,7 @@ class ArchvizStudioProApp {
       }
       for (const m of this.scene.meshes) {
         if (!m || m.isDisposed()) continue;
-        if (m.name.startsWith('TerrainOuterCollar_')) {
+        if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
           m.setEnabled(true);
           m.isVisible = true;
         }
