@@ -5,6 +5,8 @@ import {
   PointLight,
   ShadowGenerator,
   HDRCubeTexture,
+  HDRTools,
+  RawTexture,
   Texture,
   Vector3,
   Color3,
@@ -14,6 +16,7 @@ import {
   ColorCurves,
   Camera,
   Mesh,
+  MeshBuilder,
   LinesMesh,
   AbstractMesh,
   InstancedMesh,
@@ -58,10 +61,11 @@ export class HdriSunRig {
   public hdriLibrary: HdriLibraryItem[] = [];
   public activeHdriId = 'jhb_partly_cloudy_2k';
   private hdriCache = new Map<string, HDRCubeTexture>();
-  private skyboxHdriCache = new Map<string, HDRCubeTexture>();
+  private equirectSkyCache = new Map<string, RawTexture>();
   private activeHdri: HDRCubeTexture | null = null;
-  private activeSkyHdri: HDRCubeTexture | null = null;
   private skyboxMesh: Mesh | null = null;
+  private skyboxMat: PBRMaterial | null = null;
+  private skyLoadSeq = 0;
   public skyboxVisibleByUser = true;
   private activeCameras: Camera[] = [];
 
@@ -447,6 +451,97 @@ export class HdriSunRig {
     return this.hdriLibrary;
   }
 
+  /**
+   * Decodes a raw equirectangular .HDR file directly into a crisp native-resolution 2K/4K RawTexture
+   * with hardware Trilinear + 16x Anisotropic filtering & ACES Filmic cloud tone mapping.
+   * Completely bypasses Babylon's nearest-neighbor PanoramaToCubeMap conversion (ZERO blocky pixels!).
+   */
+  private async loadCrispEquirectSkyTexture(id: string, url: string): Promise<RawTexture | null> {
+    const cached = this.equirectSkyCache.get(id);
+    if (cached) return cached;
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      const info = HDRTools.RGBE_ReadHeader(buf);
+      const floatRgb = HDRTools.RGBE_ReadPixels(buf, info);
+      const w = info.width;
+      const h = info.height;
+      const rgba = new Uint8Array(w * h * 4);
+      // ACES Filmic tone curve + crisp photographic sky contrast & saturation (zero banding, zero clipped clouds!)
+      const exp = 1.05;
+      const aces = (x: number): number => {
+        const a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+        const v = (x * (a * x + b)) / (x * (c * x + d) + e);
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+      };
+      for (let i = 0, j = 0; i < w * h * 3; i += 3, j += 4) {
+        let r = aces(floatRgb[i] * exp);
+        let g = aces(floatRgb[i + 1] * exp);
+        let b = aces(floatRgb[i + 2] * exp);
+        // Subtle photographic sky saturation lift (+14%)
+        const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+        r = Math.max(0, Math.min(1, lum + (r - lum) * 1.14));
+        g = Math.max(0, Math.min(1, lum + (g - lum) * 1.14));
+        b = Math.max(0, Math.min(1, lum + (b - lum) * 1.14));
+        // sRGB gamma encode for razor-crisp display without double tone-mapping
+        rgba[j]     = Math.round(Math.pow(r, 1 / 2.2) * 255);
+        rgba[j + 1] = Math.round(Math.pow(g, 1 / 2.2) * 255);
+        rgba[j + 2] = Math.round(Math.pow(b, 1 / 2.2) * 255);
+        rgba[j + 3] = 255;
+      }
+      // invertY = true aligns equirectangular top=zenith cleanly onto Babylon's sphere UVs!
+      const rawTex = RawTexture.CreateRGBATexture(
+        rgba,
+        w,
+        h,
+        this.scene,
+        true,
+        true,
+        Texture.TRILINEAR_SAMPLINGMODE
+      );
+      rawTex.wrapU = Texture.WRAP_ADDRESSMODE;
+      rawTex.wrapV = Texture.CLAMP_ADDRESSMODE;
+      rawTex.anisotropicFilteringLevel = 16;
+      this.equirectSkyCache.set(id, rawTex);
+      return rawTex;
+    } catch (err) {
+      console.warn('[HdriSunRig] Crisp equirectangular HDR sky decode fallback:', err);
+      return null;
+    }
+  }
+
+  private ensureCrispSkyDome(): PBRMaterial {
+    if (!this.skyboxMesh || this.skyboxMesh.isDisposed()) {
+      const dome = MeshBuilder.CreateSphere(
+        'ArchvizCrispHdriSkyDome',
+        { diameter: 6400, segments: 64, sideOrientation: Mesh.BACKSIDE },
+        this.scene
+      );
+      dome.infiniteDistance = true;
+      dome.isPickable = false;
+      dome.receiveShadows = false;
+      dome.renderingGroupId = 0;
+      dome.rotation.y = Math.PI * 0.5;
+      this.skyboxMesh = dome;
+    }
+    if (!this.skyboxMat) {
+      const mat = new PBRMaterial('ArchvizCrispHdriSkyMat', this.scene);
+      mat.unlit = true;
+      mat.albedoColor = Color3.White();
+      mat.disableDepthWrite = true;
+      mat.fogEnabled = false;
+      mat.backFaceCulling = false;
+      if (mat.imageProcessingConfiguration) {
+        mat.imageProcessingConfiguration.isEnabled = false; // Already ACES Filmic tone-mapped cleanly in native equirectangular pass!
+      }
+      this.skyboxMat = mat;
+    }
+    this.skyboxMesh.material = this.skyboxMat;
+    this.skyboxMesh.isVisible = this.skyboxVisibleByUser && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
+    return this.skyboxMat;
+  }
+
   public selectHdriById(id: string): HdriLibraryItem | undefined {
     const item = this.hdriLibrary.find((h) => h.id === id);
     if (!item) return undefined;
@@ -454,50 +549,29 @@ export class HdriSunRig {
 
     let tex = this.hdriCache.get(id);
     if (!tex) {
-      // Prefiltered PMREM cubemap for physically-accurate GGX IBL lighting & reflections
-      tex = new HDRCubeTexture(item.url, this.scene, 1024, false, true, false, true);
+      // Prefiltered PMREM cubemap strictly for physically-accurate GGX IBL lighting & reflections
+      tex = new HDRCubeTexture(item.url, this.scene, 512, false, true, false, true);
       tex.anisotropicFilteringLevel = 16;
       tex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
       this.hdriCache.set(id, tex);
     }
 
-    // Dedicated 1:1 native-resolution HDRI skybox cubemap (512px = exact 2048/4 per 90° face -> ZERO 2x2 nearest-neighbor blockiness!)
-    // with Trilinear mipmaps & subtle 0.018 anti-aliasing smoothing for silky, crisp photographic clouds!
-    let skyTex = this.skyboxHdriCache.get(id);
-    if (!skyTex) {
-      skyTex = new HDRCubeTexture(item.url, this.scene, 512, false, true, false, false);
-      skyTex.anisotropicFilteringLevel = 16;
-      skyTex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
-      this.skyboxHdriCache.set(id, skyTex);
-    }
-
     this.activeHdri = tex;
-    this.activeSkyHdri = skyTex;
     this.scene.environmentTexture = tex;
     this.scene.environmentIntensity = this.skyExposure;
 
-    if (this.skyboxMesh) {
-      this.skyboxMesh.dispose();
-      this.skyboxMesh = null;
-    }
-    this.skyboxMesh = this.scene.createDefaultSkybox(skyTex, true, 3600, 0.018, false);
-    if (this.skyboxMesh) {
-      this.skyboxMesh.isPickable = false;
-      this.skyboxMesh.isVisible = this.skyboxVisibleByUser && (this.shadingMode === 'rendered' || this.shadingMode === 'material');
-      if (this.skyboxMesh.material) {
-        this.skyboxMesh.material.disableDepthWrite = true;
-        const skyMat = this.skyboxMesh.material as PBRMaterial;
-        if (skyMat.imageProcessingConfiguration) {
-          skyMat.imageProcessingConfiguration.contrast = 1.28;
-          skyMat.imageProcessingConfiguration.exposure = 1.06;
-          skyMat.imageProcessingConfiguration.colorCurvesEnabled = true;
-          if (!skyMat.imageProcessingConfiguration.colorCurves) {
-            skyMat.imageProcessingConfiguration.colorCurves = new ColorCurves();
-          }
-          // Vivid photographic cerulean sky & crisp bright sunlit cumulus clouds (CELEST House reference clarity!)
-          skyMat.imageProcessingConfiguration.colorCurves.globalSaturation = 22;
+    // Bind silky-smooth native equirectangular 2K/4K HDRI directly to the sky dome (ZERO blocky cubemap pixels!)
+    const skyMat = this.ensureCrispSkyDome();
+    const seq = ++this.skyLoadSeq;
+    const cachedSky = this.equirectSkyCache.get(id);
+    if (cachedSky) {
+      skyMat.albedoTexture = cachedSky;
+    } else {
+      void this.loadCrispEquirectSkyTexture(id, item.url).then((rawTex) => {
+        if (rawTex && seq === this.skyLoadSeq && this.skyboxMat) {
+          this.skyboxMat.albedoTexture = rawTex;
         }
-      }
+      });
     }
 
     this.updateSunAndHdri();
@@ -525,7 +599,9 @@ export class HdriSunRig {
     const start = performance.now();
     await new Promise<void>((resolve) => {
       const check = () => {
-        const ready = !this.activeHdri || this.activeHdri.isReady();
+        const ready =
+          (!this.activeHdri || this.activeHdri.isReady()) &&
+          Boolean(this.skyboxMat?.albedoTexture);
         if (ready || performance.now() - start >= timeoutMs) {
           resolve();
           return;
@@ -1176,8 +1252,8 @@ export class HdriSunRig {
     if (this.activeHdri) {
       this.activeHdri.rotationY = azimRad - Math.PI * 0.5;
     }
-    if (this.activeSkyHdri) {
-      this.activeSkyHdri.rotationY = azimRad - Math.PI * 0.5;
+    if (this.skyboxMesh && !this.skyboxMesh.isDisposed()) {
+      this.skyboxMesh.rotation.y = azimRad;
     }
 
     const kNorm = Math.max(0, Math.min(1, (this.colorTempK - 3200) / 3300));
