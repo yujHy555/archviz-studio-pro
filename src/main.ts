@@ -2973,9 +2973,9 @@ class ArchvizStudioProApp {
           ) {
             this.setMeshLightPortal(m, true);
           }
-          // Raise simultaneous light limit to 10 on Shop Fitter materials so track lights, sun, interior key & custom Emissive Lights all illuminate cleanly!
+          // Keep maxSimultaneousLights strictly at 5 for WebGPU DX12 sampler-stage safety (prevents blank dark screen!)
           if (mat) {
-            mat.maxSimultaneousLights = 10;
+            mat.maxSimultaneousLights = 5;
           }
           // Calibrate terrazzo/shop floor roughness for realistic studio reflections
           if (m.metadata?.archType === 'floor' && mat) {

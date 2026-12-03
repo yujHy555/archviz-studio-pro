@@ -1013,12 +1013,15 @@ export class HdriSunRig {
       if (m.getTotalVertices() > 0 && archType !== 'floor') {
         const bi = m.getBoundingInfo()?.boundingBox;
         const minY = bi ? bi.minimumWorld.y : 0;
-        const sizeY = bi ? bi.maximumWorld.y - bi.minimumWorld.y : 1;
-        // Exclude overhead ceiling/roof slabs & giant outer perimeter shells from blocking interior key light,
-        // while registering EVERY chair, counter, cabinet, column, display & interior wall as a real-time shadow caster!
+        const maxY = bi ? bi.maximumWorld.y : 1;
+        const sizeY = maxY - minY;
+        const spanXZ = bi ? Math.max(bi.maximumWorld.x - bi.minimumWorld.x, bi.maximumWorld.z - bi.minimumWorld.z) : 0;
+        // Exclude overhead ceiling/roof slabs & giant outer perimeter envelopes (>10m wide & >2.6m tall) from blocking interior key light,
+        // while registering EVERY chair, counter, cabinet, column & display as a real-time shadow caster!
         const isHighCeiling = minY > 2.35 && sizeY < 0.75;
+        const isOuterEnvelope = spanXZ > 10.0 && maxY > 2.6;
         const isTransparent = m.material instanceof PBRMaterial && m.material.alpha < 0.85;
-        if (!isHighCeiling && !isTransparent) {
+        if (!isHighCeiling && !isOuterEnvelope && !isTransparent) {
           sg.addShadowCaster(m, false);
         }
       }
