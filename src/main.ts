@@ -1658,10 +1658,10 @@ class ArchvizStudioProApp {
   /** Computes a scenic arrival spawn point OUTSIDE on the lawn/plaza looking directly onto the property! */
   private getExteriorPlayerSpawn(design: BlueprintDesign): { pos: Vector3; look: Vector3 } {
     if (this.isShopFitterScene) {
-      // Spawn cleanly inside the 1:1 Shop Fitter interior at the exact human-scale reference point!
+      // Spawn cleanly on the open terrazzo floor between the 23mm entrance camera and the central orange island cabinet!
       return {
-        pos: new Vector3(-0.4, 0.05, 0.0),
-        look: new Vector3(2.8, 1.45, 0.0),
+        pos: new Vector3(-3.6, 0.05, 0.95),
+        look: new Vector3(1.5, 1.45, 0.95),
       };
     }
     if (design.isEmptyPlot) {
@@ -2711,57 +2711,57 @@ class ArchvizStudioProApp {
   private installShopStudioLighting(): void {
     this.clearShopStudioLighting();
 
-    // 1. Soft Indirect Studio GI Bounce (eliminates muddy black shadows inside enclosed shop)
+    // 1. Subtle Indirect Studio GI Bounce (low enough to preserve rich Blender-like architectural shadow contrast!)
     const giBounce = new HemisphericLight('ShopStudio_GIBounce', new Vector3(0, 1, 0), this.scene);
-    giBounce.diffuse = new Color3(0.97, 0.98, 1.0);
-    giBounce.groundColor = new Color3(0.76, 0.71, 0.64);
-    giBounce.specular = new Color3(0.35, 0.35, 0.38);
-    giBounce.intensity = 0.44;
+    giBounce.diffuse = new Color3(0.94, 0.96, 1.0);
+    giBounce.groundColor = new Color3(0.72, 0.67, 0.60);
+    giBounce.specular = new Color3(0.22, 0.22, 0.25);
+    giBounce.intensity = 0.18;
     this.shopStudioLights.push(giBounce);
 
     // 2. 6x Architectural Boutique Track SpotLights right below the 3.5m ceiling (Y = 3.15m)
     const trackPositions: Array<[number, number, number, number]> = [
-      [-4.6, 3.15, -1.8, 3.2],
-      [0.0,  3.15, -1.8, 3.6],
-      [4.6,  3.15, -1.8, 3.2],
-      [-4.6, 3.15,  2.2, 3.2],
-      [0.0,  3.15,  2.2, 3.6],
-      [4.6,  3.15,  2.2, 3.2],
+      [-4.6, 3.15, -1.8, 1.45],
+      [0.0,  3.15, -1.8, 1.65],
+      [4.6,  3.15, -1.8, 1.45],
+      [-4.6, 3.15,  2.2, 1.45],
+      [0.0,  3.15,  2.2, 1.65],
+      [4.6,  3.15,  2.2, 1.45],
     ];
     trackPositions.forEach(([x, y, z, intensity], idx) => {
       const spot = new SpotLight(
         `ShopStudio_TrackSpot_${idx + 1}`,
         new Vector3(x, y, z),
         new Vector3(0, -1, 0),
-        Math.PI * 0.62, // 112 deg wide gallery wash
-        1.8,
+        Math.PI * 0.54, // 97 deg focused gallery pool
+        2.4,
         this.scene
       );
-      spot.diffuse = new Color3(1.0, 0.965, 0.915); // High-CRI 4000K architectural retail white
+      spot.diffuse = new Color3(1.0, 0.96, 0.90); // High-CRI 4000K architectural retail white
       spot.specular = new Color3(1.0, 0.98, 0.95);
       spot.intensity = intensity;
-      spot.range = 12.0;
+      spot.range = 9.5;
       spot.falloffType = Light.FALLOFF_PHYSICAL;
       this.shopStudioLights.push(spot);
     });
 
     // 3. 2x Warm 3400K Merchandising Wall-Wash Accent Lights
     const accents: Array<[number, number, number]> = [
-      [-6.2, 2.35, 0.2],
-      [6.2,  2.35, 0.2],
+      [-5.8, 2.35, -1.2],
+      [5.8,  2.35, -1.2],
     ];
     accents.forEach(([x, y, z], idx) => {
       const pl = new PointLight(`ShopStudio_Accent_${idx + 1}`, new Vector3(x, y, z), this.scene);
-      pl.diffuse = new Color3(1.0, 0.91, 0.78); // Warm 3400K display accent
+      pl.diffuse = new Color3(1.0, 0.90, 0.76); // Warm 3400K display accent
       pl.specular = new Color3(1.0, 0.94, 0.85);
-      pl.intensity = 1.65;
-      pl.range = 9.5;
+      pl.intensity = 1.05;
+      pl.range = 8.0;
       pl.falloffType = Light.FALLOFF_PHYSICAL;
       this.shopStudioLights.push(pl);
     });
 
-    // 4. Clean Studio HDRI IBL + Sun Key (no exterior haze)
-    this.scene.environmentIntensity = 1.18;
+    // 4. Clean Studio HDRI IBL + Raking Sun Key through the left glass storefront
+    this.scene.environmentIntensity = 0.88;
     this.sunRig.interiorLightsOn = true;
     this.sunRig.updateSunAndHdri();
   }
@@ -2827,19 +2827,20 @@ class ArchvizStudioProApp {
         }
       }
 
-      // 3. Confine 3rd-Person Player & Orbit Camera strictly INSIDE the shop!
+      // 3. Confine 3rd-Person Player strictly INSIDE the shop, start Orbit Camera at exact Blender 23mm interior shot,
+      //    and allow zooming out/tilting up in the Editor Orbit view to inspect from above!
       const b = this.shopInteriorBounds;
       this.charController.setStrictInteriorBounds(b.minX, b.maxX, b.minZ, b.maxZ);
+      this.orbitCam.fov = 2 * Math.atan(12 / 23); // Exact 23mm full-frame (36x24mm) vertical FOV (~55.1 deg)
       this.orbitCam.lowerRadiusLimit = 0.55;
-      this.orbitCam.upperRadiusLimit = 5.6;
-      this.orbitCam.lowerBetaLimit = 0.72; // Stay under ceiling
-      this.orbitCam.upperBetaLimit = Math.PI * 0.49; // Stay above floor
-      const cx = (b.minX + b.maxX) * 0.5;
-      const cz = (b.minZ + b.maxZ) * 0.5;
-      this.orbitCam.setTarget(new Vector3(cx + 0.6, 1.38, cz));
-      this.orbitCam.alpha = -Math.PI * 0.68;
-      this.orbitCam.beta = Math.PI * 0.46;
-      this.orbitCam.radius = 3.2;
+      this.orbitCam.upperRadiusLimit = 22.0; // Allow zooming out to inspect the shop from above in Editor view
+      this.orbitCam.lowerBetaLimit = 0.12;   // Allow top-down / aerial inspection angle
+      this.orbitCam.upperBetaLimit = Math.PI * 0.49;
+      // Exact Blender 23mm Camera composition: pos (-5.72, 1.53, 0.97) looking down the shop aisle at (-0.72, 1.29, 0.97)
+      this.orbitCam.setTarget(new Vector3(-0.72, 1.29, 0.97));
+      this.orbitCam.alpha = Math.PI;
+      this.orbitCam.beta = 1.522;
+      this.orbitCam.radius = 5.0;
 
       // 4. Install Next-Gen Studio Interior Lighting
       this.installShopStudioLighting();
@@ -2860,6 +2861,7 @@ class ArchvizStudioProApp {
           m.isVisible = true;
         }
       }
+      this.orbitCam.fov = 0.8;
       this.orbitCam.lowerRadiusLimit = 1.2;
       this.orbitCam.upperRadiusLimit = 120;
       this.orbitCam.lowerBetaLimit = 0.08;
