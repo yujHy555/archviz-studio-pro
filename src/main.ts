@@ -301,7 +301,8 @@ class ArchvizStudioProApp {
   private activeTemplateId: 'villa_solis' | 'shop_fitter' = 'villa_solis';
   private activeShopLightingMood: 'daylight' | 'boutique' | 'commercial' | 'showcase' = 'daylight';
   private lightPortalMeshNames = new Set<string>();
-  private emissiveLightEntries = new Map<string, { hex: string; intensity: number; range: number; light: PointLight }>();
+  private emissiveLightEntries = new Map<string, { hex: string; intensity: number; range: number; lights: PointLight[] }>();
+  private texPreviewCache = new WeakMap<Texture, string>();
   private shopInteriorBounds = { minX: -7.6, maxX: 7.4, minY: 0.45, maxY: 2.95, minZ: -4.4, maxZ: 5.6 };
   private savedExteriorState: {
     horizonPreset: HorizonBackdropPreset;
@@ -2841,7 +2842,7 @@ class ArchvizStudioProApp {
 
   /**
    * Turns any selected object (ceiling LED bar, downlight can, lightbox, signage) into a glowing Emissive Light
-   * that both glows with HDR bloom AND casts real-time illumination into the room!
+   * that glows 100% evenly across its entire surface AND distributes real-time illumination evenly along elongated fixtures!
    */
   private applyEmissiveLightToMesh(mesh: AbstractMesh, hex: string, intensity: number, range: number): void {
     const col = Color3.FromHexString(hex);
@@ -2849,7 +2850,7 @@ class ArchvizStudioProApp {
     if (!mat || !(mat instanceof PBRMaterial)) {
       const pbr = new PBRMaterial(`EmissiveLightMat_${mesh.name}`, this.scene);
       pbr.albedoColor = col.clone();
-      pbr.roughness = 0.25;
+      pbr.roughness = 0.92;
       pbr.metallic = 0.0;
       pbr.backFaceCulling = false;
       mesh.material = pbr;
@@ -2863,39 +2864,73 @@ class ArchvizStudioProApp {
       }
     }
     if (mat instanceof PBRMaterial) {
+      // High roughness + zero metallic prevents a bright specular glare blob in the middle of a linear LED bar!
       mat.emissiveColor = col.clone();
       mat.emissiveIntensity = intensity;
-      mat.albedoColor = Color3.Lerp(col, Color3.White(), 0.55);
+      mat.albedoColor = Color3.Lerp(col, Color3.White(), 0.72);
+      mat.roughness = 0.94;
+      mat.metallic = 0.0;
+      mat.clearCoat.isEnabled = false;
       mat.unlit = false;
     }
 
-    // Spawn or update matched real-time PointLight just below/at the mesh center so it illuminates surrounding surfaces!
+    // Dispose any old lights for this mesh and compute uniform linear/area light distribution along its bounding box!
+    const existing = this.emissiveLightEntries.get(mesh.name);
+    if (existing) {
+      for (const l of existing.lights) {
+        try { l.dispose(); } catch { /* ignore */ }
+      }
+    }
+
     mesh.computeWorldMatrix(true);
     const bi = mesh.getBoundingInfo()?.boundingBox;
+    const minW = bi ? bi.minimumWorld : mesh.getAbsolutePosition().subtract(new Vector3(0.2, 0.2, 0.2));
+    const maxW = bi ? bi.maximumWorld : mesh.getAbsolutePosition().add(new Vector3(0.2, 0.2, 0.2));
     const center = bi ? bi.centerWorld.clone() : mesh.getAbsolutePosition().clone();
-    if (bi && center.y > 2.4) {
-      center.y = Math.max(0.4, bi.minimumWorld.y - 0.14);
-    }
-    const existing = this.emissiveLightEntries.get(mesh.name);
-    let pl: PointLight;
-    if (existing && !existing.light.isDisposed()) {
-      pl = existing.light;
-      pl.position.copyFrom(center);
+    const dx = maxW.x - minW.x;
+    const dy = maxW.y - minW.y;
+    const dz = maxW.z - minW.z;
+    const baseY = center.y > 2.2 ? Math.max(0.4, minW.y - 0.28) : center.y;
+
+    // If elongated (>1.6m, e.g. a 5.5m ceiling linear LED bar), distribute 3 evenly-spaced lights along its length!
+    const positions: Vector3[] = [];
+    if (dx > 1.6 && dx >= dz && dx >= dy) {
+      for (const t of [0.16, 0.5, 0.84]) {
+        positions.push(new Vector3(minW.x + dx * t, baseY, center.z));
+      }
+    } else if (dz > 1.6 && dz >= dx && dz >= dy) {
+      for (const t of [0.16, 0.5, 0.84]) {
+        positions.push(new Vector3(center.x, baseY, minW.z + dz * t));
+      }
+    } else if (dy > 1.6 && dy >= dx && dy >= dz) {
+      for (const t of [0.2, 0.5, 0.8]) {
+        positions.push(new Vector3(center.x, minW.y + dy * t, center.z));
+      }
     } else {
-      pl = new PointLight(`EmissiveObjLight_${mesh.name}`, center, this.scene);
-      pl.falloffType = Light.FALLOFF_PHYSICAL;
+      positions.push(new Vector3(center.x, baseY, center.z));
     }
-    pl.diffuse = col.clone();
-    pl.specular = Color3.Lerp(col, Color3.White(), 0.4);
-    pl.intensity = intensity * 0.95;
-    pl.range = range;
-    this.emissiveLightEntries.set(mesh.name, { hex, intensity, range, light: pl });
+
+    const perLightInt = (intensity * 0.95) / Math.pow(positions.length, 0.65);
+    const lights: PointLight[] = positions.map((pos, idx) => {
+      const pl = new PointLight(`EmissiveObjLight_${mesh.name}_${idx}`, pos, this.scene);
+      pl.falloffType = Light.FALLOFF_PHYSICAL;
+      pl.diffuse = col.clone();
+      pl.specular = Color3.Lerp(col, Color3.White(), 0.35);
+      pl.intensity = perLightInt;
+      pl.range = range;
+      // Exclude the glowing fixture itself from its own point lights so the diffuser stays 100% uniform end-to-end!
+      pl.excludedMeshes = [mesh];
+      return pl;
+    });
+    this.emissiveLightEntries.set(mesh.name, { hex, intensity, range, lights });
   }
 
   private removeEmissiveLightFromMesh(mesh: AbstractMesh): void {
     const entry = this.emissiveLightEntries.get(mesh.name);
     if (entry) {
-      try { entry.light.dispose(); } catch { /* ignore */ }
+      for (const l of entry.lights) {
+        try { l.dispose(); } catch { /* ignore */ }
+      }
       this.emissiveLightEntries.delete(mesh.name);
     }
     if (mesh.material instanceof PBRMaterial) {
@@ -2906,7 +2941,9 @@ class ArchvizStudioProApp {
 
   private clearAllEmissiveLights(): void {
     for (const entry of this.emissiveLightEntries.values()) {
-      try { entry.light.dispose(); } catch { /* ignore */ }
+      for (const l of entry.lights) {
+        try { l.dispose(); } catch { /* ignore */ }
+      }
     }
     this.emissiveLightEntries.clear();
   }
@@ -3702,15 +3739,78 @@ class ArchvizStudioProApp {
   }
 
   private getSelectedPrimaryMaterial(): PBRMaterial | null {
-    if (this.selectedNode instanceof AbstractMesh && this.selectedNode.material instanceof PBRMaterial) {
-      return this.selectedNode.material;
+    if (this.selectedNode instanceof AbstractMesh) {
+      if (this.selectedNode.material instanceof PBRMaterial) {
+        if (this.selectedNode.material.albedoTexture) return this.selectedNode.material;
+        // Also check child primitive meshes (e.g. GLB multi-primitive poster/laptop) for a textured sub-mesh!
+        for (const cm of this.selectedNode.getChildMeshes(false)) {
+          if (cm.material instanceof PBRMaterial && cm.material.albedoTexture) return cm.material;
+        }
+        return this.selectedNode.material;
+      }
+      // Handle MultiMaterial or TransformNode/empty parent holding textured child primitives!
+      const rawMat = this.selectedNode.material as { subMaterials?: Array<Material | null> } | null;
+      if (rawMat?.subMaterials) {
+        const textured = rawMat.subMaterials.find((sm) => sm instanceof PBRMaterial && Boolean(sm.albedoTexture));
+        if (textured instanceof PBRMaterial) return textured;
+        const firstPbr = rawMat.subMaterials.find((sm) => sm instanceof PBRMaterial);
+        if (firstPbr instanceof PBRMaterial) return firstPbr;
+      }
+      for (const cm of this.selectedNode.getChildMeshes(false)) {
+        if (cm.material instanceof PBRMaterial && cm.material.albedoTexture) return cm.material;
+      }
+      for (const cm of this.selectedNode.getChildMeshes(false)) {
+        if (cm.material instanceof PBRMaterial) return cm.material;
+      }
+    } else if (this.selectedNode instanceof TransformNode) {
+      for (const cm of this.selectedNode.getChildMeshes(false)) {
+        if (cm.material instanceof PBRMaterial && cm.material.albedoTexture) return cm.material;
+      }
+      for (const cm of this.selectedNode.getChildMeshes(false)) {
+        if (cm.material instanceof PBRMaterial) return cm.material;
+      }
     }
     if (this.selectedFurniture) {
+      for (const m of this.selectedFurniture.meshes) {
+        if (m.material instanceof PBRMaterial && m.material.albedoTexture) return m.material;
+      }
       for (const m of this.selectedFurniture.meshes) {
         if (m.material instanceof PBRMaterial) return m.material;
       }
     }
     return null;
+  }
+
+  /** Extracts a browser-renderable / downloadable PNG Data URL from ANY Babylon Texture (including embedded GLB images!). */
+  private async extractTextureDataUrl(tex: Texture): Promise<string | null> {
+    const cached = this.texPreviewCache.get(tex);
+    if (cached) return cached;
+    const url = tex.url || '';
+    if (/^(data:|blob:)/i.test(url)) {
+      this.texPreviewCache.set(tex, url);
+      return url;
+    }
+    try {
+      const sz = tex.getSize();
+      const w = sz.width || 512;
+      const h = sz.height || 512;
+      const pixels = await tex.readPixels();
+      if (!pixels || pixels.byteLength < w * h * 4) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const imgData = ctx.createImageData(w, h);
+      const src = new Uint8Array(pixels.buffer, pixels.byteOffset, Math.min(pixels.byteLength, w * h * 4));
+      imgData.data.set(src);
+      ctx.putImageData(imgData, 0, 0);
+      const dataUrl = canvas.toDataURL('image/png');
+      this.texPreviewCache.set(tex, dataUrl);
+      return dataUrl;
+    } catch {
+      return /^(\/|https?:)/i.test(url) ? url : null;
+    }
   }
 
   private syncSelectedInspectors(): void {
@@ -3832,14 +3932,30 @@ class ArchvizStudioProApp {
 
       if (tex && tex instanceof Texture) {
         const url = tex.url || '';
+        const cached = this.texPreviewCache.get(tex);
         const isRenderableUrl = /^(\/|https?:|data:|blob:)/i.test(url);
-        if (isRenderableUrl) {
+        if (cached) {
+          thumbEl.style.backgroundImage = `url('${cached}')`;
+          thumbEl.style.backgroundSize = 'cover';
+          thumbEl.textContent = '';
+        } else if (isRenderableUrl) {
           thumbEl.style.backgroundImage = `url('${url}')`;
+          thumbEl.style.backgroundSize = 'cover';
           thumbEl.textContent = '';
         } else {
+          // Embedded GLB texture: asynchronously read GPU pixels so the exact image (poster, laptop screen, logo) is visible!
           thumbEl.style.backgroundImage = 'none';
           thumbEl.style.backgroundColor = fallbackColor || '#263244';
-          thumbEl.textContent = 'GLB Map';
+          thumbEl.textContent = '…';
+          void this.extractTextureDataUrl(tex).then((dataUrl) => {
+            if (dataUrl) {
+              thumbEl.style.backgroundImage = `url('${dataUrl}')`;
+              thumbEl.style.backgroundSize = 'cover';
+              thumbEl.textContent = '';
+            } else {
+              thumbEl.textContent = 'GLB Map';
+            }
+          });
         }
         const rawName = (url && !url.startsWith('data:') && !url.startsWith('blob:') ? url.split('/').pop() : tex.name) || 'Texture';
         const cleanName = rawName.replace(/\?.*$/, '').split(' ')[0];
@@ -6833,6 +6949,8 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdWater')?.addEventListener('click', () => applySuperDuperToSelected('pro_water'));
     document.getElementById('btnSdSoil')?.addEventListener('click', () => applySuperDuperToSelected('pro_soil'));
     document.getElementById('btnSdSleeper')?.addEventListener('click', () => applySuperDuperToSelected('pro_sleeper'));
+    document.getElementById('btnSdFloorTiles')?.addEventListener('click', () => applySuperDuperToSelected('pro_floor_tiles'));
+    document.getElementById('btnSdStreet')?.addEventListener('click', () => applySuperDuperToSelected('pro_street'));
 
     // 3F. Super Duper Flower Bed Producer — Starts cleanly in Draw Spline Mode (ZERO bed created by default until user draws or picks a shape!)
     document.getElementById('btnFlowerBedProducer')?.addEventListener('click', () => {
@@ -8903,6 +9021,27 @@ class ArchvizStudioProApp {
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
       this.toast('✨ Assigned New Blank PBR Material — all 3 texture slots (Diffuse, Normal, Roughness) are empty & ready to load!');
+    });
+
+    // 💾 Save / Export Diffuse Image Texture as PNG so user can edit it externally & click Diffuse slot to re-upload!
+    document.getElementById('btnInspSaveDiffuse')?.addEventListener('click', async () => {
+      const mat = this.getSelectedPrimaryMaterial();
+      const tex = mat?.albedoTexture instanceof Texture ? mat.albedoTexture : null;
+      if (!tex) {
+        this.toast('No Diffuse image texture on the selected object to export.');
+        return;
+      }
+      const dataUrl = await this.extractTextureDataUrl(tex);
+      if (!dataUrl) {
+        this.toast('Could not extract Diffuse texture pixels.');
+        return;
+      }
+      const baseName = (this.selectedNode?.name || tex.name || 'diffuse_texture').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `${baseName}_diffuse.png`;
+      a.click();
+      this.toast(`💾 Saved "${baseName}_diffuse.png" — edit it and click the Diffuse box above to upload your updated texture!`);
     });
 
     document.getElementById('btnInspClearTexSlots')?.addEventListener('click', () => {

@@ -1453,12 +1453,15 @@
             </label>
           </div>
 
-          <div style="display: grid; grid-template-columns: 1.55fr 1fr; gap: 4px; margin-bottom: 6px">
-            <button id="btnInspNewBlankMat" type="button" class="chip-btn accent-cyan" style="font-size: 9.5px; padding: 4px 6px" title="Assign a brand-new blank PBR material with empty Diffuse, Normal &amp; Roughness slots">
-              ✨ New Blank Material
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-bottom: 6px">
+            <button id="btnInspSaveDiffuse" type="button" class="chip-btn" style="font-size: 9.5px; padding: 4px 5px; border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; justify-content: center" title="Download the selected object's Diffuse image texture as PNG so you can edit it and click Diffuse above to re-upload!">
+              💾 Save Diffuse
             </button>
-            <button id="btnInspClearTexSlots" type="button" class="chip-btn" style="font-size: 9.5px; padding: 4px 6px" title="Clear all 3 texture slots (Diffuse, Normal, Roughness) on the current material">
-              ✕ Clear Maps
+            <button id="btnInspNewBlankMat" type="button" class="chip-btn accent-cyan" style="font-size: 9.5px; padding: 4px 5px; justify-content: center" title="Assign a brand-new blank PBR material with empty Diffuse, Normal &amp; Roughness slots">
+              ✨ Blank Mat
+            </button>
+            <button id="btnInspClearTexSlots" type="button" class="chip-btn" style="font-size: 9.5px; padding: 4px 5px; justify-content: center" title="Clear all 3 texture slots (Diffuse, Normal, Roughness) on the current material">
+              ✕ Clear
             </button>
           </div>
 
@@ -1478,7 +1481,9 @@
                 <button id="btnSdMetal" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_metal" title="Click or Drag onto any 3D surface: Super Duper Pro Metal (Brushed Steel, Black Anodized, Brass, Bronze, Chrome)">⚙️ Pro Metal</button>
                 <button id="btnSdWater" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_water" title="Click or Drag onto any 3D surface: Super Duper AAA Optical Water (Zero-Tiling fBm + Live Planar Mirror)">🌊 AAA Water</button>
                 <button id="btnSdSoil" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_soil" title="Click or Drag onto any 3D surface: Super Duper Rich Dark Soil (Loam, Peat, Bark Mulch, Clay + Moisture & Clod PBR)">🌱 Soil</button>
-                <button id="btnSdSleeper" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_sleeper" style="grid-column: span 2" title="Click or Drag onto any 3D surface: Super Duper Railway Sleeper (Weathered Oak, Dark Creosote, Driftwood, Jarrah PBR)">🪵 Railway Sleeper</button>
+                <button id="btnSdSleeper" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_sleeper" title="Click or Drag onto any 3D surface: Super Duper Railway Sleeper (Weathered Oak, Dark Creosote, Driftwood, Jarrah PBR)">🪵 Railway Sleeper</button>
+                <button id="btnSdFloorTiles" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_floor_tiles" title="Click or Drag onto any 3D surface: Super Duper Floor Tiles (Grid, Brick, Checker, Herringbone, Block Color Schemes, Grout &amp; Porcelain Glaze)">🔲 Floor Tiles</button>
+                <button id="btnSdStreet" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_street" title="Click or Drag onto any 3D surface: Super Duper Pro Street (Real 2K Road001 Asphalt PBR + Rain Wetness &amp; Tarmac Controls)">🛣️ Pro Street</button>
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
               <button id="btnInspSmartEdge" type="button" class="chip-btn full-w" style="margin-top: 4px; border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply or edit Super Duper Smart Edge Triple-AAA Bevel Shader on selected object(s)">✨ Super Duper Smart Edge (Round Bevel)</button>

@@ -11,7 +11,44 @@ import {
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
-export type SuperDuperMaterialKind = 'mown_grass' | 'arch_concrete' | 'arch_concrete_2' | 'pro_wood' | 'pro_glass' | 'pro_metal' | 'pro_water' | 'pro_soil' | 'pro_sleeper';
+export type SuperDuperMaterialKind =
+  | 'mown_grass'
+  | 'arch_concrete'
+  | 'arch_concrete_2'
+  | 'pro_wood'
+  | 'pro_glass'
+  | 'pro_metal'
+  | 'pro_water'
+  | 'pro_soil'
+  | 'pro_sleeper'
+  | 'pro_floor_tiles'
+  | 'pro_street';
+
+export interface SuperDuperFloorTilesParams {
+  pattern: 'grid' | 'brick' | 'checker' | 'herringbone' | 'block_mosaic';
+  scheme: 'terrazzo_grey' | 'warm_travertine' | 'classic_bw' | 'terracotta_cream' | 'retail_brand' | 'emerald_marble' | 'custom';
+  color1: string;
+  color2: string;
+  color3: string;
+  groutColor: string;
+  tileCount: number;        // 2..16 tiles per repeat
+  groutWidth: number;       // 0.005..0.08
+  bevelDepth: number;       // 0..2.0 (normal map strength)
+  roughness: number;        // 0.05..0.95
+  clearcoat: number;        // 0..1.0 (ceramic/porcelain glaze)
+  variation: number;        // 0..1.0 (per-tile tone variation)
+  speckle: number;          // 0..1.0 (stone/terrazzo micro-grain)
+  uvScale: number;          // 0.25..40
+}
+
+export interface SuperDuperStreetParams {
+  condition: 'dry_asphalt' | 'fresh_tarmac' | 'wet_rain' | 'sun_faded';
+  wetness: number;          // 0..1.0 (darkens road + boosts glossy wet clearcoat!)
+  roughness: number;        // 0.10..1.0
+  bumpDepth: number;        // 0..2.5
+  uvScale: number;          // 0.25..40
+  tint: string;             // hex
+}
 
 export interface SuperDuperSleeperParams {
   variation: 'weathered_oak' | 'dark_creosote' | 'silvered_driftwood' | 'warm_jarrah';
@@ -126,6 +163,8 @@ interface SuperDuperInstance {
   water?: SuperDuperWaterParams;
   soil?: SuperDuperSoilParams;
   sleeper?: SuperDuperSleeperParams;
+  floorTiles?: SuperDuperFloorTilesParams;
+  street?: SuperDuperStreetParams;
 }
 
 /**
@@ -545,6 +584,93 @@ export class SuperDuperMaterialSystem {
         };
         this.instances.set(mesh, inst);
         this.renderSleeperTexture(inst);
+      } else if (kind === 'pro_floor_tiles') {
+        const dynTex = new DynamicTexture(`SD_FloorTilesDiff_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        dynTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        dynTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        dynTex.anisotropicFilteringLevel = 8;
+        const normTex = new DynamicTexture(`SD_FloorTilesNorm_${Date.now()}`, { width: 1024, height: 1024 }, this.scene, true);
+        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normTex.anisotropicFilteringLevel = 8;
+
+        const mat = new PBRMaterial(`SD_FloorTilesMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = dynTex;
+        mat.bumpTexture = normTex;
+        mat.roughness = 0.22;
+        mat.metallic = 0.02;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.55;
+        mat.clearCoat.roughness = 0.12;
+        mat.environmentIntensity = 1.25;
+        mat.enableSpecularAntiAliasing = true;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          dynTex,
+          normTex,
+          floorTiles: {
+            pattern: 'grid',
+            scheme: 'terrazzo_grey',
+            color1: '#d4d7dc',
+            color2: '#b8bec7',
+            color3: '#8f97a3',
+            groutColor: '#68707c',
+            tileCount: 6,
+            groutWidth: 0.022,
+            bevelDepth: 1.15,
+            roughness: 0.22,
+            clearcoat: 0.55,
+            variation: 0.28,
+            speckle: 0.35,
+            uvScale: 2.0,
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.renderFloorTilesTexture(inst);
+      } else if (kind === 'pro_street') {
+        const diffTex = new Texture('/assets/textures/super_duper_street/street_color_2k.jpg', this.scene, false, true);
+        diffTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        diffTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        diffTex.anisotropicFilteringLevel = 8;
+        const normTex = new Texture('/assets/textures/super_duper_street/street_normal_2k.jpg', this.scene, false, true);
+        normTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        normTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        normTex.anisotropicFilteringLevel = 8;
+        const roughTex = new Texture('/assets/textures/super_duper_street/street_roughness_2k.jpg', this.scene, false, true);
+        roughTex.wrapU = Texture.WRAP_ADDRESSMODE;
+        roughTex.wrapV = Texture.WRAP_ADDRESSMODE;
+        roughTex.anisotropicFilteringLevel = 8;
+
+        const mat = new PBRMaterial(`SD_StreetMat_${Date.now()}`, this.scene);
+        mat.albedoTexture = diffTex;
+        mat.bumpTexture = normTex;
+        mat.metallicTexture = roughTex;
+        mat.useRoughnessFromMetallicTextureAlpha = false;
+        mat.useRoughnessFromMetallicTextureGreen = true;
+        mat.useMetallnessFromMetallicTextureBlue = false;
+        mat.roughness = 0.78;
+        mat.metallic = 0.0;
+        mat.environmentIntensity = 1.05;
+        mat.enableSpecularAntiAliasing = true;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          street: {
+            condition: 'dry_asphalt',
+            wetness: 0.0,
+            roughness: 0.78,
+            bumpDepth: 1.35,
+            uvScale: 2.0,
+            tint: '#ffffff',
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.renderStreetTexture(inst);
       } else {
         const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
         created.material.backFaceCulling = false;
@@ -581,7 +707,17 @@ export class SuperDuperMaterialSystem {
   public exportOverrides(): Record<string, { kind: string; params: Record<string, unknown> }> {
     const out: Record<string, { kind: string; params: Record<string, unknown> }> = {};
     for (const [meshName, inst] of this.instanceByMeshName.entries()) {
-      const p = inst.grass || inst.concrete || inst.wood || inst.glass || inst.metal || inst.water || inst.soil || inst.sleeper;
+      const p =
+        inst.grass ||
+        inst.concrete ||
+        inst.wood ||
+        inst.glass ||
+        inst.metal ||
+        inst.water ||
+        inst.soil ||
+        inst.sleeper ||
+        inst.floorTiles ||
+        inst.street;
       if (p) {
         out[meshName] = { kind: inst.kind, params: { ...(p as unknown as Record<string, unknown>) } };
       }
@@ -622,6 +758,12 @@ export class SuperDuperMaterialSystem {
       } else if (kind === 'pro_sleeper' && inst.sleeper) {
         Object.assign(inst.sleeper, entry.params);
         this.renderSleeperTexture(inst);
+      } else if (kind === 'pro_floor_tiles' && inst.floorTiles) {
+        Object.assign(inst.floorTiles, entry.params);
+        this.renderFloorTilesTexture(inst);
+      } else if (kind === 'pro_street' && inst.street) {
+        Object.assign(inst.street, entry.params);
+        this.renderStreetTexture(inst);
       }
     }
   }
@@ -863,6 +1005,177 @@ export class SuperDuperMaterialSystem {
   /**
    * Real-time GPU parameter update for Photographic Weathered Railway Sleeper PBR + POM!
    */
+  /**
+   * Super Duper Floor Tiles (1024px Procedural Albedo + Beveled Grout Normal Map + Glaze Clearcoat):
+   * Supports Square Grid, Running Bond Brick, Checkerboard, Herringbone & Color-Block Mosaic
+   * with curated block color schemes, custom 3-color pickers, grout width/color, bevel depth & terrazzo speckle!
+   */
+  private renderFloorTilesTexture(inst: SuperDuperInstance): void {
+    const p = inst.floorTiles;
+    if (!p || !inst.dynTex || !inst.normTex) return;
+
+    const S = 1024;
+    const dCtx = inst.dynTex.getContext();
+    const nCtx = inst.normTex.getContext();
+
+    const hexToRgb = (hex: string): [number, number, number] => {
+      const clean = (hex || '#cccccc').replace('#', '');
+      const n = parseInt(clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean, 16) || 0xcccccc;
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const palette = [hexToRgb(p.color1), hexToRgb(p.color2), hexToRgb(p.color3)];
+    const groutRgb = hexToRgb(p.groutColor);
+
+    // Fill background with grout color + flat neutral normal (128,128,255)
+    dCtx.fillStyle = `rgb(${groutRgb[0]},${groutRgb[1]},${groutRgb[2]})`;
+    dCtx.fillRect(0, 0, S, S);
+    nCtx.fillStyle = 'rgb(128,128,255)';
+    nCtx.fillRect(0, 0, S, S);
+
+    const hash2 = (x: number, y: number): number => {
+      const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+      return h - Math.floor(h);
+    };
+
+    const drawTileRect = (x: number, y: number, w: number, h: number, colIdx: number, seedX: number, seedY: number) => {
+      const gPx = Math.max(1.5, Math.min(w, h) * p.groutWidth);
+      const tx = x + gPx * 0.5;
+      const ty = y + gPx * 0.5;
+      const tw = Math.max(2, w - gPx);
+      const th = Math.max(2, h - gPx);
+
+      const base = palette[((colIdx % 3) + 3) % 3];
+      const v = (hash2(seedX, seedY) - 0.5) * 2.0 * p.variation * 36;
+      const r = Math.max(0, Math.min(255, Math.round(base[0] + v)));
+      const g = Math.max(0, Math.min(255, Math.round(base[1] + v)));
+      const b = Math.max(0, Math.min(255, Math.round(base[2] + v)));
+
+      dCtx.fillStyle = `rgb(${r},${g},${b})`;
+      dCtx.fillRect(tx, ty, tw, th);
+
+      // Subtle architectural micro-speckle / stone terrazzo grain
+      if (p.speckle > 0.02) {
+        const specks = Math.round(Math.min(42, (tw * th) / 650 * p.speckle));
+        for (let i = 0; i < specks; i++) {
+          const sx = tx + hash2(seedX * 13 + i, seedY * 7 + 1) * tw;
+          const sy = ty + hash2(seedX * 5 + 3, seedY * 17 + i) * th;
+          const sr = 1 + hash2(i, seedX + seedY) * 2.8;
+          const dark = hash2(i * 3, seedY) > 0.48;
+          dCtx.fillStyle = dark ? `rgba(28,32,38,${0.14 * p.speckle})` : `rgba(255,255,255,${0.18 * p.speckle})`;
+          dCtx.fillRect(sx, sy, sr, sr);
+        }
+      }
+
+      // Crisp 4-edge beveled grout normal map (gives realistic 3D recessed grout lines under studio lights!)
+      const bev = Math.max(2, Math.min(8, gPx * 1.1));
+      nCtx.fillStyle = 'rgb(128,185,245)'; // top bevel
+      nCtx.fillRect(tx, ty, tw, bev);
+      nCtx.fillStyle = 'rgb(128,70,245)';  // bottom bevel
+      nCtx.fillRect(tx, ty + th - bev, tw, bev);
+      nCtx.fillStyle = 'rgb(70,128,245)';  // left bevel
+      nCtx.fillRect(tx, ty, bev, th);
+      nCtx.fillStyle = 'rgb(185,128,245)'; // right bevel
+      nCtx.fillRect(tx + tw - bev, ty, bev, th);
+    };
+
+    const N = Math.max(2, Math.min(16, Math.round(p.tileCount)));
+    const cell = S / N;
+
+    if (p.pattern === 'herringbone') {
+      const cols = N * 2;
+      const step = S / cols;
+      for (let r = -2; r < cols + 2; r++) {
+        for (let c = -2; c < cols + 2; c++) {
+          const horiz = (r + c) % 2 === 0;
+          const colIdx = Math.abs(r * 3 + c) % 3;
+          if (horiz) {
+            drawTileRect(c * step, r * step, step * 2, step, colIdx, c, r);
+          } else {
+            drawTileRect(c * step, r * step, step, step * 2, colIdx, c, r);
+          }
+        }
+      }
+    } else if (p.pattern === 'brick') {
+      const rows = N * 2;
+      const ch = S / rows;
+      const cw = S / N;
+      for (let r = 0; r < rows; r++) {
+        const offset = (r % 2) * (cw * 0.5);
+        for (let c = -1; c <= N; c++) {
+          const colIdx = Math.floor(hash2(c + 10, r + 10) * 3);
+          drawTileRect(c * cw + offset, r * ch, cw, ch, colIdx, c, r);
+        }
+      }
+    } else if (p.pattern === 'checker') {
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          const colIdx = (r + c) % 2;
+          drawTileRect(c * cell, r * cell, cell, cell, colIdx, c, r);
+        }
+      }
+    } else if (p.pattern === 'block_mosaic') {
+      // Architectural 2x1 & 1x1 color-block mosaic
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          const blk = Math.floor(r / 2) * 3 + Math.floor(c / 2);
+          const colIdx = ((blk % 3) + ((r + c) % 2 === 0 ? 0 : 1)) % 3;
+          drawTileRect(c * cell, r * cell, cell, cell, colIdx, c, r);
+        }
+      }
+    } else {
+      // Square Grid
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          const h = hash2(c + 3, r + 7);
+          const colIdx = h < 0.55 ? 0 : h < 0.85 ? 1 : 2;
+          drawTileRect(c * cell, r * cell, cell, cell, colIdx, c, r);
+        }
+      }
+    }
+
+    inst.dynTex.update(false);
+    inst.normTex.update(false);
+
+    inst.dynTex.uScale = p.uvScale;
+    inst.dynTex.vScale = p.uvScale;
+    inst.normTex.uScale = p.uvScale;
+    inst.normTex.vScale = p.uvScale;
+    inst.material.roughness = p.roughness;
+    inst.material.bumpTexture = inst.normTex;
+    if (inst.material.bumpTexture) inst.material.bumpTexture.level = p.bevelDepth;
+    inst.material.clearCoat.isEnabled = p.clearcoat > 0.01;
+    inst.material.clearCoat.intensity = p.clearcoat;
+    inst.material.clearCoat.roughness = Math.max(0.03, p.roughness * 0.45);
+    inst.material.clearCoat.indexOfRefraction = 1.52;
+    inst.material.environmentIntensity = 1.0 + p.clearcoat * 0.6;
+  }
+
+  /**
+   * Super Duper Pro Street / Road (Real 2K Road001 PBR Color + Normal + Roughness + Wetness Clearcoat!)
+   */
+  private renderStreetTexture(inst: SuperDuperInstance): void {
+    const p = inst.street;
+    if (!p) return;
+    const mat = inst.material;
+    const baseTint = Color3.FromHexString(p.tint || '#ffffff');
+    // Wetness physically darkens porous asphalt & drops surface roughness while boosting specular clearcoat reflections!
+    const darkFactor = 1.0 - p.wetness * 0.48;
+    mat.albedoColor = new Color3(baseTint.r * darkFactor, baseTint.g * darkFactor, baseTint.b * darkFactor);
+    mat.roughness = Math.max(0.08, p.roughness * (1.0 - p.wetness * 0.72));
+    mat.clearCoat.isEnabled = p.wetness > 0.05;
+    mat.clearCoat.intensity = Math.min(1.0, p.wetness * 1.15);
+    mat.clearCoat.roughness = Math.max(0.02, 0.24 - p.wetness * 0.20);
+    mat.clearCoat.indexOfRefraction = 1.333; // Water IOR for rain-slick street!
+    mat.environmentIntensity = 0.95 + p.wetness * 0.95;
+    if (mat.bumpTexture) mat.bumpTexture.level = p.bumpDepth;
+    for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
+      if (t instanceof Texture) {
+        t.uScale = p.uvScale;
+        t.vScale = p.uvScale;
+      }
+    }
+  }
+
   private renderSleeperTexture(inst: SuperDuperInstance): void {
     if (!inst.sleeper) return;
     const p = inst.sleeper;
@@ -1512,6 +1825,10 @@ export class SuperDuperMaterialSystem {
         ? '🌱 RICH DARK SOIL'
         : activeInst.kind === 'pro_sleeper'
         ? '🪵 RAILWAY SLEEPER'
+        : activeInst.kind === 'pro_floor_tiles'
+        ? '🔲 FLOOR TILES'
+        : activeInst.kind === 'pro_street'
+        ? '🛣️ PRO STREET (2K)'
         : '🪟 PRO GLASS (HDRI)';
     hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
 
@@ -1734,6 +2051,61 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: sl.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { sl.uvScale = v; this.renderSleeperTexture(activeInst); } },
         { kind: 'color', label: 'Timber Tint', val: sl.tint, onChange: (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); } }
       );
+    } else if (activeInst.kind === 'pro_floor_tiles' && activeInst.floorTiles) {
+      const ft = activeInst.floorTiles;
+      const pats: Array<{ id: SuperDuperFloorTilesParams['pattern']; label: string }> = [
+        { id: 'grid', label: 'SQUARE GRID' },
+        { id: 'brick', label: 'RUNNING BOND' },
+        { id: 'checker', label: 'CHECKERBOARD' },
+        { id: 'herringbone', label: 'HERRINGBONE' },
+        { id: 'block_mosaic', label: 'BLOCK MOSAIC' },
+      ];
+      const curP = pats.find((x) => x.id === ft.pattern) || pats[0];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Tile Pattern',
+          value: curP.label,
+          onClick: () => {
+            const nxt = pats[(pats.indexOf(curP) + 1) % pats.length];
+            ft.pattern = nxt.id;
+            this.renderFloorTilesTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Tile Count', min: 2, max: 16, step: 1, val: ft.tileCount, fmt: (v) => `${Math.round(v)}×${Math.round(v)}`, onChange: (v) => { ft.tileCount = v; this.renderFloorTilesTexture(activeInst); } },
+        { kind: 'range', label: 'Grout Width', min: 0.005, max: 0.08, step: 0.003, val: ft.groutWidth, fmt: (v) => `${(v * 100).toFixed(1)}%`, onChange: (v) => { ft.groutWidth = v; this.renderFloorTilesTexture(activeInst); } },
+        { kind: 'range', label: 'Glaze Clearcoat', min: 0, max: 1, step: 0.05, val: ft.clearcoat, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { ft.clearcoat = v; this.renderFloorTilesTexture(activeInst); } },
+        { kind: 'range', label: 'Roughness', min: 0.05, max: 0.95, step: 0.02, val: ft.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { ft.roughness = v; this.renderFloorTilesTexture(activeInst); } },
+        { kind: 'range', label: 'UV Scale', min: 0.25, max: 40, step: 0.25, val: ft.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { ft.uvScale = v; this.renderFloorTilesTexture(activeInst); } }
+      );
+    } else if (activeInst.kind === 'pro_street' && activeInst.street) {
+      const st = activeInst.street;
+      const conds: Array<{ id: SuperDuperStreetParams['condition']; label: string; wet: number; rough: number; tint: string }> = [
+        { id: 'dry_asphalt', label: 'DRY ASPHALT', wet: 0.0, rough: 0.78, tint: '#ffffff' },
+        { id: 'fresh_tarmac', label: 'FRESH TARMAC', wet: 0.12, rough: 0.62, tint: '#8e949c' },
+        { id: 'wet_rain', label: 'WET RAIN', wet: 0.85, rough: 0.22, tint: '#d4dce6' },
+        { id: 'sun_faded', label: 'SUN FADED', wet: 0.0, rough: 0.90, tint: '#e4dfd6' },
+      ];
+      const curC = conds.find((c) => c.id === st.condition) || conds[0];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Street Surface',
+          value: curC.label,
+          onClick: () => {
+            const nxt = conds[(conds.indexOf(curC) + 1) % conds.length];
+            st.condition = nxt.id; st.wetness = nxt.wet; st.roughness = nxt.rough; st.tint = nxt.tint;
+            this.renderStreetTexture(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Rain Wetness', min: 0, max: 1, step: 0.05, val: st.wetness, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { st.wetness = v; this.renderStreetTexture(activeInst); } },
+        { kind: 'range', label: 'Asphalt Grain', min: 0, max: 2.5, step: 0.05, val: st.bumpDepth, fmt: (v) => v.toFixed(2), onChange: (v) => { st.bumpDepth = v; this.renderStreetTexture(activeInst); } },
+        { kind: 'range', label: 'Roughness', min: 0.10, max: 1.0, step: 0.02, val: st.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { st.roughness = v; this.renderStreetTexture(activeInst); } },
+        { kind: 'range', label: 'Road UV Scale', min: 0.25, max: 40, step: 0.25, val: st.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { st.uvScale = v; this.renderStreetTexture(activeInst); } },
+        { kind: 'color', label: 'Asphalt Tint', val: st.tint, onChange: (hex) => { st.tint = hex; this.renderStreetTexture(activeInst); } }
+      );
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       const impModes: GlassImperfectionMode[] = ['clean', 'fingerprints', 'rain_streaks', 'dust_smudge', 'frosted_etch'];
@@ -1844,6 +2216,10 @@ export class SuperDuperMaterialSystem {
         ? '🌱 SUPER DUPER RICH SOIL'
         : activeInst.kind === 'pro_sleeper'
         ? '🪵 SUPER DUPER RAILWAY SLEEPER'
+        : activeInst.kind === 'pro_floor_tiles'
+        ? '🔲 SUPER DUPER FLOOR TILES'
+        : activeInst.kind === 'pro_street'
+        ? '🛣️ SUPER DUPER PRO STREET (2K)'
         : '🪟 SUPER DUPER PRO GLASS (HDRI)';
 
     const head = document.createElement('div');
@@ -2112,6 +2488,95 @@ export class SuperDuperMaterialSystem {
       addSlider('Roughness', 0.35, 1.0, 0.02, sl.roughness, (v) => v.toFixed(2), (v) => { sl.roughness = v; this.renderSleeperTexture(activeInst); });
       addSlider('UV Scale', 0.25, 40, 0.25, sl.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { sl.uvScale = v; this.renderSleeperTexture(activeInst); });
       addColor('Timber Stain Tint', sl.tint, (hex) => { sl.tint = hex; this.renderSleeperTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_floor_tiles' && activeInst.floorTiles) {
+      const ft = activeInst.floorTiles;
+      const schemes: Record<SuperDuperFloorTilesParams['scheme'], { c1: string; c2: string; c3: string; g: string }> = {
+        terrazzo_grey:    { c1: '#d4d7dc', c2: '#b8bec7', c3: '#8f97a3', g: '#68707c' },
+        warm_travertine:  { c1: '#e8dcc8', c2: '#d6c3a5', c3: '#c2aa88', g: '#9c876c' },
+        classic_bw:       { c1: '#f4f5f7', c2: '#1f242c', c3: '#d8dce2', g: '#7d8590' },
+        terracotta_cream: { c1: '#c96a48', c2: '#eadbc8', c3: '#a64d32', g: '#7a5e4d' },
+        retail_brand:     { c1: '#f97316', c2: '#f8fafc', c3: '#334155', g: '#475569' },
+        emerald_marble:   { c1: '#1e5a47', c2: '#eef2f0', c3: '#2e7d63', g: '#94a3b8' },
+        custom:           { c1: ft.color1, c2: ft.color2, c3: ft.color3, g: ft.groutColor },
+      };
+      addSelect(
+        'Tile Layout Pattern',
+        [
+          { id: 'grid', label: 'Square Architectural Grid' },
+          { id: 'brick', label: 'Running Bond (50% Stagger)' },
+          { id: 'checker', label: 'Classic Checkerboard' },
+          { id: 'herringbone', label: 'Herringbone Parquet Tile' },
+          { id: 'block_mosaic', label: 'Color-Block Mosaic' },
+        ],
+        ft.pattern,
+        (v) => { ft.pattern = v as SuperDuperFloorTilesParams['pattern']; this.renderFloorTilesTexture(activeInst); }
+      );
+      addSelect(
+        'Block Color Scheme',
+        [
+          { id: 'terrazzo_grey', label: 'Modern Terrazzo Grey' },
+          { id: 'warm_travertine', label: 'Warm Travertine Stone' },
+          { id: 'classic_bw', label: 'Classic Black & White' },
+          { id: 'terracotta_cream', label: 'Boutique Terracotta & Cream' },
+          { id: 'retail_brand', label: 'Retail Block (Orange / White / Slate)' },
+          { id: 'emerald_marble', label: 'Emerald & Carrara Marble' },
+          { id: 'custom', label: 'Custom 3-Color Block' },
+        ],
+        ft.scheme,
+        (v) => {
+          const k = v as SuperDuperFloorTilesParams['scheme'];
+          ft.scheme = k;
+          if (k !== 'custom') {
+            ft.color1 = schemes[k].c1;
+            ft.color2 = schemes[k].c2;
+            ft.color3 = schemes[k].c3;
+            ft.groutColor = schemes[k].g;
+          }
+          this.renderFloorTilesTexture(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addColor('Block Color 1', ft.color1, (hex) => { ft.scheme = 'custom'; ft.color1 = hex; this.renderFloorTilesTexture(activeInst); });
+      addColor('Block Color 2', ft.color2, (hex) => { ft.scheme = 'custom'; ft.color2 = hex; this.renderFloorTilesTexture(activeInst); });
+      addColor('Block Color 3', ft.color3, (hex) => { ft.scheme = 'custom'; ft.color3 = hex; this.renderFloorTilesTexture(activeInst); });
+      addColor('Grout Color', ft.groutColor, (hex) => { ft.groutColor = hex; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Tiles Per Repeat', 2, 16, 1, ft.tileCount, (v) => `${Math.round(v)}×${Math.round(v)}`, (v) => { ft.tileCount = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Grout Width', 0.005, 0.08, 0.003, ft.groutWidth, (v) => `${(v * 100).toFixed(1)}%`, (v) => { ft.groutWidth = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Tile Bevel / Grout Depth', 0, 2.0, 0.05, ft.bevelDepth, (v) => v.toFixed(2), (v) => { ft.bevelDepth = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Porcelain Glaze (Clearcoat)', 0, 1.0, 0.05, ft.clearcoat, (v) => `${Math.round(v * 100)}%`, (v) => { ft.clearcoat = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Surface Roughness', 0.05, 0.95, 0.02, ft.roughness, (v) => v.toFixed(2), (v) => { ft.roughness = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Per-Tile Tone Variation', 0, 1.0, 0.05, ft.variation, (v) => `${Math.round(v * 100)}%`, (v) => { ft.variation = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('Stone / Terrazzo Speckle', 0, 1.0, 0.05, ft.speckle, (v) => `${Math.round(v * 100)}%`, (v) => { ft.speckle = v; this.renderFloorTilesTexture(activeInst); });
+      addSlider('UV Scale', 0.25, 40, 0.25, ft.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { ft.uvScale = v; this.renderFloorTilesTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_street' && activeInst.street) {
+      const st = activeInst.street;
+      const conds: Record<SuperDuperStreetParams['condition'], { wet: number; rough: number; tint: string }> = {
+        dry_asphalt:  { wet: 0.0, rough: 0.78, tint: '#ffffff' },
+        fresh_tarmac: { wet: 0.12, rough: 0.62, tint: '#8e949c' },
+        wet_rain:     { wet: 0.85, rough: 0.22, tint: '#d4dce6' },
+        sun_faded:    { wet: 0.0, rough: 0.90, tint: '#e4dfd6' },
+      };
+      addSelect(
+        'Street Condition Preset',
+        [
+          { id: 'dry_asphalt', label: 'Dry Urban Asphalt (2K Road001)' },
+          { id: 'fresh_tarmac', label: 'Fresh Dark Tarmac' },
+          { id: 'wet_rain', label: 'Rain-Slick Wet Street (Glossy)' },
+          { id: 'sun_faded', label: 'Sun-Faded Weathered Road' },
+        ],
+        st.condition,
+        (v) => {
+          const k = v as SuperDuperStreetParams['condition'];
+          st.condition = k; st.wetness = conds[k].wet; st.roughness = conds[k].rough; st.tint = conds[k].tint;
+          this.renderStreetTexture(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addSlider('Rain Wetness / Puddle Gloss', 0, 1.0, 0.05, st.wetness, (v) => `${Math.round(v * 100)}%`, (v) => { st.wetness = v; this.renderStreetTexture(activeInst); });
+      addSlider('Asphalt Grain / Normal Depth', 0, 2.5, 0.05, st.bumpDepth, (v) => v.toFixed(2), (v) => { st.bumpDepth = v; this.renderStreetTexture(activeInst); });
+      addSlider('Surface Roughness', 0.10, 1.0, 0.02, st.roughness, (v) => v.toFixed(2), (v) => { st.roughness = v; this.renderStreetTexture(activeInst); });
+      addSlider('Road UV Scale', 0.25, 40, 0.25, st.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { st.uvScale = v; this.renderStreetTexture(activeInst); });
+      addColor('Asphalt Tint', st.tint, (hex) => { st.tint = hex; this.renderStreetTexture(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       addSlider('Canary Wharf Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });
