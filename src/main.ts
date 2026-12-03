@@ -3151,7 +3151,25 @@ class ArchvizStudioProApp {
 
   private async tryRestoreDevDefaultScene(templateId: 'villa_solis' | 'shop_fitter' = this.activeTemplateId): Promise<boolean> {
     try {
-      const raw = this.getDevDefaultRaw(templateId);
+      let raw = this.getDevDefaultRaw(templateId);
+      // Also check permanent disk backup (userData/dev_defaults/<templateId>.json) and pick whichever is newer!
+      try {
+        const resp = await fetch(`/api/dev-defaults/${templateId}`, { cache: 'no-store' });
+        if (resp.ok) {
+          const diskRaw = await resp.text();
+          if (diskRaw) {
+            if (!raw) {
+              raw = diskRaw;
+            } else {
+              const localTs = Date.parse((JSON.parse(raw) as ProjectSnapshot).savedAt || '') || 0;
+              const diskTs = Date.parse((JSON.parse(diskRaw) as ProjectSnapshot).savedAt || '') || 0;
+              if (diskTs > localTs) raw = diskRaw;
+            }
+          }
+        }
+      } catch {
+        // Web/offline mode without desktop bridge
+      }
       if (!raw) return false;
       const snap = JSON.parse(raw) as ProjectSnapshot;
       if (snap && snap.version) {
@@ -3303,9 +3321,16 @@ class ArchvizStudioProApp {
         }
       }
 
-      // Restore architectural mesh visibility (deleted walls/floors/etc.) AND material overrides
+      // Restore architectural mesh visibility (deleted walls/floors/planes/etc.) across the ENTIRE scene AND material overrides!
       this.hiddenArchMeshNames = new Set(snap.hiddenArchMeshNames || []);
       this.meshMaterialOverrides = { ...snap.meshMaterialOverrides };
+      for (const sm of this.scene.meshes) {
+        if (!sm || sm.isDisposed()) continue;
+        if (this.hiddenArchMeshNames.has(sm.name)) {
+          sm.isVisible = false;
+          sm.isPickable = false;
+        }
+      }
       if (this.activeResult) {
         for (const m of this.activeResult.root.getChildMeshes()) {
           const isHidden = this.hiddenArchMeshNames.has(m.name);
@@ -9783,14 +9808,21 @@ class ArchvizStudioProApp {
     document.getElementById('btnDevSaveDefault')?.addEventListener('click', () => {
       const tpl = this.activeTemplateId;
       const snap = this.captureProjectSnapshot();
+      const json = JSON.stringify(snap);
       try {
-        localStorage.setItem(this.getDevDefaultStorageKey(tpl), JSON.stringify(snap));
+        localStorage.setItem(this.getDevDefaultStorageKey(tpl), json);
         if (tpl === 'villa_solis') {
-          localStorage.setItem('archviz_studio_pro_dev_default_v1', JSON.stringify(snap));
+          localStorage.setItem('archviz_studio_pro_dev_default_v1', json);
         }
+        // Also persist permanently to disk (AppData/Roaming/Archviz Studio Pro/dev_defaults/<tpl>.json) so it can NEVER be lost!
+        void fetch(`/api/dev-defaults/${tpl}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: json,
+        }).catch(() => {});
         this.aerialHeroClouds?.saveSettings();
         syncDevZoneStatus();
-        this.toast(`🛠️ Saved Current Scene as Permanent Default for ${getTemplateLabel(tpl)}!`);
+        this.toast(`🛠️ Saved Current Scene as Permanent Default for ${getTemplateLabel(tpl)} (disk + localStorage)!`);
       } catch (err) {
         this.toast(`Could not save Dev Default: ${String(err)}`);
       }
@@ -9813,6 +9845,7 @@ class ArchvizStudioProApp {
       if (tpl === 'villa_solis') {
         localStorage.removeItem('archviz_studio_pro_dev_default_v1');
       }
+      void fetch(`/api/dev-defaults/${tpl}`, { method: 'DELETE' }).catch(() => {});
       syncDevZoneStatus();
       devModal?.classList.add('hidden');
       if (tpl === 'shop_fitter') {

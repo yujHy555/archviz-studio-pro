@@ -490,14 +490,14 @@ export class HdriSunRig {
         rgba[j + 2] = Math.round(Math.pow(b, 1 / 2.2) * 255);
         rgba[j + 3] = 255;
       }
-      // invertY = true aligns equirectangular top=zenith cleanly onto Babylon's sphere UVs!
+      // invertY = false aligns equirectangular top=zenith (sky up, ground down!) cleanly onto Babylon's sphere UVs!
       const rawTex = RawTexture.CreateRGBATexture(
         rgba,
         w,
         h,
         this.scene,
         true,
-        true,
+        false,
         Texture.TRILINEAR_SAMPLINGMODE
       );
       rawTex.wrapU = Texture.WRAP_ADDRESSMODE;

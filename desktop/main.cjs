@@ -234,6 +234,46 @@ function startLocalStudioServer() {
         }
       }
 
+      // 1B. Permanent Disk Persistence for Dev Zone Template Defaults (userData/dev_defaults/<templateId>.json)
+      if (pathname.startsWith('/api/dev-defaults/')) {
+        const safeId = pathname.slice('/api/dev-defaults/'.length).replace(/[^a-zA-Z0-9_-]/g, '');
+        const devDir = path.join(app.getPath('userData'), 'dev_defaults');
+        if (!fs.existsSync(devDir)) fs.mkdirSync(devDir, { recursive: true });
+        const filePath = path.join(devDir, `${safeId || 'default'}.json`);
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        if (req.method === 'GET') {
+          if (fs.existsSync(filePath)) {
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+            fs.createReadStream(filePath).pipe(res);
+          } else {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false }));
+          }
+          return;
+        }
+        if (req.method === 'POST') {
+          const chunks = [];
+          req.on('data', (c) => chunks.push(c));
+          req.on('end', () => {
+            try {
+              fs.writeFileSync(filePath, Buffer.concat(chunks));
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, filePath }));
+            } catch (err) {
+              res.writeHead(500, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: String(err) }));
+            }
+          });
+          return;
+        }
+        if (req.method === 'DELETE') {
+          try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+      }
+
       // 2. Serve Blender-imported .GLB files from writable userData/blender_imports
       if (pathname.startsWith('/assets/blender_imports/')) {
         const safeName = path.basename(pathname);
