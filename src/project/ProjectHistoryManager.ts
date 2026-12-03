@@ -32,7 +32,22 @@ export interface ProjectSnapshot {
   iesLights: SavedIesLightEntry[];
   meshMaterialOverrides: Record<string, string>;
   superDuperMaterialOverrides?: Record<string, { kind: string; params: Record<string, unknown> }>;
-  meshPbrTweaks?: Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }>;
+  meshPbrTweaks?: Record<
+    string,
+    {
+      roughness: number;
+      metallic: number;
+      bumpLevel: number;
+      uvScale: number;
+      albedoHex: string;
+      pomEnabled: boolean;
+      pomDepth: number;
+      clearCoatIntensity?: number;
+      clearCoatRoughness?: number;
+      specF0?: number;
+      envRefl?: number;
+    }
+  >;
   superDuperPools?: Array<{ pos: [number, number, number]; params: Record<string, unknown> }>;
   superDuperFlowerBeds?: Array<{
     id: string;
@@ -55,6 +70,13 @@ export interface ProjectSnapshot {
   }>;
   superDuperSmartEdges?: Record<string, Record<string, unknown>>;
   hiddenArchMeshNames?: string[];
+  lightPortalMeshNames?: string[];
+  emissiveLights?: Record<string, { hex: string; intensity: number; range: number }>;
+  shopStudioLighting?: {
+    mood: 'daylight' | 'boutique' | 'commercial' | 'showcase';
+    ambientFill: number;
+    interiorKey: number;
+  };
   archMeshTransforms?: Record<
     string,
     {

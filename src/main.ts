@@ -27,6 +27,7 @@ import {
   Material,
   Texture,
   DynamicTexture,
+  RenderTargetTexture,
   Tools,
   SceneLoader,
 } from '@babylonjs/core';
@@ -2668,6 +2669,20 @@ class ArchvizStudioProApp {
       paintedRealGrass: this.realGrassPainter?.exportAll() || [],
       superDuperSmartEdges: (this.superDuperSmartEdge?.exportAll() || {}) as unknown as Record<string, Record<string, unknown>>,
       hiddenArchMeshNames: Array.from(this.hiddenArchMeshNames),
+      lightPortalMeshNames: Array.from(this.lightPortalMeshNames),
+      emissiveLights: Object.fromEntries(
+        Array.from(this.emissiveLightEntries.entries()).map(([name, e]) => [
+          name,
+          { hex: e.hex, intensity: e.intensity, range: e.range },
+        ])
+      ),
+      shopStudioLighting: this.isShopFitterScene
+        ? {
+            mood: this.activeShopLightingMood,
+            ambientFill: Number((document.getElementById('slShopAmbientFill') as HTMLInputElement | null)?.value ?? 0.35),
+            interiorKey: Number((document.getElementById('slShopInteriorKey') as HTMLInputElement | null)?.value ?? 1.25),
+          }
+        : undefined,
       archMeshTransforms: this.captureArchMeshTransforms(),
       customPlotSpec: this.activeDesign.isEmptyPlot
         ? {
@@ -2766,6 +2781,20 @@ class ArchvizStudioProApp {
     this.scene.environmentIntensity = moodCfg.envInt;
     this.sunRig.interiorLightsOn = true;
     this.sunRig.updateSunAndHdri();
+    // 100+ FPS GPU Optimization: Refresh the 2048px outdoor sun shadow map ONCE per lighting change instead of every frame!
+    const sunShadowMap = this.sunRig.shadowGen?.getShadowMap();
+    if (sunShadowMap) {
+      sunShadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+      sunShadowMap.resetRefreshCounter();
+    }
+    // Render interior shadow map every 2nd frame (2x GPU shadow throughput, visually identical at 100 FPS!)
+    for (const rig of this.sunRig.interiorShadowRigs) {
+      const ism = rig.sg.getShadowMap();
+      if (ism) {
+        ism.refreshRate = 2;
+        ism.resetRefreshCounter();
+      }
+    }
     // Dial down unshadowed hemi fill & balance overhead shadow-casting interior key light for real contrast!
     this.sunRig.hemiLight.intensity = moodCfg.hemiInt;
     for (const rig of this.sunRig.interiorShadowRigs) {
@@ -2807,6 +2836,7 @@ class ArchvizStudioProApp {
         sg?.addShadowCaster(mesh, false);
       }
     }
+    sg?.getShadowMap()?.resetRefreshCounter();
   }
 
   /**
@@ -2998,6 +3028,12 @@ class ArchvizStudioProApp {
     } else {
       this.clearShopStudioLighting();
       this.sunRig.hemiLight.intensity = 0.48;
+      const sunShadowMap = this.sunRig.shadowGen?.getShadowMap();
+      if (sunShadowMap) sunShadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
+      for (const rig of this.sunRig.interiorShadowRigs) {
+        const ism = rig.sg.getShadowMap();
+        if (ism) ism.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
+      }
       this.sunRig.sunLight.autoCalcShadowZBounds = true;
       this.sunRig.sunLight.shadowOrthoScale = 0.18;
       this.sunRig.sunLight.orthoLeft = Number.MIN_VALUE;
@@ -3074,8 +3110,8 @@ class ArchvizStudioProApp {
     }
   }
 
-  private captureMeshPbrTweaks(): Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }> {
-    const out: Record<string, { roughness: number; metallic: number; bumpLevel: number; uvScale: number; albedoHex: string; pomEnabled: boolean; pomDepth: number }> = {};
+  private captureMeshPbrTweaks(): NonNullable<ProjectSnapshot['meshPbrTweaks']> {
+    const out: NonNullable<ProjectSnapshot['meshPbrTweaks']> = {};
     if (!this.activeResult) return out;
     for (const m of this.activeResult.root.getChildMeshes()) {
       if (!(m.material instanceof PBRMaterial)) continue;
@@ -3089,6 +3125,10 @@ class ArchvizStudioProApp {
         albedoHex: mat.albedoColor ? mat.albedoColor.toHexString() : '#ffffff',
         pomEnabled: Boolean(mat.useParallaxOcclusion),
         pomDepth: mat.parallaxScaleBias ?? 0.045,
+        clearCoatIntensity: mat.clearCoat?.isEnabled ? (mat.clearCoat.intensity ?? 0) : 0,
+        clearCoatRoughness: mat.clearCoat?.roughness ?? 0.08,
+        specF0: mat.metallicF0Factor ?? 0.8,
+        envRefl: mat.environmentIntensity ?? 1.0,
       };
     }
     return out;
@@ -3240,8 +3280,63 @@ class ArchvizStudioProApp {
             m.material.useParallax = tw.pomEnabled;
             m.material.useParallaxOcclusion = tw.pomEnabled;
             m.material.parallaxScaleBias = tw.pomDepth;
+            if (typeof tw.clearCoatIntensity === 'number') {
+              m.material.clearCoat.isEnabled = tw.clearCoatIntensity > 0.01;
+              m.material.clearCoat.intensity = tw.clearCoatIntensity;
+              if (tw.clearCoatIntensity > 0.01) m.material.clearCoat.indexOfRefraction = 1.52;
+            }
+            if (typeof tw.clearCoatRoughness === 'number') {
+              m.material.clearCoat.roughness = tw.clearCoatRoughness;
+            }
+            if (typeof tw.specF0 === 'number') {
+              m.material.metallicF0Factor = tw.specF0;
+            }
+            if (typeof tw.envRefl === 'number') {
+              m.material.environmentIntensity = tw.envRefl;
+            }
           }
         }
+
+        // Restore Light Portals (visible meshes letting sunlight & shadows pass through) across BOTH Villa & Shop Fitter!
+        if (snap.lightPortalMeshNames) {
+          const portalSet = new Set(snap.lightPortalMeshNames);
+          for (const m of this.activeResult.root.getChildMeshes()) {
+            if (portalSet.has(m.name)) {
+              this.setMeshLightPortal(m, true);
+            }
+          }
+        }
+
+        // Restore Emissive Light Objects (glowing meshes + matched real-time room illumination) across BOTH Villa & Shop Fitter!
+        this.clearAllEmissiveLights();
+        if (snap.emissiveLights) {
+          for (const m of this.activeResult.root.getChildMeshes()) {
+            const em = snap.emissiveLights[m.name];
+            if (em) {
+              this.applyEmissiveLightToMesh(m, em.hex, em.intensity, em.range);
+            }
+          }
+        }
+      }
+
+      // Restore Shop Fitter Studio Lighting Mood & Ambient/Shadow Key sliders!
+      if (snap.shopStudioLighting && this.isShopFitterScene) {
+        this.installShopStudioLighting(snap.shopStudioLighting.mood);
+        const amb = snap.shopStudioLighting.ambientFill;
+        const key = snap.shopStudioLighting.interiorKey;
+        this.sunRig.hemiLight.intensity = amb * 0.65;
+        this.scene.environmentIntensity = Math.max(0.08, amb * 1.15);
+        for (const rig of this.sunRig.interiorShadowRigs) {
+          rig.light.intensity = key;
+        }
+        const ambSl = document.getElementById('slShopAmbientFill') as HTMLInputElement | null;
+        const ambVal = document.getElementById('valShopAmbientFill');
+        if (ambSl) ambSl.value = String(amb);
+        if (ambVal) ambVal.textContent = amb.toFixed(2);
+        const keySl = document.getElementById('slShopInteriorKey') as HTMLInputElement | null;
+        const keyVal = document.getElementById('valShopInteriorKey');
+        if (keySl) keySl.value = String(key);
+        if (keyVal) keyVal.textContent = key.toFixed(2);
       }
 
       // Restore Super Duper Materials (Mown Grass, Concrete, Pro Wood, Pro Glass) & Super Duper Parametric Pools!
@@ -8418,8 +8513,11 @@ class ArchvizStudioProApp {
         this.applyShopFitterStudioMode(true);
         const restored = await this.tryRestoreDevDefaultScene('shop_fitter');
         if (restored) {
-          // Ensure exterior clouds/horizons stay culled & interior bounds stay active after snapshot restore!
-          this.applyShopFitterStudioMode(true);
+          // Keep exterior horizons & clouds culled without overwriting the restored Shop Studio lighting mood/sliders!
+          this.horizonBackdrop.setInfiniteHorizonEnabled(false);
+          this.horizonBackdrop.setBackdropPreset('off');
+          this.skyClouds.setEnabled(false);
+          this.aerialHeroClouds.setEnabled(false);
         }
         this.charController?.refreshArchitectureCache();
         this.toast(
