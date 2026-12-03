@@ -980,8 +980,10 @@ export class HdriSunRig {
     }
 
     const baseY = s * (design.storeyHeightM || 3.15);
+    const spanM = Math.max(design.widthM || 18, design.depthM || 14);
+    light.shadowFrustumSize = Math.max(20, Math.min(44, spanM * 1.35));
     light.position.set(cx + 3.4, baseY + 12.5, cz + 3.4);
-    light.intensity = 2.15 * this.interiorLumensScale;
+    light.intensity = 1.45 * this.interiorLumensScale;
     light.shadowEnabled = this.shadowsEnabled && (this.shadingMode === 'rendered' || this.shadingMode === 'clay');
 
     const included: AbstractMesh[] = [];
@@ -1008,16 +1010,17 @@ export class HdriSunRig {
       }
       m.receiveShadows = true;
       included.push(m);
-      if (
-        archType === 'door' ||
-        archType === 'stair' ||
-        archType === 'fixture' ||
-        lname.includes('island') ||
-        lname.includes('desk') ||
-        lname.includes('stair') ||
-        lname.includes('door')
-      ) {
-        if (m.getTotalVertices() > 0) sg.addShadowCaster(m, false);
+      if (m.getTotalVertices() > 0 && archType !== 'floor') {
+        const bi = m.getBoundingInfo()?.boundingBox;
+        const minY = bi ? bi.minimumWorld.y : 0;
+        const sizeY = bi ? bi.maximumWorld.y - bi.minimumWorld.y : 1;
+        // Exclude overhead ceiling/roof slabs & giant outer perimeter shells from blocking interior key light,
+        // while registering EVERY chair, counter, cabinet, column, display & interior wall as a real-time shadow caster!
+        const isHighCeiling = minY > 2.35 && sizeY < 0.75;
+        const isTransparent = m.material instanceof PBRMaterial && m.material.alpha < 0.85;
+        if (!isHighCeiling && !isTransparent) {
+          sg.addShadowCaster(m, false);
+        }
       }
     }
 

@@ -2715,28 +2715,28 @@ class ArchvizStudioProApp {
 
     const moodCfg = {
       daylight: {
-        giInt: 0.16, giSky: new Color3(0.92, 0.96, 1.0), giGnd: new Color3(0.76, 0.70, 0.62),
-        spotInt: 1.25, spotCol: new Color3(1.0, 0.96, 0.91), spotCone: Math.PI * 0.54,
+        giInt: 0.12, giSky: new Color3(0.92, 0.96, 1.0), giGnd: new Color3(0.76, 0.70, 0.62),
+        spotInt: 1.15, spotCol: new Color3(1.0, 0.96, 0.91), spotCone: Math.PI * 0.54,
         accentInt: 0.85, accentCol: new Color3(1.0, 0.91, 0.78),
-        envInt: 0.82, timeHour: 15.2, sunAzimuth: 228,
+        envInt: 0.58, hemiInt: 0.16, keyInt: 1.25, timeHour: 15.2, sunAzimuth: 228,
       },
       boutique: {
-        giInt: 0.10, giSky: new Color3(0.76, 0.82, 0.94), giGnd: new Color3(0.55, 0.45, 0.36),
-        spotInt: 2.55, spotCol: new Color3(1.0, 0.88, 0.72), spotCone: Math.PI * 0.42,
+        giInt: 0.06, giSky: new Color3(0.76, 0.82, 0.94), giGnd: new Color3(0.55, 0.45, 0.36),
+        spotInt: 2.35, spotCol: new Color3(1.0, 0.88, 0.72), spotCone: Math.PI * 0.42,
         accentInt: 2.15, accentCol: new Color3(1.0, 0.82, 0.58),
-        envInt: 0.45, timeHour: 19.6, sunAzimuth: 255,
+        envInt: 0.30, hemiInt: 0.08, keyInt: 0.65, timeHour: 19.6, sunAzimuth: 255,
       },
       commercial: {
-        giInt: 0.34, giSky: new Color3(0.98, 0.99, 1.0), giGnd: new Color3(0.84, 0.82, 0.80),
-        spotInt: 2.25, spotCol: new Color3(0.98, 0.99, 1.0), spotCone: Math.PI * 0.62,
+        giInt: 0.24, giSky: new Color3(0.98, 0.99, 1.0), giGnd: new Color3(0.84, 0.82, 0.80),
+        spotInt: 2.10, spotCol: new Color3(0.98, 0.99, 1.0), spotCone: Math.PI * 0.62,
         accentInt: 1.2, accentCol: new Color3(1.0, 0.97, 0.93),
-        envInt: 1.15, timeHour: 12.2, sunAzimuth: 215,
+        envInt: 0.92, hemiInt: 0.32, keyInt: 1.55, timeHour: 12.2, sunAzimuth: 215,
       },
       showcase: {
-        giInt: 0.07, giSky: new Color3(0.42, 0.54, 0.78), giGnd: new Color3(0.32, 0.28, 0.25),
-        spotInt: 1.45, spotCol: new Color3(1.0, 0.85, 0.66), spotCone: Math.PI * 0.36,
-        accentInt: 2.6, accentCol: new Color3(1.0, 0.78, 0.48),
-        envInt: 0.32, timeHour: 21.0, sunAzimuth: 240,
+        giInt: 0.04, giSky: new Color3(0.42, 0.54, 0.78), giGnd: new Color3(0.32, 0.28, 0.25),
+        spotInt: 1.35, spotCol: new Color3(1.0, 0.85, 0.66), spotCone: Math.PI * 0.36,
+        accentInt: 2.5, accentCol: new Color3(1.0, 0.78, 0.48),
+        envInt: 0.20, hemiInt: 0.05, keyInt: 0.35, timeHour: 21.0, sunAzimuth: 240,
       },
     }[mood];
 
@@ -2800,6 +2800,20 @@ class ArchvizStudioProApp {
     this.scene.environmentIntensity = moodCfg.envInt;
     this.sunRig.interiorLightsOn = true;
     this.sunRig.updateSunAndHdri();
+    // Dial down unshadowed hemi fill & balance overhead shadow-casting interior key light for real contrast!
+    this.sunRig.hemiLight.intensity = moodCfg.hemiInt;
+    for (const rig of this.sunRig.interiorShadowRigs) {
+      rig.light.intensity = moodCfg.keyInt;
+    }
+    const ambSl = document.getElementById('slShopAmbientFill') as HTMLInputElement | null;
+    const ambVal = document.getElementById('valShopAmbientFill');
+    const ambLevel = Number((moodCfg.hemiInt + moodCfg.giInt).toFixed(2));
+    if (ambSl) ambSl.value = String(ambLevel);
+    if (ambVal) ambVal.textContent = ambLevel.toFixed(2);
+    const keySl = document.getElementById('slShopInteriorKey') as HTMLInputElement | null;
+    const keyVal = document.getElementById('valShopInteriorKey');
+    if (keySl) keySl.value = String(moodCfg.keyInt);
+    if (keyVal) keyVal.textContent = moodCfg.keyInt.toFixed(2);
 
     // Update Shop Mood button highlights
     const moodBtns: Record<string, string> = {
@@ -2959,6 +2973,10 @@ class ArchvizStudioProApp {
           ) {
             this.setMeshLightPortal(m, true);
           }
+          // Raise simultaneous light limit to 10 on Shop Fitter materials so track lights, sun, interior key & custom Emissive Lights all illuminate cleanly!
+          if (mat) {
+            mat.maxSimultaneousLights = 10;
+          }
           // Calibrate terrazzo/shop floor roughness for realistic studio reflections
           if (m.metadata?.archType === 'floor' && mat) {
             mat.roughness = Math.min(mat.roughness ?? 0.5, 0.28);
@@ -3001,6 +3019,7 @@ class ArchvizStudioProApp {
       this.installShopStudioLighting('daylight');
     } else {
       this.clearShopStudioLighting();
+      this.sunRig.hemiLight.intensity = 0.48;
       this.sunRig.sunLight.autoCalcShadowZBounds = true;
       this.sunRig.sunLight.shadowOrthoScale = 0.18;
       this.sunRig.sunLight.orthoLeft = Number.MIN_VALUE;
@@ -6892,6 +6911,26 @@ class ArchvizStudioProApp {
     bindShopMood('btnShopMoodBoutique', 'boutique', '✨ Evening Boutique (Warm 3200K Spotlight Pools)');
     bindShopMood('btnShopMoodCommercial', 'commercial', '🎬 Commercial Studio (Bright 4500K High-CRI)');
     bindShopMood('btnShopMoodShowcase', 'showcase', '🌙 After-Hours Showcase (Blue-Hour + Display Glow)');
+
+    // Live Interior Ambient / Fill & Shadow Key Sliders (dial ambient down to 0.00 for dramatic shadow contrast!)
+    document.getElementById('slShopAmbientFill')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = document.getElementById('valShopAmbientFill');
+      if (lbl) lbl.textContent = v.toFixed(2);
+      this.sunRig.hemiLight.intensity = v * 0.65;
+      this.scene.environmentIntensity = Math.max(0.08, v * 1.15);
+      for (const l of this.shopStudioLights) {
+        if (l instanceof HemisphericLight) l.intensity = v * 0.35;
+      }
+    });
+    document.getElementById('slShopInteriorKey')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = document.getElementById('valShopInteriorKey');
+      if (lbl) lbl.textContent = v.toFixed(2);
+      for (const rig of this.sunRig.interiorShadowRigs) {
+        rig.light.intensity = v;
+      }
+    });
 
     // Drag-and-Drop any Super Duper Material Preset (including Pro Metal & AAA Water!) directly onto ANY 3D surface/object!
     document.querySelectorAll<HTMLElement>('[data-sd-kind]').forEach((btn) => {
