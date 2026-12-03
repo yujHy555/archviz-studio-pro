@@ -1492,16 +1492,19 @@
                 <button id="btnSdSleeper" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_sleeper" title="Click or Drag onto any 3D surface: Super Duper Railway Sleeper (Weathered Oak, Dark Creosote, Driftwood, Jarrah PBR)">🪵 Railway Sleeper</button>
                 <button id="btnSdFloorTiles" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_floor_tiles" title="Click or Drag onto any 3D surface: Super Duper Floor Tiles (Grid, Brick, Checker, Herringbone, Block Color Schemes, Grout &amp; Porcelain Glaze)">🔲 Floor Tiles</button>
                 <button id="btnSdStreet" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_street" title="Click or Drag onto any 3D surface: Super Duper Pro Street (Real 2K Road001 Asphalt PBR + Rain Wetness &amp; Tarmac Controls)">🛣️ Pro Street</button>
+                <button id="btnSdPlastic" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_plastic" title="Click or Drag onto any 3D surface: Super Duper Pro Plastic (Glossy Molded ABS, Polycarbonate, Soft-Touch Matte, Frosted Acrylic)">🧴 Pro Plastic</button>
+                <button id="btnSdLacquer" type="button" class="chip-btn" draggable="true" data-sd-kind="pro_lacquer" title="Click or Drag onto any 3D surface: Super Duper Pro Lacquer (Piano Black, High-Gloss Automotive, Pearl White, Metallic Flake)">💎 Pro Lacquer</button>
               </div>
               <button id="btnSdOpenPie" type="button" class="chip-btn accent-cyan full-w" style="margin-top: 4px">🎛️ Open Draggable Super Duper Pie Menu</button>
               <button id="btnInspSmartEdge" type="button" class="chip-btn full-w" style="margin-top: 4px; border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe" title="Apply or edit Super Duper Smart Edge Triple-AAA Bevel Shader on selected object(s)">✨ Super Duper Smart Edge (Round Bevel)</button>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px">
-                <button id="btnInspEmissiveLight" type="button" class="chip-btn" style="border-color: rgba(251, 191, 36, 0.7); color: #fde68a; justify-content: center" title="Turn the selected object into a glowing Emissive Light source that casts real-time illumination into the room!">💡 Emissive Light</button>
-                <button id="btnInspLightPortal" type="button" class="chip-btn" style="border-color: rgba(56, 189, 248, 0.65); color: #bae6fd; justify-content: center" title="Keep this roof/ceiling/glass component 100% visible while letting sunlight &amp; shadows pass straight through it!">☀️ Light Portal</button>
+              <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 4px">
+                <button id="btnInspEmissiveLight" type="button" class="chip-btn" style="border-color: rgba(251, 191, 36, 0.7); color: #fde68a; justify-content: center; font-size: 9.5px" title="Turn selected object into a glowing Emissive Light source that illuminates the room!">💡 Emissive</button>
+                <button id="btnInspFakeGlow" type="button" class="chip-btn" style="border-color: rgba(244, 114, 182, 0.7); color: #fbcfe8; justify-content: center; font-size: 9.5px" title="AAA uniform visual glow &amp; HDR bloom across the object with ZERO lighting cost &amp; ZERO FPS footprint!">✨ Fake Glow</button>
+                <button id="btnInspLightPortal" type="button" class="chip-btn" style="border-color: rgba(56, 189, 248, 0.65); color: #bae6fd; justify-content: center; font-size: 9.5px" title="Keep this roof/ceiling/glass component 100% visible while letting sunlight &amp; shadows pass straight through it!">☀️ Portal</button>
               </div>
               <div id="inspEmissiveParams" style="display: none; margin-top: 6px; padding: 8px; border-radius: 8px; background: rgba(30, 24, 10, 0.78); border: 1px solid rgba(251, 191, 36, 0.45);">
                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px">
-                  <span style="font-size: 10px; font-weight: 700; color: #fde68a">💡 EMISSIVE LIGHT SOURCE</span>
+                  <span id="lblEmissiveModeBadge" style="font-size: 10px; font-weight: 700; color: #fde68a">💡 EMISSIVE LIGHT SOURCE</span>
                   <button id="btnRemoveEmissiveLight" type="button" class="chip-btn" style="padding: 2px 6px; font-size: 9.5px; color: #fca5a5; border-color: rgba(248,113,113,0.45)">✕ Off</button>
                 </div>
                 <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-bottom: 6px">
@@ -1515,10 +1518,10 @@
                   <input id="inpEmissiveColor" type="color" value="#fff3e0" class="color-swatch" />
                 </div>
                 <div class="slider-row">
-                  <span>Glow &amp; Light Intensity</span>
-                  <span id="valEmissiveIntensity" class="slider-val">2.4</span>
+                  <span>Visual Glow / HDR Bloom</span>
+                  <span id="valEmissiveIntensity" class="slider-val">4.0</span>
                 </div>
-                <input id="slEmissiveIntensity" type="range" min="0.4" max="8.0" step="0.1" value="2.4" class="studio-range" />
+                <input id="slEmissiveIntensity" type="range" min="0.4" max="25.0" step="0.2" value="4.0" class="studio-range" />
                 <div class="slider-row">
                   <span>Room Illumination Range</span>
                   <span id="valEmissiveRange" class="slider-val">10.0m</span>

@@ -71,7 +71,7 @@ export interface ProjectSnapshot {
   superDuperSmartEdges?: Record<string, Record<string, unknown>>;
   hiddenArchMeshNames?: string[];
   lightPortalMeshNames?: string[];
-  emissiveLights?: Record<string, { hex: string; intensity: number; range: number }>;
+  emissiveLights?: Record<string, { hex: string; intensity: number; range: number; fakeOnly?: boolean }>;
   shopStudioLighting?: {
     mood: 'daylight' | 'boutique' | 'commercial' | 'showcase';
     ambientFill: number;

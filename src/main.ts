@@ -301,7 +301,7 @@ class ArchvizStudioProApp {
   private activeTemplateId: 'villa_solis' | 'shop_fitter' = 'villa_solis';
   private activeShopLightingMood: 'daylight' | 'boutique' | 'commercial' | 'showcase' = 'daylight';
   private lightPortalMeshNames = new Set<string>();
-  private emissiveLightEntries = new Map<string, { hex: string; intensity: number; range: number; lights: PointLight[] }>();
+  private emissiveLightEntries = new Map<string, { hex: string; intensity: number; range: number; fakeOnly: boolean; lights: PointLight[] }>();
   private texPreviewCache = new WeakMap<Texture, string>();
   private shopInteriorBounds = { minX: -7.6, maxX: 7.4, minY: 0.45, maxY: 2.95, minZ: -4.4, maxZ: 5.6 };
   private savedExteriorState: {
@@ -2677,7 +2677,7 @@ class ArchvizStudioProApp {
       emissiveLights: Object.fromEntries(
         Array.from(this.emissiveLightEntries.entries()).map(([name, e]) => [
           name,
-          { hex: e.hex, intensity: e.intensity, range: e.range },
+          { hex: e.hex, intensity: e.intensity, range: e.range, fakeOnly: e.fakeOnly },
         ])
       ),
       shopStudioLighting: this.isShopFitterScene
@@ -2844,22 +2844,22 @@ class ArchvizStudioProApp {
   }
 
   /**
-   * Turns any selected object (ceiling LED bar, downlight can, lightbox, signage) into a glowing Emissive Light
-   * that glows 100% evenly across its entire surface AND distributes real-time illumination evenly along elongated fixtures!
+   * Turns any selected object into either:
+   * - Emissive Light (fakeOnly=false): high-HDR bloom glow + evenly distributed real-time room lights
+   * - Fake Glow (fakeOnly=true): pure AAA uniform visual glow & HDR bloom with ZERO lights & ZERO FPS cost!
    */
-  private applyEmissiveLightToMesh(mesh: AbstractMesh, hex: string, intensity: number, range: number): void {
+  private applyEmissiveLightToMesh(mesh: AbstractMesh, hex: string, intensity: number, range: number, fakeOnly = false): void {
     const col = Color3.FromHexString(hex);
     let mat = mesh.material;
     if (!mat || !(mat instanceof PBRMaterial)) {
       const pbr = new PBRMaterial(`EmissiveLightMat_${mesh.name}`, this.scene);
       pbr.albedoColor = col.clone();
-      pbr.roughness = 0.92;
+      pbr.roughness = 0.94;
       pbr.metallic = 0.0;
       pbr.backFaceCulling = false;
       mesh.material = pbr;
       mat = pbr;
     } else if (this.scene.meshes.filter((m) => m.material === mat).length > 1) {
-      // Clone shared material so only this component becomes an emissive light!
       const cloned = mat.clone(`EmissiveLightMat_${mesh.name}`);
       if (cloned) {
         mesh.material = cloned;
@@ -2867,22 +2867,35 @@ class ArchvizStudioProApp {
       }
     }
     if (mat instanceof PBRMaterial) {
-      // High roughness + zero metallic prevents a bright specular glare blob in the middle of a linear LED bar!
-      mat.emissiveColor = col.clone();
-      mat.emissiveIntensity = intensity;
-      mat.albedoColor = Color3.Lerp(col, Color3.White(), 0.72);
-      mat.roughness = 0.94;
+      // Scale emissive HDR radiance strongly so Bloom produces a vivid, dramatic AAA visual glow!
+      const hdrBoost = 1.0 + intensity * 0.42;
+      mat.emissiveColor = col.scale(hdrBoost);
+      mat.emissiveIntensity = Math.max(1.0, intensity);
+      mat.albedoColor = Color3.Lerp(col, Color3.White(), 0.78);
+      mat.roughness = 0.95;
       mat.metallic = 0.0;
       mat.clearCoat.isEnabled = false;
-      mat.unlit = false;
+      mat.unlit = fakeOnly; // Pure uniform AAA self-glow with zero lighting cost when fakeOnly is true!
     }
 
-    // Dispose any old lights for this mesh and compute uniform linear/area light distribution along its bounding box!
+    // Ensure HDR Bloom is enabled and responsive so high emissive values visually glow strongly!
+    if (this.sunRig.pipeline) {
+      this.sunRig.pipeline.bloomEnabled = true;
+      this.sunRig.pipeline.bloomThreshold = Math.min(this.sunRig.pipeline.bloomThreshold, 0.82);
+      this.sunRig.pipeline.bloomWeight = Math.max(this.sunRig.pipeline.bloomWeight, Math.min(0.75, 0.24 + intensity * 0.024));
+      this.sunRig.pipeline.bloomKernel = Math.max(this.sunRig.pipeline.bloomKernel, 64);
+    }
+
     const existing = this.emissiveLightEntries.get(mesh.name);
     if (existing) {
       for (const l of existing.lights) {
         try { l.dispose(); } catch { /* ignore */ }
       }
+    }
+
+    if (fakeOnly) {
+      this.emissiveLightEntries.set(mesh.name, { hex, intensity, range, fakeOnly: true, lights: [] });
+      return;
     }
 
     mesh.computeWorldMatrix(true);
@@ -2895,7 +2908,6 @@ class ArchvizStudioProApp {
     const dz = maxW.z - minW.z;
     const baseY = center.y > 2.2 ? Math.max(0.4, minW.y - 0.28) : center.y;
 
-    // If elongated (>1.6m, e.g. a 5.5m ceiling linear LED bar), distribute 3 evenly-spaced lights along its length!
     const positions: Vector3[] = [];
     if (dx > 1.6 && dx >= dz && dx >= dy) {
       for (const t of [0.16, 0.5, 0.84]) {
@@ -2913,7 +2925,7 @@ class ArchvizStudioProApp {
       positions.push(new Vector3(center.x, baseY, center.z));
     }
 
-    const perLightInt = (intensity * 0.95) / Math.pow(positions.length, 0.65);
+    const perLightInt = (Math.min(8.0, intensity) * 0.95) / Math.pow(positions.length, 0.65);
     const lights: PointLight[] = positions.map((pos, idx) => {
       const pl = new PointLight(`EmissiveObjLight_${mesh.name}_${idx}`, pos, this.scene);
       pl.falloffType = Light.FALLOFF_PHYSICAL;
@@ -2921,11 +2933,10 @@ class ArchvizStudioProApp {
       pl.specular = Color3.Lerp(col, Color3.White(), 0.35);
       pl.intensity = perLightInt;
       pl.range = range;
-      // Exclude the glowing fixture itself from its own point lights so the diffuser stays 100% uniform end-to-end!
       pl.excludedMeshes = [mesh];
       return pl;
     });
-    this.emissiveLightEntries.set(mesh.name, { hex, intensity, range, lights });
+    this.emissiveLightEntries.set(mesh.name, { hex, intensity, range, fakeOnly: false, lights });
   }
 
   private removeEmissiveLightFromMesh(mesh: AbstractMesh): void {
@@ -3353,7 +3364,7 @@ class ArchvizStudioProApp {
           for (const m of this.activeResult.root.getChildMeshes()) {
             const em = snap.emissiveLights[m.name];
             if (em) {
-              this.applyEmissiveLightToMesh(m, em.hex, em.intensity, em.range);
+              this.applyEmissiveLightToMesh(m, em.hex, em.intensity, em.range, Boolean(em.fakeOnly));
             }
           }
         }
@@ -3784,15 +3795,78 @@ class ArchvizStudioProApp {
     return null;
   }
 
-  /** Extracts a browser-renderable / downloadable PNG Data URL from ANY Babylon Texture (including embedded GLB images!). */
+  /** Extracts a browser-renderable / downloadable PNG Data URL from ANY Babylon Texture (including embedded GLB & WebGPU textures!). */
   private async extractTextureDataUrl(tex: Texture): Promise<string | null> {
     const cached = this.texPreviewCache.get(tex);
     if (cached) return cached;
     const url = tex.url || '';
-    if (/^(data:|blob:)/i.test(url)) {
+    if (/^(data:)/i.test(url)) {
       this.texPreviewCache.set(tex, url);
       return url;
     }
+
+    const drawSourceToPng = (img: CanvasImageSource, w: number, h: number): string | null => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const out = canvas.toDataURL('image/png');
+        this.texPreviewCache.set(tex, out);
+        return out;
+      } catch {
+        return null;
+      }
+    };
+
+    const loadBlobUrlToPng = (blobUrl: string): Promise<string | null> =>
+      new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(drawSourceToPng(img, img.naturalWidth || 512, img.naturalHeight || 512));
+        img.onerror = () => resolve(null);
+        img.src = blobUrl;
+      });
+
+    // 1. Direct blob/http/local URL (Super Duper & uploaded textures)
+    if (/^(blob:|\/|https?:)/i.test(url)) {
+      const png = await loadBlobUrlToPng(url);
+      if (png) return png;
+    }
+
+    // 2. Embedded GLB InternalTexture raw buffer or HTMLImageElement/ImageBitmap (100% WebGPU-safe!)
+    const itex = tex.getInternalTexture() as unknown as {
+      _buffer?: ArrayBuffer | ArrayBufferView | string | HTMLImageElement | ImageBitmap;
+      _source?: HTMLImageElement | ImageBitmap | HTMLCanvasElement;
+      url?: string;
+    } | null;
+    if (itex) {
+      if (itex._source) {
+        const src = itex._source as { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number };
+        const png = drawSourceToPng(itex._source, src.naturalWidth || src.width || 512, src.naturalHeight || src.height || 512);
+        if (png) return png;
+      }
+      const buf = itex._buffer;
+      if (typeof buf === 'string' && /^(data:|blob:|\/|https?:)/i.test(buf)) {
+        const png = await loadBlobUrlToPng(buf);
+        if (png) return png;
+      } else if (buf instanceof HTMLImageElement || (typeof ImageBitmap !== 'undefined' && buf instanceof ImageBitmap)) {
+        const w = buf instanceof HTMLImageElement ? buf.naturalWidth : buf.width;
+        const h = buf instanceof HTMLImageElement ? buf.naturalHeight : buf.height;
+        const png = drawSourceToPng(buf, w || 512, h || 512);
+        if (png) return png;
+      } else if (buf && (buf instanceof ArrayBuffer || ArrayBuffer.isView(buf))) {
+        const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        const blobUrl = URL.createObjectURL(new Blob([bytes.slice()]));
+        const png = await loadBlobUrlToPng(blobUrl);
+        URL.revokeObjectURL(blobUrl);
+        if (png) return png;
+      }
+    }
+
+    // 3. GPU readPixels fallback (works for DynamicTexture & procedural textures)
     try {
       const sz = tex.getSize();
       const w = sz.width || 512;
@@ -3812,7 +3886,7 @@ class ArchvizStudioProApp {
       this.texPreviewCache.set(tex, dataUrl);
       return dataUrl;
     } catch {
-      return /^(\/|https?:)/i.test(url) ? url : null;
+      return null;
     }
   }
 
@@ -6954,6 +7028,8 @@ class ArchvizStudioProApp {
     document.getElementById('btnSdSleeper')?.addEventListener('click', () => applySuperDuperToSelected('pro_sleeper'));
     document.getElementById('btnSdFloorTiles')?.addEventListener('click', () => applySuperDuperToSelected('pro_floor_tiles'));
     document.getElementById('btnSdStreet')?.addEventListener('click', () => applySuperDuperToSelected('pro_street'));
+    document.getElementById('btnSdPlastic')?.addEventListener('click', () => applySuperDuperToSelected('pro_plastic'));
+    document.getElementById('btnSdLacquer')?.addEventListener('click', () => applySuperDuperToSelected('pro_lacquer'));
 
     // 3F. Super Duper Flower Bed Producer — Starts cleanly in Draw Spline Mode (ZERO bed created by default until user draws or picks a shape!)
     document.getElementById('btnFlowerBedProducer')?.addEventListener('click', () => {
@@ -7054,8 +7130,8 @@ class ArchvizStudioProApp {
       );
     });
 
-    // 💡 Emissive Light Material (Turns any object into a glowing light source casting real illumination!)
-    const applyEmissiveFromUi = (overrideHex?: string) => {
+    // 💡 Emissive Light & ✨ Fake Glow (0 Cost) Material Controls
+    const applyEmissiveFromUi = (overrideHex?: string, overrideFakeOnly?: boolean) => {
       const targets = getSelectedTargetMeshes();
       if (targets.length === 0) return;
       const colIn = document.getElementById('inpEmissiveColor') as HTMLInputElement | null;
@@ -7063,18 +7139,28 @@ class ArchvizStudioProApp {
       const rngSl = document.getElementById('slEmissiveRange') as HTMLInputElement | null;
       const hex = overrideHex || colIn?.value || '#fff3e0';
       if (colIn && overrideHex) colIn.value = overrideHex;
-      const intensity = Number(intSl?.value ?? 2.4);
+      const intensity = Number(intSl?.value ?? 4.0);
       const range = Number(rngSl?.value ?? 10.0);
+      const existingFake = this.emissiveLightEntries.get(targets[0].name)?.fakeOnly ?? false;
+      const fakeOnly = overrideFakeOnly !== undefined ? overrideFakeOnly : existingFake;
       for (const m of targets) {
-        this.applyEmissiveLightToMesh(m, hex, intensity, range);
+        this.applyEmissiveLightToMesh(m, hex, intensity, range, fakeOnly);
       }
+      const badge = document.getElementById('lblEmissiveModeBadge');
+      if (badge) badge.textContent = fakeOnly ? '✨ FAKE GLOW (0 LIGHTING COST)' : '💡 EMISSIVE LIGHT SOURCE';
       this.syncSelectedInspectors();
     };
     document.getElementById('btnInspEmissiveLight')?.addEventListener('click', () => {
       const targets = getSelectedTargetMeshes();
       if (targets.length === 0) return;
-      applyEmissiveFromUi();
+      applyEmissiveFromUi(undefined, false);
       this.toast(`💡 Turned ${targets.length} component${targets.length > 1 ? 's' : ''} into a glowing Emissive Light source!`);
+    });
+    document.getElementById('btnInspFakeGlow')?.addEventListener('click', () => {
+      const targets = getSelectedTargetMeshes();
+      if (targets.length === 0) return;
+      applyEmissiveFromUi(undefined, true);
+      this.toast(`✨ Applied zero-cost AAA Fake Glow to ${targets.length} component${targets.length > 1 ? 's' : ''} (0 FPS cost)!`);
     });
     document.getElementById('btnRemoveEmissiveLight')?.addEventListener('click', () => {
       const targets = getSelectedTargetMeshes();
@@ -8617,10 +8703,23 @@ class ArchvizStudioProApp {
       void this.loadBlenderBuildingFromUrl('/assets/buildings/villa_solis_default.glb', 'Villa Solis — Luxury Residence').then(async () => {
         this.applyDefaultLowpolyManStyle();
         const restored = await this.tryRestoreDevDefaultScene('villa_solis');
+        // Guarantee Ground Planes 2 & 3 are ALWAYS restored & visible in Villa Solis even if deleted/hidden in Shop Fitter!
+        this.horizonBackdrop.setInfiniteHorizonEnabled(true);
+        if (this.horizonBackdrop.currentPreset === 'off') {
+          this.horizonBackdrop.setBackdropPreset('mountains');
+        }
+        this.initUnified3PlaneGround();
+        for (const m of this.scene.meshes) {
+          if (!m || m.isDisposed()) continue;
+          if (m.name.startsWith('TerrainOuterCollar_') || m.name === 'Horizon_Infinite_Ground_Skirt') {
+            m.setEnabled(true);
+            m.isVisible = true;
+          }
+        }
         this.toast(
           restored
-            ? '🏛️ Loaded Villa Solis with your saved Dev Zone Default!'
-            : '🏛️ Loaded fresh Villa Solis default scene (caches released for peak FPS)'
+            ? '🏛️ Loaded Villa Solis with your saved Dev Zone Default (all 3 ground planes restored)!'
+            : '🏛️ Loaded fresh Villa Solis default scene (all 3 ground planes active)'
         );
       });
     });
@@ -9026,7 +9125,7 @@ class ArchvizStudioProApp {
       this.toast('✨ Assigned New Blank PBR Material — all 3 texture slots (Diffuse, Normal, Roughness) are empty & ready to load!');
     });
 
-    // 💾 Save / Export Diffuse Image Texture as PNG so user can edit it externally & click Diffuse slot to re-upload!
+    // 💾 Save / Export Diffuse Image Texture as PNG via Blob URL (100% reliable in Electron & WebGPU!)
     document.getElementById('btnInspSaveDiffuse')?.addEventListener('click', async () => {
       const mat = this.getSelectedPrimaryMaterial();
       const tex = mat?.albedoTexture instanceof Texture ? mat.albedoTexture : null;
@@ -9040,11 +9139,24 @@ class ArchvizStudioProApp {
         return;
       }
       const baseName = (this.selectedNode?.name || tex.name || 'diffuse_texture').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `${baseName}_diffuse.png`;
-      a.click();
-      this.toast(`💾 Saved "${baseName}_diffuse.png" — edit it and click the Diffuse box above to upload your updated texture!`);
+      try {
+        const resp = await fetch(dataUrl);
+        const blob = await resp.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = `${baseName}_diffuse.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+        this.toast(`💾 Saved "${baseName}_diffuse.png" — edit it and click the Diffuse box above to upload your updated texture!`);
+      } catch {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = `${baseName}_diffuse.png`;
+        a.click();
+      }
     });
 
     document.getElementById('btnInspClearTexSlots')?.addEventListener('click', () => {

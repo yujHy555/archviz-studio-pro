@@ -8,6 +8,7 @@ import {
   MirrorTexture,
   Plane,
   Color3,
+  Matrix,
 } from '@babylonjs/core';
 import { createUE5ArchitecturalGlassMaterial, UE5ThinGlassPlugin } from './UE5ThinGlassPlugin';
 
@@ -22,7 +23,31 @@ export type SuperDuperMaterialKind =
   | 'pro_soil'
   | 'pro_sleeper'
   | 'pro_floor_tiles'
-  | 'pro_street';
+  | 'pro_street'
+  | 'pro_plastic'
+  | 'pro_lacquer';
+
+export interface SuperDuperPlasticParams {
+  finish: 'glossy_abs' | 'polycarbonate' | 'soft_touch_matte' | 'frosted_acrylic';
+  color: string;
+  roughness: number;        // 0.04..0.85
+  clearcoat: number;        // 0..1.0
+  clearcoatRough: number;   // 0.02..0.40
+  specularF0: number;       // 0.3..1.5
+  envRefl: number;          // 0.5..2.4
+  microGrain: number;       // 0..1.0 (subtle molded ABS surface grain)
+}
+
+export interface SuperDuperLacquerParams {
+  finish: 'piano_black' | 'studio_crimson' | 'pearl_white' | 'satin_auto' | 'metallic_flake';
+  color: string;
+  clearcoat: number;        // 0.4..1.0
+  clearcoatRough: number;   // 0.01..0.25
+  metallicFlake: number;    // 0..0.95
+  roughness: number;        // 0.02..0.45
+  envRefl: number;          // 0.8..2.8
+  ior: number;              // 1.4..2.0
+}
 
 export interface SuperDuperFloorTilesParams {
   pattern: 'grid' | 'brick' | 'checker' | 'herringbone' | 'block_mosaic';
@@ -131,19 +156,16 @@ export interface SuperDuperConcreteParams {
   tint: string;            // hex
 }
 
-export type GlassImperfectionMode = 'clean' | 'fingerprints' | 'rain_streaks' | 'dust_smudge' | 'frosted_etch';
-
 export interface SuperDuperGlassParams {
-  fakeReflection: number;  // 0..1.8
-  fakeRefraction: number;  // 0..1.0 (thermal bow + refraction distortion)
-  fresnelPower: number;    // 1.0..5.0
-  baseOpacity: number;     // 0.05..0.65
-  ior: number;             // 1.1..2.2
-  roughness: number;       // 0.01..0.42
-  tint: string;            // hex
-  imperfectionMode?: GlassImperfectionMode;
-  imperfectionStrength?: number; // 0..1
-  imperfectionScale?: number;    // 0.5..8.0
+  fakeReflection: number;     // 0..1.8
+  reflectionUvScale?: number; // 0.25..6.0 (scales Canary Wharf reflection & surface wave)
+  reflectionRotate?: number;  // 0..360 deg
+  fakeRefraction: number;     // 0..1.0 (thermal bow + refraction distortion)
+  fresnelPower: number;       // 1.0..5.0
+  baseOpacity: number;        // 0.05..0.65
+  ior: number;                // 1.1..2.2
+  roughness: number;          // 0.01..0.42
+  tint: string;               // hex
 }
 
 interface SuperDuperInstance {
@@ -165,6 +187,8 @@ interface SuperDuperInstance {
   sleeper?: SuperDuperSleeperParams;
   floorTiles?: SuperDuperFloorTilesParams;
   street?: SuperDuperStreetParams;
+  plastic?: SuperDuperPlasticParams;
+  lacquer?: SuperDuperLacquerParams;
 }
 
 /**
@@ -181,7 +205,6 @@ export class SuperDuperMaterialSystem {
   private instances = new WeakMap<AbstractMesh, SuperDuperInstance>();
   private instanceByMeshName = new Map<string, SuperDuperInstance>();
   private pbrImgCache = new Map<string, HTMLImageElement>();
-  private glassImperfectionCache = new Map<GlassImperfectionMode, DynamicTexture>();
   private glassFakeHdri: HDRCubeTexture | null = null;
   private pieEl: HTMLDivElement | null = null;
   private piePos = { x: 0, y: 0, initialized: false };
@@ -671,6 +694,74 @@ export class SuperDuperMaterialSystem {
         };
         this.instances.set(mesh, inst);
         this.renderStreetTexture(inst);
+      } else if (kind === 'pro_plastic') {
+        const mat = new PBRMaterial(`SD_PlasticMat_${Date.now()}`, this.scene);
+        const existingCol =
+          mesh.material instanceof PBRMaterial && mesh.material.albedoColor
+            ? mesh.material.albedoColor.toHexString()
+            : '#f97316';
+        mat.albedoColor = Color3.FromHexString(existingCol);
+        mat.metallic = 0.0;
+        mat.roughness = 0.14;
+        mat.metallicF0Factor = 1.15;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.92;
+        mat.clearCoat.roughness = 0.06;
+        mat.clearCoat.indexOfRefraction = 1.52;
+        mat.environmentIntensity = 1.65;
+        mat.enableSpecularAntiAliasing = true;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          plastic: {
+            finish: 'glossy_abs',
+            color: existingCol,
+            roughness: 0.14,
+            clearcoat: 0.92,
+            clearcoatRough: 0.06,
+            specularF0: 1.15,
+            envRefl: 1.65,
+            microGrain: 0.0,
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.applyPlasticParams(inst);
+      } else if (kind === 'pro_lacquer') {
+        const mat = new PBRMaterial(`SD_LacquerMat_${Date.now()}`, this.scene);
+        const existingCol =
+          mesh.material instanceof PBRMaterial && mesh.material.albedoColor
+            ? mesh.material.albedoColor.toHexString()
+            : '#111827';
+        mat.albedoColor = Color3.FromHexString(existingCol);
+        mat.metallic = 0.18;
+        mat.roughness = 0.05;
+        mat.metallicF0Factor = 1.45;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 1.0;
+        mat.clearCoat.roughness = 0.02;
+        mat.clearCoat.indexOfRefraction = 1.65;
+        mat.environmentIntensity = 2.25;
+        mat.enableSpecularAntiAliasing = true;
+        mat.backFaceCulling = false;
+        mesh.material = mat;
+        inst = {
+          kind,
+          material: mat,
+          lacquer: {
+            finish: 'piano_black',
+            color: existingCol,
+            clearcoat: 1.0,
+            clearcoatRough: 0.02,
+            metallicFlake: 0.18,
+            roughness: 0.05,
+            envRefl: 2.25,
+            ior: 1.65,
+          },
+        };
+        this.instances.set(mesh, inst);
+        this.applyLacquerParams(inst);
       } else {
         const created = createUE5ArchitecturalGlassMaterial(this.scene, `SD_ProGlass_${Date.now()}`, 'clear');
         created.material.backFaceCulling = false;
@@ -685,15 +776,14 @@ export class SuperDuperMaterialSystem {
           glassPlugin: created.plugin,
           glass: {
             fakeReflection: 1.35,
+            reflectionUvScale: 1.0,
+            reflectionRotate: 0,
             fakeRefraction: 0.35,
             fresnelPower: 2.0,
             baseOpacity: 0.22,
             ior: 1.52,
             roughness: 0.02,
             tint: '#c8e4ea',
-            imperfectionMode: 'clean',
-            imperfectionStrength: 0.45,
-            imperfectionScale: 2.0,
           },
         };
         this.instances.set(mesh, inst);
@@ -717,7 +807,9 @@ export class SuperDuperMaterialSystem {
         inst.soil ||
         inst.sleeper ||
         inst.floorTiles ||
-        inst.street;
+        inst.street ||
+        inst.plastic ||
+        inst.lacquer;
       if (p) {
         out[meshName] = { kind: inst.kind, params: { ...(p as unknown as Record<string, unknown>) } };
       }
@@ -764,6 +856,12 @@ export class SuperDuperMaterialSystem {
       } else if (kind === 'pro_street' && inst.street) {
         Object.assign(inst.street, entry.params);
         this.renderStreetTexture(inst);
+      } else if (kind === 'pro_plastic' && inst.plastic) {
+        Object.assign(inst.plastic, entry.params);
+        this.applyPlasticParams(inst);
+      } else if (kind === 'pro_lacquer' && inst.lacquer) {
+        Object.assign(inst.lacquer, entry.params);
+        this.applyLacquerParams(inst);
       }
     }
   }
@@ -1554,196 +1652,74 @@ export class SuperDuperMaterialSystem {
     inst.material.albedoColor = Color3.FromHexString(p.stainTint).scale(0.45).add(new Color3(0.55, 0.55, 0.55));
   }
 
-  /**
-   * Ultra-fast GPU-faked Glass Imperfection Cache:
-   * - Builds ONE shared 256×256 Canvas2D texture per mode (~2ms ONCE, ~256KB VRAM shared across all windows!)
-   * - Modulates glass roughness directly on the GPU via PBR `detailMap` (B channel = roughness, R=186, G=128, A=255)
-   * - Dragging Strength / Scale / Roughness / Opacity / Reflection does ZERO CPU pixel loops & ZERO GPU uploads (120 FPS!)
-   */
-  private getOrCreateGlassImperfectionTex(mode: Exclude<GlassImperfectionMode, 'clean'>): DynamicTexture {
-    const cached = this.glassImperfectionCache.get(mode);
-    if (cached) return cached;
 
-    const S = 256;
-    const off = document.createElement('canvas');
-    off.width = S;
-    off.height = S;
-    const octx = off.getContext('2d')!;
-    octx.fillStyle = '#000000';
-    octx.fillRect(0, 0, S, S);
-
-    // Deterministic fast PRNG (zero Math.sin overhead)
-    let seed = mode === 'fingerprints' ? 1337 : mode === 'rain_streaks' ? 4242 : mode === 'dust_smudge' ? 7777 : 9001;
-    const rnd = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-
-    // Helper to stamp seamlessly across tile borders (9-wrap only when near edge)
-    const drawWrapped = (x: number, y: number, r: number, drawFn: (cx: number, cy: number) => void) => {
-      const xs = [x];
-      const ys = [y];
-      if (x < r) xs.push(x + S); else if (x > S - r) xs.push(x - S);
-      if (y < r) ys.push(y + S); else if (y > S - r) ys.push(y - S);
-      for (const cx of xs) for (const cy of ys) drawFn(cx, cy);
-    };
-
-    if (mode === 'fingerprints') {
-      // Soft organic oil smudges + subtle elliptical handprint pads
-      for (let i = 0; i < 24; i++) {
-        const x = rnd() * S, y = rnd() * S;
-        const r = 14 + rnd() * 26;
-        const alpha = 0.14 + rnd() * 0.24;
-        drawWrapped(x, y, r, (cx, cy) => {
-          const g = octx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
-          g.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(2)})`);
-          g.addColorStop(0.55, `rgba(210,210,210,${(alpha * 0.55).toFixed(2)})`);
-          g.addColorStop(1, 'rgba(0,0,0,0)');
-          octx.fillStyle = g;
-          octx.beginPath();
-          octx.arc(cx, cy, r, 0, Math.PI * 2);
-          octx.fill();
-        });
-      }
-      // Crisp fingerprint whorl arcs
-      octx.lineWidth = 1.1;
-      for (let i = 0; i < 14; i++) {
-        const x = rnd() * S, y = rnd() * S;
-        const rx = 8 + rnd() * 8, ry = 11 + rnd() * 10;
-        const rot = (rnd() - 0.5) * 1.4;
-        drawWrapped(x, y, ry + 2, (cx, cy) => {
-          octx.save();
-          octx.translate(cx, cy);
-          octx.rotate(rot);
-          for (let ring = 0.25; ring <= 1.0; ring += 0.22) {
-            octx.strokeStyle = `rgba(255,255,255,${(0.32 * (1.15 - ring)).toFixed(2)})`;
-            octx.beginPath();
-            octx.ellipse(0, 0, rx * ring, ry * ring, 0, 0, Math.PI * 2);
-            octx.stroke();
-          }
-          octx.restore();
-        });
-      }
-    } else if (mode === 'rain_streaks') {
-      // Vertical gravity water trails
-      for (let i = 0; i < 48; i++) {
-        const x = rnd() * S, y = rnd() * S;
-        const len = 24 + rnd() * 76;
-        const w = 1.0 + rnd() * 2.2;
-        const a = 0.16 + rnd() * 0.34;
-        const g = octx.createLinearGradient(x, y, x, y + len);
-        g.addColorStop(0, 'rgba(255,255,255,0)');
-        g.addColorStop(0.7, `rgba(255,255,255,${a.toFixed(2)})`);
-        g.addColorStop(1, `rgba(255,255,255,${(a * 1.35).toFixed(2)})`);
-        octx.fillStyle = g;
-        octx.fillRect(x, y, w, len);
-        if (y + len > S) octx.fillRect(x, y - S, w, len);
-      }
-      // Mineral water-spot rings & micro droplets
-      for (let i = 0; i < 55; i++) {
-        const x = rnd() * S, y = rnd() * S;
-        const r = 2.0 + rnd() * 5.2;
-        const a = 0.28 + rnd() * 0.42;
-        drawWrapped(x, y, r + 1, (cx, cy) => {
-          octx.strokeStyle = `rgba(255,255,255,${a.toFixed(2)})`;
-          octx.lineWidth = 1.0;
-          octx.beginPath();
-          octx.arc(cx, cy, r, 0, Math.PI * 2);
-          octx.stroke();
-          octx.fillStyle = `rgba(220,220,220,${(a * 0.32).toFixed(2)})`;
-          octx.fill();
-        });
-      }
-    } else if (mode === 'dust_smudge') {
-      // Soft diagonal wiper streaks + subtle mottled dust haze
-      for (let i = 0; i < 36; i++) {
-        const x = rnd() * S, y = rnd() * S;
-        const r = 18 + rnd() * 38;
-        const a = 0.08 + rnd() * 0.14;
-        drawWrapped(x, y, r, (cx, cy) => {
-          const g = octx.createRadialGradient(cx, cy, 0, cx, cy, r);
-          g.addColorStop(0, `rgba(255,255,255,${a.toFixed(2)})`);
-          g.addColorStop(1, 'rgba(0,0,0,0)');
-          octx.fillStyle = g;
-          octx.beginPath();
-          octx.arc(cx, cy, r, 0, Math.PI * 2);
-          octx.fill();
-        });
-      }
-      octx.strokeStyle = 'rgba(255,255,255,0.12)';
-      octx.lineWidth = 2.4;
-      for (let i = 0; i < 22; i++) {
-        const y = rnd() * S;
-        octx.beginPath();
-        octx.moveTo(0, y);
-        octx.lineTo(S, y + (rnd() - 0.5) * 28);
-        octx.stroke();
-      }
+  private applyPlasticParams(inst: SuperDuperInstance): void {
+    const p = inst.plastic;
+    if (!p) return;
+    const mat = inst.material;
+    mat.albedoColor = Color3.FromHexString(p.color || '#f97316');
+    mat.metallic = 0.0;
+    mat.roughness = p.roughness;
+    mat.metallicF0Factor = p.specularF0;
+    mat.directIntensity = Math.max(0.85, Math.min(1.6, 0.9 + p.specularF0 * 0.32));
+    mat.environmentIntensity = p.envRefl;
+    mat.clearCoat.isEnabled = p.clearcoat > 0.01;
+    mat.clearCoat.intensity = p.clearcoat;
+    mat.clearCoat.roughness = p.clearcoatRough;
+    mat.clearCoat.indexOfRefraction = 1.52;
+    mat.enableSpecularAntiAliasing = true;
+    if (p.finish === 'frosted_acrylic') {
+      mat.alpha = 0.78;
+      mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     } else {
-      // Frosted / acid-etched uniform micro-grain
-      const img = octx.createImageData(S, S);
-      const d = img.data;
-      for (let i = 0; i < S * S; i++) {
-        const v = Math.round(135 + rnd() * 115);
-        const o = i * 4;
-        d[o] = v; d[o + 1] = v; d[o + 2] = v; d[o + 3] = 255;
+      mat.alpha = 1.0;
+      mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+    }
+    if (p.microGrain > 0.02) {
+      if (!inst.normTex) {
+        const dt = new DynamicTexture(`SD_PlasticGrain_${Date.now()}`, { width: 256, height: 256 }, this.scene, true);
+        const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
+        const img = ctx.createImageData(256, 256);
+        for (let i = 0; i < 256 * 256; i++) {
+          const r = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+          const g = (Math.sin(i * 78.233) * 43758.5453) % 1;
+          img.data[i * 4] = Math.round(128 + (r - 0.5) * 46);
+          img.data[i * 4 + 1] = Math.round(128 + (g - 0.5) * 46);
+          img.data[i * 4 + 2] = 250;
+          img.data[i * 4 + 3] = 255;
+        }
+        ctx.putImageData(img, 0, 0);
+        dt.update(false);
+        dt.wrapU = Texture.WRAP_ADDRESSMODE;
+        dt.wrapV = Texture.WRAP_ADDRESSMODE;
+        dt.uScale = 14;
+        dt.vScale = 14;
+        inst.normTex = dt;
       }
-      octx.putImageData(img, 0, 0);
+      mat.bumpTexture = inst.normTex;
+      mat.bumpTexture.level = p.microGrain * 0.45;
+    } else {
+      mat.bumpTexture = null;
     }
-
-    // Pack into Babylon.js PBR detailMap format in ONE fast 65K flat pass:
-    // R = 186 (neutral sRGB diffuse), G = 128 (flat normal X), B = 128..255 (roughness boost), A = 255 (lossless)
-    const src = octx.getImageData(0, 0, S, S).data;
-    const rt = new DynamicTexture(`SD_GlassImpCached_${mode}`, { width: S, height: S }, this.scene, true);
-    rt.wrapU = Texture.WRAP_ADDRESSMODE;
-    rt.wrapV = Texture.WRAP_ADDRESSMODE;
-    rt.anisotropicFilteringLevel = 8;
-    const dctx = rt.getContext() as unknown as CanvasRenderingContext2D;
-    const out = dctx.createImageData(S, S);
-    const od = out.data;
-    for (let i = 0; i < S * S; i++) {
-      const o = i * 4;
-      const lum = src[o]; // 0..255 imperfection intensity
-      od[o] = 186;
-      od[o + 1] = 128;
-      od[o + 2] = 128 + (lum >> 1); // 128 (crystal clear) -> 255 (rough/smudged/frosted)
-      od[o + 3] = 255;
-    }
-    dctx.putImageData(out, 0, 0);
-    rt.update(false);
-
-    this.glassImperfectionCache.set(mode, rt);
-    return rt;
   }
 
-  /**
-   * Instant 0.01ms GPU-only imperfection update (no texture regeneration, no CPU loop!).
-   */
-  private renderGlassImperfectionTexture(inst: SuperDuperInstance): void {
-    if (!inst.glass) return;
-    const g = inst.glass;
-    const mode: GlassImperfectionMode = g.imperfectionMode || 'clean';
-    const str = Math.max(0, Math.min(1, g.imperfectionStrength ?? 0.45));
-    const scale = Math.max(0.5, Math.min(8.0, g.imperfectionScale ?? 2.0));
-
-    // Keep metallicTexture free so mat.metallic & mat.roughness stay 100% independent
-    inst.material.metallicTexture = null;
-    inst.material.roughness = g.roughness;
-
-    if (mode === 'clean' || str <= 0.01) {
-      inst.material.detailMap.isEnabled = false;
-      inst.material.detailMap.texture = null;
-      return;
-    }
-
-    const tex = this.getOrCreateGlassImperfectionTex(mode);
-    tex.uScale = scale;
-    tex.vScale = scale;
-    inst.material.detailMap.isEnabled = true;
-    inst.material.detailMap.texture = tex;
-    inst.material.detailMap.diffuseBlendLevel = 0.0;
-    inst.material.detailMap.bumpLevel = 0.0;
-    inst.material.detailMap.roughnessBlendLevel = Math.min(1.0, str * 1.15);
+  private applyLacquerParams(inst: SuperDuperInstance): void {
+    const l = inst.lacquer;
+    if (!l) return;
+    const mat = inst.material;
+    mat.albedoColor = Color3.FromHexString(l.color || '#111827');
+    mat.metallic = l.metallicFlake;
+    mat.roughness = l.roughness;
+    mat.metallicF0Factor = 1.45;
+    mat.directIntensity = 1.25;
+    mat.environmentIntensity = l.envRefl;
+    mat.clearCoat.isEnabled = l.clearcoat > 0.01;
+    mat.clearCoat.intensity = l.clearcoat;
+    mat.clearCoat.roughness = l.clearcoatRough;
+    mat.clearCoat.indexOfRefraction = l.ior;
+    mat.enableSpecularAntiAliasing = true;
+    mat.alpha = 1.0;
+    mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
   }
 
   private applyGlassParams(inst: SuperDuperInstance): void {
@@ -1751,6 +1727,11 @@ export class SuperDuperMaterialSystem {
     const g = inst.glass;
     const hdr = this.getCanaryWharfFakeReflHdri();
     inst.material.reflectionTexture = hdr;
+    // Scale & rotate Canary Wharf reflection cleanly via reflection matrix + rotationY!
+    const reflScale = Math.max(0.25, Math.min(6.0, g.reflectionUvScale ?? 1.0));
+    const reflRotRad = ((g.reflectionRotate ?? 0) * Math.PI) / 180;
+    hdr.rotationY = reflRotRad;
+    hdr.setReflectionTextureMatrix(Matrix.Scaling(reflScale, reflScale, 1.0).multiply(Matrix.RotationY(reflRotRad)));
     // Vivid, crisp Canary Wharf architectural skyline reflections even at straight-on angles when slider is turned up!
     hdr.level = Math.max(0.12, g.fakeReflection * 2.35);
     inst.material.environmentIntensity = Math.max(0.25, g.fakeReflection * 2.45);
@@ -1773,10 +1754,13 @@ export class SuperDuperMaterialSystem {
     inst.material.alpha = g.baseOpacity;
     inst.material.useRadianceOverAlpha = true;
     inst.material.useSpecularOverAlpha = true;
-    if (inst.material.bumpTexture) {
+    inst.material.detailMap.isEnabled = false;
+    inst.material.detailMap.texture = null;
+    if (inst.material.bumpTexture instanceof Texture) {
       inst.material.bumpTexture.level = g.fakeRefraction * 0.065;
+      inst.material.bumpTexture.uScale = reflScale;
+      inst.material.bumpTexture.vScale = reflScale;
     }
-    this.renderGlassImperfectionTexture(inst);
   }
 
   public closePie(): void {
@@ -1829,6 +1813,10 @@ export class SuperDuperMaterialSystem {
         ? '🔲 FLOOR TILES'
         : activeInst.kind === 'pro_street'
         ? '🛣️ PRO STREET (2K)'
+        : activeInst.kind === 'pro_plastic'
+        ? '🧴 PRO PLASTIC'
+        : activeInst.kind === 'pro_lacquer'
+        ? '💎 PRO LACQUER'
         : '🪟 PRO GLASS (HDRI)';
     hub.innerHTML = `<span style="font-size:9px;color:#38bdf8;font-weight:800;letter-spacing:0.06em">SUPER DUPER</span><span style="font-size:11px;font-weight:700">${titleLabel}</span><span style="font-size:9px;color:#94a3b8">✥ Drag to Move</span>`;
 
@@ -2106,32 +2094,67 @@ export class SuperDuperMaterialSystem {
         { kind: 'range', label: 'Road UV Scale', min: 0.25, max: 40, step: 0.25, val: st.uvScale, fmt: (v) => `${v.toFixed(1)}×`, onChange: (v) => { st.uvScale = v; this.renderStreetTexture(activeInst); } },
         { kind: 'color', label: 'Asphalt Tint', val: st.tint, onChange: (hex) => { st.tint = hex; this.renderStreetTexture(activeInst); } }
       );
-    } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
-      const g = activeInst.glass;
-      const impModes: GlassImperfectionMode[] = ['clean', 'fingerprints', 'rain_streaks', 'dust_smudge', 'frosted_etch'];
-      const impLabels: Record<GlassImperfectionMode, string> = {
-        clean: 'CLEAN',
-        fingerprints: 'SMUDGES',
-        rain_streaks: 'RAIN',
-        dust_smudge: 'DUST HAZE',
-        frosted_etch: 'FROSTED',
-      };
-      const curImp: GlassImperfectionMode = g.imperfectionMode || 'clean';
+    } else if (activeInst.kind === 'pro_plastic' && activeInst.plastic) {
+      const pl = activeInst.plastic;
+      const fins: Array<{ id: SuperDuperPlasticParams['finish']; label: string; r: number; cc: number; ccr: number; gr: number }> = [
+        { id: 'glossy_abs', label: 'GLOSSY ABS', r: 0.14, cc: 0.92, ccr: 0.06, gr: 0.0 },
+        { id: 'polycarbonate', label: 'POLYCARB', r: 0.08, cc: 1.0, ccr: 0.03, gr: 0.0 },
+        { id: 'soft_touch_matte', label: 'SOFT MATTE', r: 0.58, cc: 0.12, ccr: 0.32, gr: 0.45 },
+        { id: 'frosted_acrylic', label: 'ACRYLIC', r: 0.24, cc: 0.80, ccr: 0.08, gr: 0.2 },
+      ];
+      const curF = fins.find((f) => f.id === pl.finish) || fins[0];
       pods.push(
-        { kind: 'range', label: 'Canary Reflect', min: 0, max: 1.8, step: 0.05, val: g.fakeReflection, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); } },
-        { kind: 'range', label: 'Base Opacity', min: 0.04, max: 0.65, step: 0.02, val: g.baseOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); } },
         {
           kind: 'cycle',
-          label: 'Imperfection',
-          value: impLabels[curImp],
+          label: 'Plastic Type',
+          value: curF.label,
           onClick: () => {
-            g.imperfectionMode = impModes[(impModes.indexOf(curImp) + 1) % impModes.length];
-            if (g.imperfectionMode !== 'clean' && (g.imperfectionStrength ?? 0) < 0.15) g.imperfectionStrength = 0.55;
-            this.applyGlassParams(activeInst);
+            const nxt = fins[(fins.indexOf(curF) + 1) % fins.length];
+            pl.finish = nxt.id; pl.roughness = nxt.r; pl.clearcoat = nxt.cc; pl.clearcoatRough = nxt.ccr; pl.microGrain = nxt.gr;
+            this.applyPlasticParams(activeInst);
             this.openDraggablePie(mesh, activeInst);
           },
         },
-        { kind: 'range', label: 'Imperf. Strength', min: 0, max: 1.0, step: 0.05, val: g.imperfectionStrength ?? 0.45, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.imperfectionStrength = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Clearcoat Gloss', min: 0, max: 1, step: 0.05, val: pl.clearcoat, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { pl.clearcoat = v; this.applyPlasticParams(activeInst); } },
+        { kind: 'range', label: 'Roughness', min: 0.04, max: 0.85, step: 0.02, val: pl.roughness, fmt: (v) => v.toFixed(2), onChange: (v) => { pl.roughness = v; this.applyPlasticParams(activeInst); } },
+        { kind: 'range', label: 'Env Reflect', min: 0.5, max: 2.4, step: 0.05, val: pl.envRefl, fmt: (v) => `${v.toFixed(2)}×`, onChange: (v) => { pl.envRefl = v; this.applyPlasticParams(activeInst); } },
+        { kind: 'range', label: 'Micro Grain', min: 0, max: 1, step: 0.05, val: pl.microGrain, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { pl.microGrain = v; this.applyPlasticParams(activeInst); } },
+        { kind: 'color', label: 'Plastic Color', val: pl.color, onChange: (hex) => { pl.color = hex; this.applyPlasticParams(activeInst); } }
+      );
+    } else if (activeInst.kind === 'pro_lacquer' && activeInst.lacquer) {
+      const lq = activeInst.lacquer;
+      const fins: Array<{ id: SuperDuperLacquerParams['finish']; label: string; col: string; r: number; cc: number; ccr: number; flk: number }> = [
+        { id: 'piano_black', label: 'PIANO BLACK', col: '#0f131a', r: 0.04, cc: 1.0, ccr: 0.015, flk: 0.12 },
+        { id: 'studio_crimson', label: 'FERRARI GLOSS', col: '#dc2626', r: 0.05, cc: 1.0, ccr: 0.02, flk: 0.25 },
+        { id: 'pearl_white', label: 'PEARL WHITE', col: '#f8fafc', r: 0.06, cc: 1.0, ccr: 0.025, flk: 0.18 },
+        { id: 'satin_auto', label: 'SATIN AUTO', col: '#334155', r: 0.22, cc: 0.85, ccr: 0.14, flk: 0.35 },
+        { id: 'metallic_flake', label: 'METAL FLAKE', col: '#f97316', r: 0.08, cc: 1.0, ccr: 0.02, flk: 0.72 },
+      ];
+      const curF = fins.find((f) => f.id === lq.finish) || fins[0];
+      pods.push(
+        {
+          kind: 'cycle',
+          label: 'Lacquer Coat',
+          value: curF.label,
+          onClick: () => {
+            const nxt = fins[(fins.indexOf(curF) + 1) % fins.length];
+            lq.finish = nxt.id; lq.color = nxt.col; lq.roughness = nxt.r; lq.clearcoat = nxt.cc; lq.clearcoatRough = nxt.ccr; lq.metallicFlake = nxt.flk;
+            this.applyLacquerParams(activeInst);
+            this.openDraggablePie(mesh, activeInst);
+          },
+        },
+        { kind: 'range', label: 'Clearcoat Depth', min: 0.4, max: 1, step: 0.05, val: lq.clearcoat, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { lq.clearcoat = v; this.applyLacquerParams(activeInst); } },
+        { kind: 'range', label: 'Metallic Flake', min: 0, max: 0.95, step: 0.05, val: lq.metallicFlake, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { lq.metallicFlake = v; this.applyLacquerParams(activeInst); } },
+        { kind: 'range', label: 'Coat Sharpness', min: 0.01, max: 0.25, step: 0.01, val: lq.clearcoatRough, fmt: (v) => v.toFixed(2), onChange: (v) => { lq.clearcoatRough = v; this.applyLacquerParams(activeInst); } },
+        { kind: 'range', label: 'Env Reflect', min: 0.8, max: 2.8, step: 0.05, val: lq.envRefl, fmt: (v) => `${v.toFixed(2)}×`, onChange: (v) => { lq.envRefl = v; this.applyLacquerParams(activeInst); } },
+        { kind: 'color', label: 'Lacquer Color', val: lq.color, onChange: (hex) => { lq.color = hex; this.applyLacquerParams(activeInst); } }
+      );
+    } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
+      const g = activeInst.glass;
+      pods.push(
+        { kind: 'range', label: 'Canary Reflect', min: 0, max: 1.8, step: 0.05, val: g.fakeReflection, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Refl UV Scale', min: 0.25, max: 6.0, step: 0.1, val: g.reflectionUvScale ?? 1.0, fmt: (v) => `${v.toFixed(2)}×`, onChange: (v) => { g.reflectionUvScale = v; this.applyGlassParams(activeInst); } },
+        { kind: 'range', label: 'Base Opacity', min: 0.04, max: 0.65, step: 0.02, val: g.baseOpacity, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'Glass Wave Bow', min: 0, max: 1.0, step: 0.05, val: g.fakeRefraction, fmt: (v) => `${Math.round(v * 100)}%`, onChange: (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); } },
         { kind: 'range', label: 'Fresnel Power', min: 1.0, max: 5.0, step: 0.1, val: g.fresnelPower, fmt: (v) => v.toFixed(1), onChange: (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); } },
         { kind: 'color', label: 'Glass Tint', val: g.tint, onChange: (hex) => { g.tint = hex; this.applyGlassParams(activeInst); } }
@@ -2220,6 +2243,10 @@ export class SuperDuperMaterialSystem {
         ? '🔲 SUPER DUPER FLOOR TILES'
         : activeInst.kind === 'pro_street'
         ? '🛣️ SUPER DUPER PRO STREET (2K)'
+        : activeInst.kind === 'pro_plastic'
+        ? '🧴 SUPER DUPER PRO PLASTIC'
+        : activeInst.kind === 'pro_lacquer'
+        ? '💎 SUPER DUPER PRO LACQUER'
         : '🪟 SUPER DUPER PRO GLASS (HDRI)';
 
     const head = document.createElement('div');
@@ -2577,35 +2604,84 @@ export class SuperDuperMaterialSystem {
       addSlider('Surface Roughness', 0.10, 1.0, 0.02, st.roughness, (v) => v.toFixed(2), (v) => { st.roughness = v; this.renderStreetTexture(activeInst); });
       addSlider('Road UV Scale', 0.25, 40, 0.25, st.uvScale, (v) => `${v.toFixed(2)}×`, (v) => { st.uvScale = v; this.renderStreetTexture(activeInst); });
       addColor('Asphalt Tint', st.tint, (hex) => { st.tint = hex; this.renderStreetTexture(activeInst); });
+    } else if (activeInst.kind === 'pro_plastic' && activeInst.plastic) {
+      const pl = activeInst.plastic;
+      const presets: Record<SuperDuperPlasticParams['finish'], { r: number; cc: number; ccr: number; f0: number; env: number; gr: number }> = {
+        glossy_abs:       { r: 0.14, cc: 0.92, ccr: 0.06, f0: 1.15, env: 1.65, gr: 0.0 },
+        polycarbonate:    { r: 0.08, cc: 1.0,  ccr: 0.03, f0: 1.30, env: 1.90, gr: 0.0 },
+        soft_touch_matte: { r: 0.58, cc: 0.12, ccr: 0.32, f0: 0.55, env: 0.90, gr: 0.45 },
+        frosted_acrylic:  { r: 0.24, cc: 0.80, ccr: 0.08, f0: 1.10, env: 1.50, gr: 0.20 },
+      };
+      addSelect(
+        'Plastic Finish Preset',
+        [
+          { id: 'glossy_abs', label: 'Glossy Molded ABS (Chairs / Fixtures)' },
+          { id: 'polycarbonate', label: 'High-Shine Polycarbonate' },
+          { id: 'soft_touch_matte', label: 'Soft-Touch Matte Polymer' },
+          { id: 'frosted_acrylic', label: 'Translucent Frosted Acrylic' },
+        ],
+        pl.finish,
+        (v) => {
+          const k = v as SuperDuperPlasticParams['finish'];
+          pl.finish = k;
+          const pr = presets[k];
+          pl.roughness = pr.r; pl.clearcoat = pr.cc; pl.clearcoatRough = pr.ccr; pl.specularF0 = pr.f0; pl.envRefl = pr.env; pl.microGrain = pr.gr;
+          this.applyPlasticParams(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addColor('Plastic Color', pl.color, (hex) => { pl.color = hex; this.applyPlasticParams(activeInst); });
+      addSlider('Clearcoat Gloss', 0, 1.0, 0.02, pl.clearcoat, (v) => `${Math.round(v * 100)}%`, (v) => { pl.clearcoat = v; this.applyPlasticParams(activeInst); });
+      addSlider('Clearcoat Sharpness', 0.02, 0.40, 0.01, pl.clearcoatRough, (v) => v.toFixed(2), (v) => { pl.clearcoatRough = v; this.applyPlasticParams(activeInst); });
+      addSlider('Base Roughness', 0.04, 0.85, 0.02, pl.roughness, (v) => v.toFixed(2), (v) => { pl.roughness = v; this.applyPlasticParams(activeInst); });
+      addSlider('Specular F0', 0.3, 1.5, 0.05, pl.specularF0, (v) => v.toFixed(2), (v) => { pl.specularF0 = v; this.applyPlasticParams(activeInst); });
+      addSlider('Env Reflection', 0.5, 2.4, 0.05, pl.envRefl, (v) => `${v.toFixed(2)}×`, (v) => { pl.envRefl = v; this.applyPlasticParams(activeInst); });
+      addSlider('Molded Micro-Grain', 0, 1.0, 0.05, pl.microGrain, (v) => `${Math.round(v * 100)}%`, (v) => { pl.microGrain = v; this.applyPlasticParams(activeInst); });
+    } else if (activeInst.kind === 'pro_lacquer' && activeInst.lacquer) {
+      const lq = activeInst.lacquer;
+      const presets: Record<SuperDuperLacquerParams['finish'], { col: string; r: number; cc: number; ccr: number; flk: number; env: number; ior: number }> = {
+        piano_black:    { col: '#0f131a', r: 0.04, cc: 1.0,  ccr: 0.015, flk: 0.12, env: 2.35, ior: 1.65 },
+        studio_crimson: { col: '#dc2626', r: 0.05, cc: 1.0,  ccr: 0.02,  flk: 0.25, env: 2.25, ior: 1.68 },
+        pearl_white:    { col: '#f8fafc', r: 0.06, cc: 1.0,  ccr: 0.025, flk: 0.18, env: 2.05, ior: 1.60 },
+        satin_auto:     { col: '#334155', r: 0.22, cc: 0.85, ccr: 0.14,  flk: 0.35, env: 1.75, ior: 1.55 },
+        metallic_flake: { col: '#f97316', r: 0.08, cc: 1.0,  ccr: 0.02,  flk: 0.72, env: 2.50, ior: 1.75 },
+      };
+      addSelect(
+        'Lacquer Coat Preset',
+        [
+          { id: 'piano_black', label: 'Piano Black Mirror Lacquer' },
+          { id: 'studio_crimson', label: 'High-Gloss Automotive Red' },
+          { id: 'pearl_white', label: 'Pearl White Cabinetry Lacquer' },
+          { id: 'satin_auto', label: 'Satin Automotive Coat' },
+          { id: 'metallic_flake', label: 'Metallic Flake Showroom Lacquer' },
+        ],
+        lq.finish,
+        (v) => {
+          const k = v as SuperDuperLacquerParams['finish'];
+          lq.finish = k;
+          const pr = presets[k];
+          lq.color = pr.col; lq.roughness = pr.r; lq.clearcoat = pr.cc; lq.clearcoatRough = pr.ccr; lq.metallicFlake = pr.flk; lq.envRefl = pr.env; lq.ior = pr.ior;
+          this.applyLacquerParams(activeInst);
+          this.renderInspectorControls(mesh, container);
+        }
+      );
+      addColor('Lacquer Base Color', lq.color, (hex) => { lq.color = hex; this.applyLacquerParams(activeInst); });
+      addSlider('Clearcoat Depth', 0.4, 1.0, 0.02, lq.clearcoat, (v) => `${Math.round(v * 100)}%`, (v) => { lq.clearcoat = v; this.applyLacquerParams(activeInst); });
+      addSlider('Clearcoat Sharpness', 0.01, 0.25, 0.01, lq.clearcoatRough, (v) => v.toFixed(2), (v) => { lq.clearcoatRough = v; this.applyLacquerParams(activeInst); });
+      addSlider('Metallic Flake', 0, 0.95, 0.05, lq.metallicFlake, (v) => `${Math.round(v * 100)}%`, (v) => { lq.metallicFlake = v; this.applyLacquerParams(activeInst); });
+      addSlider('Base Roughness', 0.02, 0.45, 0.01, lq.roughness, (v) => v.toFixed(2), (v) => { lq.roughness = v; this.applyLacquerParams(activeInst); });
+      addSlider('Env Reflection Boost', 0.8, 2.8, 0.05, lq.envRefl, (v) => `${v.toFixed(2)}×`, (v) => { lq.envRefl = v; this.applyLacquerParams(activeInst); });
+      addSlider('Clearcoat IOR', 1.4, 2.0, 0.02, lq.ior, (v) => v.toFixed(2), (v) => { lq.ior = v; this.applyLacquerParams(activeInst); });
     } else if (activeInst.kind === 'pro_glass' && activeInst.glass) {
       const g = activeInst.glass;
       addSlider('Canary Wharf Reflection', 0, 1.8, 0.05, g.fakeReflection, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeReflection = v; this.applyGlassParams(activeInst); });
+      addSlider('Reflection UV Scale', 0.25, 6.0, 0.1, g.reflectionUvScale ?? 1.0, (v) => `${v.toFixed(2)}×`, (v) => { g.reflectionUvScale = v; this.applyGlassParams(activeInst); });
+      addSlider('Reflection Rotation', 0, 360, 5, g.reflectionRotate ?? 0, (v) => `${Math.round(v)}°`, (v) => { g.reflectionRotate = v; this.applyGlassParams(activeInst); });
       addSlider('Glass Surface Wave (Bow)', 0, 1.0, 0.05, g.fakeRefraction, (v) => `${Math.round(v * 100)}%`, (v) => { g.fakeRefraction = v; this.applyGlassParams(activeInst); });
       addSlider('Fresnel Power', 1.0, 5.0, 0.1, g.fresnelPower, (v) => v.toFixed(1), (v) => { g.fresnelPower = v; this.applyGlassParams(activeInst); });
       addSlider('Base Opacity', 0.04, 0.65, 0.02, g.baseOpacity, (v) => `${Math.round(v * 100)}%`, (v) => { g.baseOpacity = v; this.applyGlassParams(activeInst); });
       addSlider('Refractive Index (IOR)', 1.1, 2.2, 0.02, g.ior, (v) => v.toFixed(2), (v) => { g.ior = v; this.applyGlassParams(activeInst); });
       addSlider('Glass Roughness', 0.01, 0.42, 0.01, g.roughness, (v) => v.toFixed(2), (v) => { g.roughness = v; this.applyGlassParams(activeInst); });
-      addSelect(
-        'Roughness Imperfection',
-        [
-          { id: 'clean', label: 'Clean Architectural Glass' },
-          { id: 'fingerprints', label: 'Fingerprints & Oil Smudges' },
-          { id: 'rain_streaks', label: 'Rain Streaks & Water Spots' },
-          { id: 'dust_smudge', label: 'Light Dust & Wiper Haze' },
-          { id: 'frosted_etch', label: 'Frosted / Acid-Etched Grain' },
-        ],
-        g.imperfectionMode || 'clean',
-        (v) => {
-          g.imperfectionMode = v as GlassImperfectionMode;
-          if (g.imperfectionMode !== 'clean' && (g.imperfectionStrength ?? 0) < 0.15) {
-            g.imperfectionStrength = 0.55;
-          }
-          this.applyGlassParams(activeInst);
-          this.renderInspectorControls(mesh, container);
-        }
-      );
-      addSlider('Imperfection Strength', 0, 1.0, 0.05, g.imperfectionStrength ?? 0.45, (v) => `${Math.round(v * 100)}%`, (v) => { g.imperfectionStrength = v; this.applyGlassParams(activeInst); });
-      addSlider('Imperfection Scale', 0.5, 8.0, 0.25, g.imperfectionScale ?? 2.0, (v) => `${v.toFixed(2)}×`, (v) => { g.imperfectionScale = v; this.applyGlassParams(activeInst); });
       addColor('Architectural Tint', g.tint, (hex) => { g.tint = hex; this.applyGlassParams(activeInst); });
     }
 
