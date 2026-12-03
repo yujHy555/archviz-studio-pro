@@ -402,6 +402,7 @@ export class MapNgTerrainSystem {
     m.directIntensity = 1.0;
     m.specularIntensity = 0.0;
     m.clearCoat.isEnabled = false;
+    m.enableSpecularAntiAliasing = true;
     m.maxSimultaneousLights = 5;
     m.backFaceCulling = false;
     return m;
@@ -598,6 +599,8 @@ export class MapNgTerrainSystem {
     mat.environmentIntensity = 0.78;
     mat.specularIntensity = 0.0;
     mat.clearCoat.isEnabled = false;
+    mat.enableSpecularAntiAliasing = true;
+    mat.maxSimultaneousLights = 5;
     mat.backFaceCulling = false;
     this.terrainMat = mat;
 

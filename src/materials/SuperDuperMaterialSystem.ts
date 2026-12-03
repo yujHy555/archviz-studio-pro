@@ -6,6 +6,7 @@ import {
   Texture,
   HDRCubeTexture,
   MirrorTexture,
+  RenderTargetTexture,
   Plane,
   Color3,
   Matrix,
@@ -240,9 +241,64 @@ export class SuperDuperMaterialSystem {
     });
   }
 
+  private isMaterialAlive(mat: PBRMaterial | null | undefined): boolean {
+    return Boolean(mat && this.scene.materials.includes(mat));
+  }
+
   public getMeshSuperDuperKind(mesh: AbstractMesh | null): SuperDuperMaterialKind | null {
     if (!mesh) return null;
-    return this.instances.get(mesh)?.kind ?? null;
+    const inst = this.instances.get(mesh) || this.instanceByMeshName.get(mesh.name);
+    if (!inst) return null;
+    if (mesh.material !== inst.material || !this.isMaterialAlive(inst.material)) {
+      this.unregisterMesh(mesh);
+      return null;
+    }
+    return inst.kind;
+  }
+
+  public getMeshInstance(mesh: AbstractMesh | null): SuperDuperInstance | null {
+    if (!mesh) return null;
+    const inst = this.instances.get(mesh) || this.instanceByMeshName.get(mesh.name);
+    if (!inst) return null;
+    if (mesh.material !== inst.material || !this.isMaterialAlive(inst.material)) {
+      this.unregisterMesh(mesh);
+      return null;
+    }
+    return inst;
+  }
+
+  /**
+   * Cleanly detaches any Super Duper Material tracking from a mesh (e.g. when replaced by a regular PBR
+   * material, Blank Material, or another Super Duper Material) and pauses unused MirrorTexture updates.
+   */
+  public unregisterMesh(mesh: AbstractMesh | null): void {
+    if (!mesh) return;
+    const prev = this.instances.get(mesh) || this.instanceByMeshName.get(mesh.name);
+    if (prev?.mirrorTex) {
+      try {
+        prev.mirrorTex.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+      } catch {}
+    }
+    this.instances.delete(mesh);
+    this.instanceByMeshName.delete(mesh.name);
+  }
+
+  /**
+   * Restores a previously detached Super Duper Material instance onto a mesh (used by Undo / Redo).
+   */
+  public restoreMeshInstance(mesh: AbstractMesh, inst: SuperDuperInstance | null): void {
+    if (!inst || !this.isMaterialAlive(inst.material)) {
+      this.unregisterMesh(mesh);
+      return;
+    }
+    this.instances.set(mesh, inst);
+    this.instanceByMeshName.set(mesh.name, inst);
+    mesh.material = inst.material;
+    if (inst.mirrorTex) {
+      try {
+        inst.mirrorTex.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
+      } catch {}
+    }
   }
 
   /**
@@ -298,14 +354,18 @@ export class SuperDuperMaterialSystem {
 
   public applyToMesh(mesh: AbstractMesh, kind: SuperDuperMaterialKind, openPie = true): void {
     this.ensureValidMeshUVs(mesh);
-    let inst = this.instances.get(mesh);
-    // Always cleanly replace any previous Super Duper Material when the user chooses a different Super Duper Material!
-    if (inst && inst.kind !== kind) {
-      try {
-        if (inst.dynTex) inst.dynTex.dispose();
-        if (inst.material && inst.material !== mesh.material) inst.material.dispose(true, false);
-      } catch {}
+    let inst = this.instances.get(mesh) || this.instanceByMeshName.get(mesh.name);
+    // ALWAYS cleanly replace the mesh's current material whenever:
+    // 1) switching from one Super Duper Material to another Super Duper Material (inst.kind !== kind), OR
+    // 2) the mesh's current material was replaced externally (mesh.material !== inst.material) or disposed.
+    if (inst && (inst.kind !== kind || mesh.material !== inst.material || !this.isMaterialAlive(inst.material))) {
+      if (inst.mirrorTex) {
+        try {
+          inst.mirrorTex.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+        } catch {}
+      }
       this.instances.delete(mesh);
+      this.instanceByMeshName.delete(mesh.name);
       inst = undefined;
     }
     if (!inst) {
@@ -802,13 +862,22 @@ export class SuperDuperMaterialSystem {
         this.applyGlassParams(inst);
       }
     }
-    if (inst) this.instanceByMeshName.set(mesh.name, inst);
+    if (inst) {
+      // Ensure every Super Duper Material is upgraded with modern AAA PBR flags and actively replaces mesh.material
+      inst.material.enableSpecularAntiAliasing = true;
+      inst.material.maxSimultaneousLights = 5;
+      if (mesh.material !== inst.material) mesh.material = inst.material;
+      this.instances.set(mesh, inst);
+      this.instanceByMeshName.set(mesh.name, inst);
+    }
     if (openPie) this.openDraggablePie(mesh, inst);
   }
 
   public exportOverrides(): Record<string, { kind: string; params: Record<string, unknown> }> {
     const out: Record<string, { kind: string; params: Record<string, unknown> }> = {};
     for (const [meshName, inst] of this.instanceByMeshName.entries()) {
+      const m = this.scene.getMeshByName(meshName);
+      if (m && !m.isDisposed() && m.material !== inst.material) continue;
       const p =
         inst.grass ||
         inst.concrete ||
@@ -1340,6 +1409,8 @@ export class SuperDuperMaterialSystem {
     mat.roughness = opts?.roughness ?? 0.86;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.80;
+    mat.enableSpecularAntiAliasing = true;
+    mat.maxSimultaneousLights = 5;
     mat.backFaceCulling = false;
     const pomD = opts?.pomDepth ?? 0.025;
     const tempInst: SuperDuperInstance = {
@@ -1400,6 +1471,8 @@ export class SuperDuperMaterialSystem {
     mat.roughness = opts?.roughness ?? pr.roughness;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.78;
+    mat.enableSpecularAntiAliasing = true;
+    mat.maxSimultaneousLights = 5;
     mat.backFaceCulling = false;
     const pomD = opts?.pomDepth ?? 0.022;
     const tempInst: SuperDuperInstance = {
@@ -1484,7 +1557,12 @@ export class SuperDuperMaterialSystem {
     inst.dynTex.uScale = p.uvScale;
     inst.dynTex.vScale = p.uvScale;
     inst.dynTex.update(true);
+    inst.material.metallic = 0.0;
     inst.material.roughness = p.roughness;
+    inst.material.metallicF0Factor = 0.02;
+    inst.material.specularIntensity = 0.0;
+    inst.material.clearCoat.isEnabled = false;
+    inst.material.enableSpecularAntiAliasing = true;
     inst.material.albedoColor = Color3.FromHexString(p.lushTint).scale(0.32).add(new Color3(0.68, 0.68, 0.68));
   }
 
@@ -1788,7 +1866,7 @@ export class SuperDuperMaterialSystem {
    * - Drag the center hub anywhere on screen so your view of the object is NEVER obstructed!
    */
   public openDraggablePie(mesh: AbstractMesh, inst?: SuperDuperInstance): void {
-    const activeInst = inst || this.instances.get(mesh);
+    const activeInst = inst || this.getMeshInstance(mesh);
     if (!activeInst) return;
     this.closePie();
 
@@ -2230,7 +2308,7 @@ export class SuperDuperMaterialSystem {
    * whenever a surface/object with a Super Duper Material is selected!
    */
   public renderInspectorControls(mesh: AbstractMesh, container: HTMLElement): boolean {
-    const activeInst = this.instances.get(mesh) || this.instanceByMeshName.get(mesh.name);
+    const activeInst = this.getMeshInstance(mesh);
     if (!activeInst) return false;
     container.innerHTML = '';
 

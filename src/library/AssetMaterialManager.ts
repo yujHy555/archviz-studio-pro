@@ -909,6 +909,7 @@ export class AssetMaterialManager {
 
     const mat = new PBRMaterial(`pbr_${spec.id}`, this.scene);
     mat.maxSimultaneousLights = 5;
+    mat.enableSpecularAntiAliasing = true;
     mat.metallic = spec.metallic ?? 0.02;
     mat.roughness = spec.roughnessVal ?? 0.65;
     mat.environmentIntensity = 0.78;

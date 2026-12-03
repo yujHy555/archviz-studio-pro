@@ -256,10 +256,13 @@ export class SuperDuperGrassPainterSystem {
     const mat = new PBRMaterial(`${name}_Mat`, this.scene);
     mat.albedoColor = Color3.White();
     mat.metallic = 0.0;
-    mat.roughness = 0.78;
-    mat.environmentIntensity = 0.85;
-    mat.directIntensity = 1.15;
-    mat.specularIntensity = 0.18;
+    mat.roughness = 0.97;
+    mat.metallicF0Factor = 0.02;
+    mat.specularIntensity = 0.0;
+    mat.clearCoat.isEnabled = false;
+    mat.enableSpecularAntiAliasing = true;
+    mat.environmentIntensity = 0.78;
+    mat.directIntensity = 1.05;
     mat.backFaceCulling = false;
     mesh.material = mat;
     mesh.isPickable = false;
@@ -317,10 +320,13 @@ export class SuperDuperGrassPainterSystem {
               if (m.material instanceof PBRMaterial) {
                 m.material.backFaceCulling = false;
                 m.material.metallic = 0.0;
-                m.material.roughness = 0.72;
-                m.material.environmentIntensity = 0.85;
-                m.material.directIntensity = 1.18;
-                m.material.specularIntensity = 0.22;
+                m.material.roughness = 0.97;
+                m.material.metallicF0Factor = 0.02;
+                m.material.specularIntensity = 0.0;
+                m.material.clearCoat.isEnabled = false;
+                m.material.enableSpecularAntiAliasing = true;
+                m.material.environmentIntensity = 0.78;
+                m.material.directIntensity = 1.05;
                 if (m.material.albedoTexture) {
                   m.material.albedoTexture.hasAlpha = true;
                   m.material.useAlphaFromAlbedoTexture = true;

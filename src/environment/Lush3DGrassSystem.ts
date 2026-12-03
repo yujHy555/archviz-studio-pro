@@ -169,10 +169,13 @@ export class Lush3DGrassSystem {
     mat.transparencyMode = Material.MATERIAL_ALPHATEST;
     mat.alphaCutOff = 0.34;
     mat.metallic = 0.0;
-    mat.roughness = 0.88;
-    mat.specularIntensity = 0.12;
+    mat.roughness = 0.97;
+    mat.metallicF0Factor = 0.02;
+    mat.specularIntensity = 0.0;
+    mat.clearCoat.isEnabled = false;
+    mat.enableSpecularAntiAliasing = true;
     mat.environmentIntensity = 0.72;
-    mat.directIntensity = 1.05;
+    mat.directIntensity = 1.02;
     mat.backFaceCulling = false;
     mat.subSurface.isTranslucencyEnabled = false;
     this.tuftMat = mat;

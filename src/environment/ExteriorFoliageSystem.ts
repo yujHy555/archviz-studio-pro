@@ -139,10 +139,13 @@ export class ExteriorFoliageSystem {
     mat.bumpTexture.level = 0.36;
 
     mat.metallic = 0.0;
-    mat.roughness = 0.86;
-    mat.metallicF0Factor = 0.20;
-    mat.environmentIntensity = 0.96;
-    mat.directIntensity = 1.22;
+    mat.roughness = 0.98;
+    mat.metallicF0Factor = 0.02;
+    mat.specularIntensity = 0.0;
+    mat.clearCoat.isEnabled = false;
+    mat.enableSpecularAntiAliasing = true;
+    mat.environmentIntensity = 0.78;
+    mat.directIntensity = 1.0;
     return mat;
   }
 

@@ -2270,16 +2270,19 @@ class ArchvizStudioProApp {
     if (this.terrainSystem.terrainMesh && !this.terrainSystem.terrainMesh.isDisposed()) {
       const uS = (this.terrainSystem.widthM / 4.2) * worldMultX;
       const vS = (this.terrainSystem.depthM / 4.2) * worldMultY;
+      this.superDuperMats?.unregisterMesh(this.terrainSystem.terrainMesh);
       this.terrainSystem.terrainMesh.material = cloneScaledForPlane('GroundSync_Inner', uS, -vS, -0.5 * uS, 0.5 * vS);
     }
 
     // 2. Plane 2: Outer Estate Collar (vertex UVs already wx/4.2, wz/4.2)
     const collarMat = cloneScaledForPlane('GroundSync_Collar', worldMultX, worldMultY, 0, 0);
+    for (const cm of this.terrainSystem.getOuterCollarMeshes()) this.superDuperMats?.unregisterMesh(cm);
     this.terrainSystem.applyMaterialToOuterCollar(collarMat);
 
     // 3. Plane 3: Infinite Horizon Ring (vertex UVs already wx/4.2, wz/4.2)
     const horizonMesh = this.horizonBackdrop?.getInfiniteGroundMesh();
     if (horizonMesh && !horizonMesh.isDisposed()) {
+      this.superDuperMats?.unregisterMesh(horizonMesh);
       const horizMat = cloneScaledForPlane('GroundSync_Horizon', worldMultX, worldMultY, 0, 0);
       horizMat.fogEnabled = true;
       horizonMesh.material = horizMat;
@@ -3949,8 +3952,17 @@ class ArchvizStudioProApp {
     return null;
   }
 
-  /** Extracts a browser-renderable / downloadable PNG Data URL from ANY Babylon Texture (including embedded GLB & WebGPU textures!). */
+  /** Extracts a browser-renderable / downloadable PNG Data URL from ANY Babylon Texture (including DynamicTexture, embedded GLB & WebGPU textures!). */
   private async extractTextureDataUrl(tex: Texture): Promise<string | null> {
+    // 0. Live DynamicTexture (Super Duper procedural materials: Mown Grass, Concrete, Wood, Metal, Floor Tiles) — always read live canvas!
+    if (tex instanceof DynamicTexture) {
+      try {
+        const srcCanvas = (tex.getContext() as unknown as CanvasRenderingContext2D)?.canvas;
+        if (srcCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+          return srcCanvas.toDataURL('image/png');
+        }
+      } catch {}
+    }
     const cached = this.texPreviewCache.get(tex);
     if (cached) return cached;
     const url = tex.url || '';
@@ -4091,6 +4103,8 @@ class ArchvizStudioProApp {
     // Sync Light Portal & Emissive Light inspector controls for selected mesh(es)
     const lpBtn = document.getElementById('btnInspLightPortal');
     const emBtn = document.getElementById('btnInspEmissiveLight');
+    const fgBtn = document.getElementById('btnInspFakeGlow');
+    const emBadge = document.getElementById('lblEmissiveModeBadge');
     const emParamsEl = document.getElementById('inspEmissiveParams');
     const primaryMesh = this.selectedNode instanceof AbstractMesh ? this.selectedNode : null;
     if (lpBtn) {
@@ -4100,9 +4114,13 @@ class ArchvizStudioProApp {
     }
     if (emBtn && emParamsEl) {
       const emEntry = primaryMesh ? this.emissiveLightEntries.get(primaryMesh.name) : undefined;
-      emBtn.classList.toggle('active', Boolean(emEntry));
+      emBtn.classList.toggle('active', Boolean(emEntry && !emEntry.fakeOnly));
+      if (fgBtn) fgBtn.classList.toggle('active', Boolean(emEntry && emEntry.fakeOnly));
       emParamsEl.style.display = emEntry ? 'block' : 'none';
       if (emEntry) {
+        if (emBadge) {
+          emBadge.textContent = emEntry.fakeOnly ? '✨ FAKE GLOW (0 FPS COST)' : '💡 EMISSIVE LIGHT SOURCE';
+        }
         const colIn = document.getElementById('inpEmissiveColor') as HTMLInputElement | null;
         const intSl = document.getElementById('slEmissiveIntensity') as HTMLInputElement | null;
         const intVal = document.getElementById('valEmissiveIntensity');
@@ -4165,9 +4183,18 @@ class ArchvizStudioProApp {
 
       if (tex && tex instanceof Texture) {
         const url = tex.url || '';
-        const cached = this.texPreviewCache.get(tex);
+        const cached = tex instanceof DynamicTexture ? null : this.texPreviewCache.get(tex);
         const isRenderableUrl = /^(\/|https?:|data:image\/|blob:)/i.test(url);
-        if (cached) {
+        if (tex instanceof DynamicTexture) {
+          try {
+            const srcCanvas = (tex.getContext() as unknown as CanvasRenderingContext2D)?.canvas;
+            if (srcCanvas && srcCanvas.width > 0) {
+              thumbEl.style.backgroundImage = `url('${srcCanvas.toDataURL('image/png')}')`;
+              thumbEl.style.backgroundSize = 'cover';
+              thumbEl.textContent = '';
+            }
+          } catch {}
+        } else if (cached) {
           thumbEl.style.backgroundImage = `url('${cached}')`;
           thumbEl.style.backgroundSize = 'cover';
           thumbEl.textContent = '';
@@ -5142,12 +5169,36 @@ class ArchvizStudioProApp {
         }
       });
       card.addEventListener('click', () => {
-        if (this.selectedNode instanceof AbstractMesh) {
-          this.matMgr.applyMaterialToMesh(this.selectedNode, mat.id);
-          this.meshMaterialOverrides[this.selectedNode.name] = mat.id;
+        const targets: AbstractMesh[] = [];
+        const addNode = (n: Node | null) => {
+          if (!n) return;
+          if (n instanceof AbstractMesh && !n.isDisposed() && n.getTotalVertices() > 0) targets.push(n);
+          else if (n instanceof TransformNode) {
+            for (const cm of n.getChildMeshes(false)) {
+              if (!cm.isDisposed() && cm.getTotalVertices() > 0) targets.push(cm);
+            }
+          }
+        };
+        if (this.multiSelectedNodes.length > 0) {
+          for (const n of this.multiSelectedNodes) addNode(n);
+        } else if (this.selectedFurniture) {
+          for (const m of this.selectedFurniture.meshes) addNode(m);
+        } else {
+          addNode(this.selectedNode);
+        }
+        if (targets.length > 0) {
+          for (const m of targets) {
+            this.superDuperMats?.unregisterMesh(m);
+            this.matMgr.applyMaterialToMesh(m, mat.id);
+            this.meshMaterialOverrides[m.name] = mat.id;
+            if (m.metadata?.groundZone === 'outer_collar' && m.material instanceof PBRMaterial) {
+              this.terrainSystem.applyMaterialToOuterCollar(m.material);
+            }
+          }
+          this.superDuperMats?.closePie();
           this.syncSelectedInspectors();
           this.recordUndoState();
-          this.toast(`Applied "${mat.name}" to ${this.getSelectedLabel()}`);
+          this.toast(`Applied "${mat.name}" to ${targets.length > 1 ? `${targets.length} meshes` : this.getSelectedLabel()}`);
         } else {
           this.toast(`Drag "${mat.name}" onto any 3D mesh or select a wall/floor first!`);
         }
@@ -6157,8 +6208,13 @@ class ArchvizStudioProApp {
       }
 
       if (payload.type === 'material') {
+        this.superDuperMats?.unregisterMesh(pick.pickedMesh);
+        this.superDuperMats?.closePie();
         this.matMgr.applyMaterialToMesh(pick.pickedMesh, payload.id);
         this.meshMaterialOverrides[pick.pickedMesh.name] = payload.id;
+        if (pick.pickedMesh.metadata?.groundZone === 'outer_collar' && pick.pickedMesh.material instanceof PBRMaterial) {
+          this.terrainSystem.applyMaterialToOuterCollar(pick.pickedMesh.material);
+        }
         this.selectArchMesh(pick.pickedMesh);
         this.recordUndoState();
         this.toast(`Applied PBR "${payload.name}" → ${pick.pickedMesh.metadata?.label || pick.pickedMesh.name}`);
@@ -7219,32 +7275,89 @@ class ArchvizStudioProApp {
       this.ambientBirds.syncAnimationSpeeds();
     });
 
-    // 3C. Super Duper Procedural + PBR Materials (Mown Grass, Pro Concrete, Pro Glass) + Draggable Zero-Blur Pie Menu!
+    // 3C. Super Duper Procedural + PBR Materials (Mown Grass, Pro Concrete, Pro Glass, etc.) + Draggable Zero-Blur Pie Menu!
     const applySuperDuperToSelected = (kind: SuperDuperMaterialKind) => {
-      const targetMesh =
-        this.selectedNode instanceof AbstractMesh
-          ? this.selectedNode
-          : this.selectedFurniture?.meshes.find((m) => m.getTotalVertices() > 0) || null;
-      if (!targetMesh) {
+      const targets: AbstractMesh[] = [];
+      const addTarget = (n: Node | null) => {
+        if (!n) return;
+        if (n instanceof AbstractMesh && !n.isDisposed() && n.getTotalVertices() > 0) {
+          if (!targets.includes(n)) targets.push(n);
+        } else if (n instanceof TransformNode) {
+          for (const cm of n.getChildMeshes(false)) {
+            if (!cm.isDisposed() && cm.getTotalVertices() > 0 && !targets.includes(cm)) targets.push(cm);
+          }
+        }
+      };
+      if (this.multiSelectedNodes.length > 0) {
+        for (const n of this.multiSelectedNodes) addTarget(n);
+      } else if (this.selectedFurniture) {
+        for (const m of this.selectedFurniture.meshes) addTarget(m);
+      } else {
+        addTarget(this.selectedNode);
+      }
+      if (targets.length === 0) {
         this.toast('Select any 3D surface or object first, then apply a Super Duper Material!');
         return;
       }
-      const prevMat = targetMesh.material;
-      this.superDuperMats.applyToMesh(targetMesh, kind, true);
-      if (targetMesh instanceof Mesh) this.bakingEngine.applyLightmapToSingleMesh(targetMesh);
-      const nextMat = targetMesh.material;
-      if (targetMesh.metadata?.groundZone === 'outer_collar' && nextMat instanceof PBRMaterial) {
-        this.terrainSystem.applyMaterialToOuterCollar(nextMat);
+      const undoEntries = targets.map((m) => ({
+        mesh: m,
+        prevMat: m.material,
+        prevSdInst: this.superDuperMats.getMeshInstance(m),
+        prevMatOverride: this.meshMaterialOverrides[m.name],
+        nextMat: null as Material | null,
+        nextSdInst: null as ReturnType<SuperDuperMaterialSystem['getMeshInstance']>,
+      }));
+      for (let i = 0; i < undoEntries.length; i++) {
+        const entry = undoEntries[i];
+        const m = entry.mesh;
+        delete this.meshMaterialOverrides[m.name];
+        // Open the draggable pie menu once on the primary mesh, while replacing material cleanly on ALL selected meshes!
+        this.superDuperMats.applyToMesh(m, kind, i === 0);
+        if (m instanceof Mesh) this.bakingEngine.applyLightmapToSingleMesh(m);
+        entry.nextMat = m.material;
+        entry.nextSdInst = this.superDuperMats.getMeshInstance(m);
+        if (m.metadata?.groundZone === 'outer_collar' && m.material instanceof PBRMaterial) {
+          this.terrainSystem.applyMaterialToOuterCollar(m.material);
+        }
       }
       this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: `Super Duper ${kind.replace('_', ' ')}`,
-        undo: () => { targetMesh.material = prevMat; this.superDuperMats.closePie(); this.syncSelectedInspectors(); },
-        redo: () => { targetMesh.material = nextMat; this.syncSelectedInspectors(); },
+        undo: () => {
+          for (const entry of undoEntries) {
+            if (entry.prevSdInst) {
+              this.superDuperMats.restoreMeshInstance(entry.mesh, entry.prevSdInst);
+            } else {
+              this.superDuperMats.unregisterMesh(entry.mesh);
+              entry.mesh.material = entry.prevMat;
+            }
+            if (entry.prevMatOverride) this.meshMaterialOverrides[entry.mesh.name] = entry.prevMatOverride;
+            else delete this.meshMaterialOverrides[entry.mesh.name];
+            if (entry.mesh.metadata?.groundZone === 'outer_collar' && entry.mesh.material instanceof PBRMaterial) {
+              this.terrainSystem.applyMaterialToOuterCollar(entry.mesh.material);
+            }
+          }
+          this.superDuperMats.closePie();
+          this.syncSelectedInspectors();
+        },
+        redo: () => {
+          for (const entry of undoEntries) {
+            delete this.meshMaterialOverrides[entry.mesh.name];
+            if (entry.nextSdInst) {
+              this.superDuperMats.restoreMeshInstance(entry.mesh, entry.nextSdInst);
+            } else {
+              entry.mesh.material = entry.nextMat;
+            }
+            if (entry.mesh.metadata?.groundZone === 'outer_collar' && entry.mesh.material instanceof PBRMaterial) {
+              this.terrainSystem.applyMaterialToOuterCollar(entry.mesh.material);
+            }
+          }
+          this.syncSelectedInspectors();
+        },
       });
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
-      this.toast(`✨ Applied Super Duper ${kind.replace('_', ' ').toUpperCase()} — edit in Inspector or drag the Pie Menu!`);
+      this.toast(`✨ Applied Super Duper ${kind.replace('_', ' ').toUpperCase()} to ${targets.length > 1 ? `${targets.length} meshes` : targets[0].name} — edit in Inspector or drag the Pie Menu!`);
     };
     document.getElementById('btnSdGrass')?.addEventListener('click', () => applySuperDuperToSelected('mown_grass'));
     document.getElementById('btnSdConcrete')?.addEventListener('click', () => applySuperDuperToSelected('arch_concrete'));
@@ -7547,15 +7660,47 @@ class ArchvizStudioProApp {
         return;
       }
       const prevMat = targetMesh.material;
+      const prevSdInst = this.superDuperMats.getMeshInstance(targetMesh);
+      const prevMatOverride = this.meshMaterialOverrides[targetMesh.name];
+      delete this.meshMaterialOverrides[targetMesh.name];
       this.superDuperMats.applyToMesh(targetMesh, kind, true);
       if (targetMesh instanceof Mesh) this.bakingEngine.applyLightmapToSingleMesh(targetMesh);
       const nextMat = targetMesh.material;
+      const nextSdInst = this.superDuperMats.getMeshInstance(targetMesh);
+      if (targetMesh.metadata?.groundZone === 'outer_collar' && nextMat instanceof PBRMaterial) {
+        this.terrainSystem.applyMaterialToOuterCollar(nextMat);
+      }
       this.selectedNode = targetMesh;
       this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: `Drop Super Duper ${kind.replace('_', ' ')}`,
-        undo: () => { targetMesh.material = prevMat; this.superDuperMats.closePie(); this.syncSelectedInspectors(); },
-        redo: () => { targetMesh.material = nextMat; this.syncSelectedInspectors(); },
+        undo: () => {
+          if (prevSdInst) {
+            this.superDuperMats.restoreMeshInstance(targetMesh, prevSdInst);
+          } else {
+            this.superDuperMats.unregisterMesh(targetMesh);
+            targetMesh.material = prevMat;
+          }
+          if (prevMatOverride) this.meshMaterialOverrides[targetMesh.name] = prevMatOverride;
+          else delete this.meshMaterialOverrides[targetMesh.name];
+          if (targetMesh.metadata?.groundZone === 'outer_collar' && targetMesh.material instanceof PBRMaterial) {
+            this.terrainSystem.applyMaterialToOuterCollar(targetMesh.material);
+          }
+          this.superDuperMats.closePie();
+          this.syncSelectedInspectors();
+        },
+        redo: () => {
+          delete this.meshMaterialOverrides[targetMesh.name];
+          if (nextSdInst) {
+            this.superDuperMats.restoreMeshInstance(targetMesh, nextSdInst);
+          } else {
+            targetMesh.material = nextMat;
+          }
+          if (targetMesh.metadata?.groundZone === 'outer_collar' && targetMesh.material instanceof PBRMaterial) {
+            this.terrainSystem.applyMaterialToOuterCollar(targetMesh.material);
+          }
+          this.syncSelectedInspectors();
+        },
       });
       this.quickRedoStack = [];
       this.syncUndoRedoButtons();
@@ -9481,7 +9626,11 @@ class ArchvizStudioProApp {
         this.toast('Select any 3D object or surface first to assign a New Blank Material!');
         return;
       }
-      const prevMats = targets.map((m) => ({ mesh: m, mat: m.material }));
+      const prevMats = targets.map((m) => ({
+        mesh: m,
+        mat: m.material,
+        sdInst: this.superDuperMats.getMeshInstance(m),
+      }));
       const blankMat = new PBRMaterial(`CustomBlankPBR_${Date.now()}`, this.scene);
       blankMat.albedoColor = Color3.White();
       blankMat.albedoTexture = null;
@@ -9490,22 +9639,33 @@ class ArchvizStudioProApp {
       blankMat.roughness = 0.55;
       blankMat.metallic = 0.0;
       blankMat.environmentIntensity = 0.85;
+      blankMat.enableSpecularAntiAliasing = true;
+      blankMat.maxSimultaneousLights = 5;
       blankMat.backFaceCulling = false;
       for (const m of targets) {
+        this.superDuperMats?.unregisterMesh(m);
+        delete this.meshMaterialOverrides[m.name];
         m.material = blankMat;
         if (m.metadata?.groundZone === 'outer_collar') {
           this.terrainSystem.applyMaterialToOuterCollar(blankMat);
         }
       }
+      this.superDuperMats?.closePie();
       this.syncSelectedInspectors();
       this.quickUndoStack.push({
         label: 'New Blank Material',
         undo: () => {
-          for (const entry of prevMats) entry.mesh.material = entry.mat;
+          for (const entry of prevMats) {
+            if (entry.sdInst) this.superDuperMats.restoreMeshInstance(entry.mesh, entry.sdInst);
+            else entry.mesh.material = entry.mat;
+          }
           this.syncSelectedInspectors();
         },
         redo: () => {
-          for (const m of targets) m.material = blankMat;
+          for (const m of targets) {
+            this.superDuperMats?.unregisterMesh(m);
+            m.material = blankMat;
+          }
           this.syncSelectedInspectors();
         },
       });
@@ -9581,40 +9741,30 @@ class ArchvizStudioProApp {
     (document.getElementById('inspMatSwap') as HTMLSelectElement).addEventListener('change', (e) => {
       const matId = (e.target as HTMLSelectElement).value;
       if (!matId) return;
-      if (this.selectedNode instanceof AbstractMesh) {
-        this.matMgr.applyMaterialToMesh(this.selectedNode, matId);
-        this.meshMaterialOverrides[this.selectedNode.name] = matId;
+      const targets: AbstractMesh[] = [];
+      if (this.multiSelectedNodes.length > 0) {
+        for (const n of this.multiSelectedNodes) {
+          if (n instanceof AbstractMesh && !n.isDisposed()) targets.push(n);
+        }
+      } else if (this.selectedNode instanceof AbstractMesh) {
+        targets.push(this.selectedNode);
       } else if (this.selectedFurniture) {
-        for (const m of this.selectedFurniture.meshes) this.matMgr.applyMaterialToMesh(m, matId);
+        for (const m of this.selectedFurniture.meshes) {
+          if (!m.isDisposed()) targets.push(m);
+        }
       }
+      for (const m of targets) {
+        this.superDuperMats?.unregisterMesh(m);
+        this.matMgr.applyMaterialToMesh(m, matId);
+        this.meshMaterialOverrides[m.name] = matId;
+        if (m.metadata?.groundZone === 'outer_collar' && m.material instanceof PBRMaterial) {
+          this.terrainSystem.applyMaterialToOuterCollar(m.material);
+        }
+      }
+      this.superDuperMats?.closePie();
       this.syncSelectedInspectors();
       this.recordUndoState();
       (e.target as HTMLSelectElement).value = '';
-    });
-
-    (document.getElementById('inspAlbedoColor') as HTMLInputElement).addEventListener('input', (e) => {
-      const mat = this.getSelectedPrimaryMaterial();
-      if (mat) mat.albedoColor = Color3.FromHexString((e.target as HTMLInputElement).value);
-    });
-
-    const bindRange = (id: string, valId: string, fmt: (v: number) => string, apply: (v: number) => void) => {
-      const el = document.getElementById(id) as HTMLInputElement | null;
-      if (!el) return;
-      const vEl = document.getElementById(valId);
-      el.addEventListener('input', () => {
-        const v = parseFloat(el.value);
-        if (vEl) vEl.textContent = fmt(v);
-        apply(v);
-      });
-    };
-
-    bindRange('slInspRough', 'valInspRough', (v) => v.toFixed(2), (v) => {
-      const mat = this.getSelectedPrimaryMaterial();
-      if (mat) mat.roughness = v;
-    });
-    bindRange('slInspMetal', 'valInspMetal', (v) => v.toFixed(2), (v) => {
-      const mat = this.getSelectedPrimaryMaterial();
-      if (mat) mat.metallic = v;
     });
 
     // Helper: collect all unique PBRMaterials across single selection or multi-selected Material Group!
@@ -9629,6 +9779,29 @@ class ArchvizStudioProApp {
       }
       return Array.from(mats);
     };
+
+    (document.getElementById('inspAlbedoColor') as HTMLInputElement).addEventListener('input', (e) => {
+      const col = Color3.FromHexString((e.target as HTMLInputElement).value);
+      for (const mat of getSelectedPbrMaterials()) mat.albedoColor = col.clone();
+    });
+
+    const bindRange = (id: string, valId: string, fmt: (v: number) => string, apply: (v: number) => void) => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (!el) return;
+      const vEl = document.getElementById(valId);
+      el.addEventListener('input', () => {
+        const v = parseFloat(el.value);
+        if (vEl) vEl.textContent = fmt(v);
+        apply(v);
+      });
+    };
+
+    bindRange('slInspRough', 'valInspRough', (v) => v.toFixed(2), (v) => {
+      for (const mat of getSelectedPbrMaterials()) mat.roughness = v;
+    });
+    bindRange('slInspMetal', 'valInspMetal', (v) => v.toFixed(2), (v) => {
+      for (const mat of getSelectedPbrMaterials()) mat.metallic = v;
+    });
 
     bindRange('slInspClearcoat', 'valInspClearcoat', (v) => v.toFixed(2), (v) => {
       for (const mat of getSelectedPbrMaterials()) {
@@ -9683,17 +9856,20 @@ class ArchvizStudioProApp {
       });
     });
     bindRange('slInspBump', 'valInspBump', (v) => v.toFixed(2), (v) => {
-      const mat = this.getSelectedPrimaryMaterial();
-      if (mat?.bumpTexture) mat.bumpTexture.level = v;
+      for (const mat of getSelectedPbrMaterials()) {
+        if (mat.bumpTexture) mat.bumpTexture.level = v;
+      }
     });
     // Next-Gen UE5 Macro Anti-Tiling Detail Map (breaks up distance/aerial repetition while keeping 3rd-person close-up clarity 100% sharp!)
     bindRange('slInspAntiTile', 'valInspAntiTile', (v) => `${Math.round(v * 100)}%`, (v) => {
-      const mat = this.getSelectedPrimaryMaterial();
-      if (!mat) return;
+      const mats = getSelectedPbrMaterials();
+      if (mats.length === 0) return;
       if (v <= 0.01) {
-        mat.detailMap.isEnabled = false;
-        mat.detailMap.diffuseBlendLevel = 0;
-        mat.detailMap.roughnessBlendLevel = 0;
+        for (const mat of mats) {
+          mat.detailMap.isEnabled = false;
+          mat.detailMap.diffuseBlendLevel = 0;
+          mat.detailMap.roughnessBlendLevel = 0;
+        }
         return;
       }
       if (!this.macroAntiTileTex) {
@@ -9741,15 +9917,18 @@ class ArchvizStudioProApp {
         this.macroAntiTileTex = dt;
       }
       // Scale macro breakup at an irrational 0.237x ratio of the material's own UV scale so it works identically on ALL meshes & ground planes!
-      const baseU = mat.albedoTexture instanceof Texture ? Math.abs(mat.albedoTexture.uScale) || 1.0 : 1.0;
-      const baseV = mat.albedoTexture instanceof Texture ? Math.abs(mat.albedoTexture.vScale) || 1.0 : 1.0;
+      const refMat = mats[0];
+      const baseU = refMat.albedoTexture instanceof Texture ? Math.abs(refMat.albedoTexture.uScale) || 1.0 : 1.0;
+      const baseV = refMat.albedoTexture instanceof Texture ? Math.abs(refMat.albedoTexture.vScale) || 1.0 : 1.0;
       this.macroAntiTileTex.uScale = Math.max(0.18, baseU * 0.237);
       this.macroAntiTileTex.vScale = Math.max(0.18, baseV * 0.237);
-      mat.detailMap.texture = this.macroAntiTileTex;
-      mat.detailMap.isEnabled = true;
-      mat.detailMap.diffuseBlendLevel = v * 0.42;
-      mat.detailMap.roughnessBlendLevel = v * 0.35;
-      mat.detailMap.bumpLevel = 0.0;
+      for (const mat of mats) {
+        mat.detailMap.texture = this.macroAntiTileTex;
+        mat.detailMap.isEnabled = true;
+        mat.detailMap.diffuseBlendLevel = v * 0.42;
+        mat.detailMap.roughnessBlendLevel = v * 0.35;
+        mat.detailMap.bumpLevel = 0.0;
+      }
     });
     // Custom PBR Texture Map Uploaders (Diffuse / Normal / Roughness) directly from Material Inspector!
     const bindTexUpload = (inputId: string, slot: 'diffuse' | 'normal' | 'rough') => {
@@ -9791,28 +9970,31 @@ class ArchvizStudioProApp {
     bindTexUpload('inspTexUploadRough', 'rough');
 
     bindRange('slInspUv', 'valInspUv', (v) => `${v.toFixed(2)}×`, (v) => {
-      const mat = this.getSelectedPrimaryMaterial();
+      const primary = this.getSelectedPrimaryMaterial();
       // If Sculptable Plot Terrain is using the 2-layer paint splat canvas, update splat UV scale;
       // otherwise (Crisp 2K Grass, Mown Grass, Soil, Concrete, etc.), scale the material's textures directly!
       if (
         this.selectedNode &&
         this.terrainSystem?.terrainMesh &&
         this.selectedNode === this.terrainSystem.terrainMesh &&
-        mat?.name === 'MapNG_Terrain_PBR'
+        primary?.name === 'MapNG_Terrain_PBR'
       ) {
         this.terrainSystem.setLayerUvScales(v, this.terrainSystem.uvScaleB, this.terrainSystem.blendSoftness);
         return;
       }
-      if (!mat) return;
+      const mats = getSelectedPbrMaterials();
+      if (mats.length === 0) return;
       const isInnerTerrain = Boolean(
         this.selectedNode instanceof AbstractMesh && this.selectedNode.metadata?.groundZone === 'inner_sculpt'
       );
-      for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
-        if (t instanceof Texture) {
-          t.wrapU = Texture.WRAP_ADDRESSMODE;
-          t.wrapV = Texture.WRAP_ADDRESSMODE;
-          t.uScale = v;
-          t.vScale = isInnerTerrain ? -Math.abs(v) : v;
+      for (const mat of mats) {
+        for (const t of [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture]) {
+          if (t instanceof Texture) {
+            t.wrapU = Texture.WRAP_ADDRESSMODE;
+            t.wrapV = Texture.WRAP_ADDRESSMODE;
+            t.uScale = v;
+            t.vScale = isInnerTerrain ? -Math.abs(v) : v;
+          }
         }
       }
     });
@@ -11199,6 +11381,7 @@ class ArchvizStudioProApp {
     for (const m of this.scene.meshes) {
       if (!m || m.isDisposed()) continue;
       if (m.metadata?.archType === 'floor' && m.metadata?.roomId) {
+        this.superDuperMats?.unregisterMesh(m);
         this.matMgr.applyMaterialToMesh(m, matId);
         swapped++;
       }

@@ -122,10 +122,14 @@ export class HorizonBackdropSystem {
     if (!sourceMat) return;
 
     this.infiniteGroundMat.albedoColor = sourceMat.albedoColor ? sourceMat.albedoColor.clone() : Color3.FromHexString('#587842');
-    this.infiniteGroundMat.roughness = Math.max(0.84, sourceMat.roughness ?? 0.92);
+    this.infiniteGroundMat.roughness = Math.max(0.95, sourceMat.roughness ?? 0.98);
     this.infiniteGroundMat.metallic = 0.0;
-    this.infiniteGroundMat.environmentIntensity = sourceMat.environmentIntensity ?? 0.85;
-    this.infiniteGroundMat.directIntensity = sourceMat.directIntensity ?? 1.1;
+    this.infiniteGroundMat.metallicF0Factor = Math.min(0.05, sourceMat.metallicF0Factor ?? 0.02);
+    this.infiniteGroundMat.specularIntensity = sourceMat.specularIntensity ?? 0.0;
+    this.infiniteGroundMat.clearCoat.isEnabled = false;
+    this.infiniteGroundMat.enableSpecularAntiAliasing = true;
+    this.infiniteGroundMat.environmentIntensity = sourceMat.environmentIntensity ?? 0.78;
+    this.infiniteGroundMat.directIntensity = sourceMat.directIntensity ?? 1.0;
 
     if (sourceMat.albedoTexture instanceof Texture && sourceMat.albedoTexture.url) {
       const prevTex = this.infiniteGroundMat.albedoTexture;
